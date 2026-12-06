@@ -47,11 +47,10 @@ export const login = asyncHandler(async (req, res) => {
       // Track partial login
       await Audit.create({
         userId: result.userId,
-        userEmail: req.body.mobile,
         action: 'LOGIN_2FA_REQUIRED',
         entity: 'USER',
         entityId: result.userId,
-        details: `2FA required for: ${req.body.mobile}`,
+        details: '2FA required',
         ip: req.ip,
         severity: 'INFO'
       });
@@ -59,6 +58,7 @@ export const login = asyncHandler(async (req, res) => {
       return successResponse(res, { 
         requires2FA: true,
         userId: result.userId,
+        challengeToken: result.challengeToken,
         message: 'Please complete 2FA verification'
       }, '2FA verification required');
     }
@@ -68,12 +68,11 @@ export const login = asyncHandler(async (req, res) => {
     // Log success (non-blocking — must not add login latency)
     Audit.create({
       userId: user._id,
-      userEmail: user.email,
       role: user.role,
       action: 'LOGIN_SUCCESS',
       entity: 'USER',
       entityId: user._id,
-      details: `User logged in: ${user.mobile}`,
+      details: 'User logged in',
       ip: req.ip,
       severity: 'INFO'
     }).catch((auditError) => {
@@ -92,10 +91,9 @@ export const login = asyncHandler(async (req, res) => {
     } catch (error) {
     // Log failure (non-blocking)
     Audit.create({
-      userEmail: req.body.mobile,
       action: 'LOGIN_FAILED',
       entity: 'USER',
-      details: `Failed login attempt for: ${req.body.mobile}. Reason: ${error.message}`,
+      details: 'Password or account validation failed',
       ip: req.ip,
       severity: 'WARNING'
     }).catch((auditError) => {
@@ -113,10 +111,8 @@ export const refreshToken = asyncHandler(async (req, res) => {
   const cookieToken = req.cookies?.refreshToken;
   const token = bodyToken || cookieToken;
 
-  logger.debug('Auth.refreshToken called', { hasBodyToken: !!bodyToken, hasCookieToken: !!cookieToken, ip: req.ip, origin: req.headers.origin });
 
   if (!token || token === 'null' || token === 'undefined') {
-    logger.warn('Auth.refreshToken - no token provided', { ip: req.ip, origin: req.headers.origin });
     throw new AppError('Refresh token required', 401);
   }
 
@@ -134,17 +130,16 @@ export const refreshToken = asyncHandler(async (req, res) => {
  * Complete 2FA login
  */
 export const verify2FA = asyncHandler(async (req, res) => {
-  const { userId, code } = req.body;
+  const { userId, code, challengeToken } = req.body;
 
-  const result = await authService.verify2FALogin({ userId, code }, req);
+  const result = await authService.verify2FALogin({ userId, code, challengeToken }, req);
 
   await Audit.create({
     userId: result.user._id,
-    userEmail: result.user.email,
     action: 'LOGIN_2FA_SUCCESS',
     entity: 'USER',
     entityId: result.user._id,
-    details: `2FA login completed: ${result.user.email}`,
+    details: '2FA login completed',
     ip: req.ip,
     severity: 'INFO'
   });
@@ -296,7 +291,7 @@ export const logout = asyncHandler(async (req, res) => {
       sameSite: process.env.NODE_ENV === 'production' ? 'None' : 'Lax',
       path: '/api/v1'
     });
-  } catch (e) {
+  } catch {
     // swallow - best-effort
   }
 

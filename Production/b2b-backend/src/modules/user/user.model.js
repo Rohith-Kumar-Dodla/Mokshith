@@ -71,6 +71,8 @@ const userSchema = new mongoose.Schema(
     },
 
     // 2FA / MFA fields
+    twoFactorLoginChallengeHash: { type: String, select: false },
+    twoFactorLoginChallengeExpiresAt: { type: Date, select: false },
     twoFactorEnabled: {
       type: Boolean,
       default: false

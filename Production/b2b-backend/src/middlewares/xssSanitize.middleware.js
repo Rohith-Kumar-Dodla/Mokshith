@@ -38,7 +38,7 @@ const sanitizeXSS = (target, req) => {
       if (sanitized !== value) {
         logger.debug('🛡️ XSS attempt sanitized', {
           ip: req.ip,
-          path: req.originalUrl,
+          path: req.path,
           key,
         });
         target[key] = sanitized;

@@ -49,13 +49,13 @@ const ForgotPassword = () => {
             </div>
 
             {error && (
-              <div className="bg-danger bg-opacity-10 border border-danger text-danger px-4 py-3 rounded-lg mb-6">
+              <div role="alert" className="bg-red-50 border border-red-200 text-red-800 px-4 py-3 rounded-lg mb-6">
                 {error}
               </div>
             )}
 
             {success && (
-              <div className="bg-green-50 border border-green-200 text-green-700 px-4 py-3 rounded-lg mb-6">
+              <div role="status" className="bg-green-50 border border-green-200 text-green-700 px-4 py-3 rounded-lg mb-6">
                 {success}
                 {devResetUrl && (
                   <p className="mt-2 text-xs break-all">
@@ -67,10 +67,12 @@ const ForgotPassword = () => {
 
             <form onSubmit={handleSubmit} className="space-y-4 sm:space-y-6">
               <div>
-                <label className="block text-sm font-medium text-gray-700 mb-2">Email or Mobile</label>
+                <label htmlFor="recovery-identifier" className="block text-sm font-medium text-gray-700 mb-2">Email or Mobile</label>
                 <div className="relative">
                   <FaEnvelope className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400" />
                   <input
+                    id="recovery-identifier"
+                    autoComplete="username"
                     type="text"
                     value={identifier}
                     onChange={(e) => setIdentifier(e.target.value)}

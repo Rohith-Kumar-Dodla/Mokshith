@@ -2,12 +2,10 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import PageHeader from '../../components/admin/PageHeader';
 import Card from '../../components/admin/Card';
-import orderService from '../../services/orderService';
 import allocationService from '../../services/supplierAllocationService';
 
 const idOf = (value) => value?._id || value?.id || value;
 const statusLabel = (value) => String(value || '').replaceAll('_', ' ');
-const unwrapOrders = (response) => response?.orders || response?.data?.orders || response?.data || [];
 
 export default function SupplierAllocation() {
   const [searchParams] = useSearchParams();

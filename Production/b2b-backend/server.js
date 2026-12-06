@@ -9,11 +9,13 @@ import { validateEnv } from './src/config/env.js';
 import { initializeSentry } from './src/config/sentry.js';
 import { redisClient } from './src/config/redis.js';
 import { configureSocketAdapter, cleanupSocketAdapter } from './src/config/socketAdapter.js';
+import { registerSocketSessions } from './src/config/realtime.js';
 import { setupQueryTimeout } from './src/utils/queryTimeout.js';
+import { closeQueues } from './src/services/queueManager.service.js';
+import { closeNotificationQueue } from './src/queues/notification.queue.js';
 import { Server } from 'socket.io';
 import http from 'http';
 import mongoose from 'mongoose';
-import jwt from 'jsonwebtoken';
 
 validateEnv({ logger });
 
@@ -23,6 +25,9 @@ const PORT = process.env.PORT || 5000;
 
 let server;
 let io;
+let stopCronJobs;
+let shutdownWorkers;
+let shuttingDown = false;
 
 const startServer = async () => {
   try {
@@ -79,41 +84,15 @@ const startServer = async () => {
     }
     
 
-    io.use((socket, next) => {
-      try {
-        const token = socket.handshake.auth?.token || socket.handshake.headers?.authorization?.replace(/^Bearer\s+/i, '');
-        if (!token) return next(new Error('Authentication required'));
-        const decoded = jwt.verify(token, process.env.JWT_SECRET);
-        if (!decoded?.id) return next(new Error('Invalid authentication token'));
-        socket.data.userId = String(decoded.id);
-        socket.join(socket.data.userId);
-        return next();
-      } catch {
-        return next(new Error('Invalid authentication token'));
-      }
-    });
-
-    io.on('connection', (socket) => {
-      logger.info(`New socket connection: ${socket.id}`);
-
-      // 🔥 Join personal room for targeted events
-      socket.on('join', (userId) => {
-        if (userId && String(userId) === socket.data.userId) {
-          socket.join(socket.data.userId);
-          logger.info(`👤 User ${userId} joined room ${userId}`);
-        }
-      });
-
-      socket.on('disconnect', () => {
-        logger.info(`Socket disconnected: ${socket.id}`);
-      });
-    });
+    registerSocketSessions(io);
 
     // ⏰ Start cron jobs for payment reconciliation
     try {
       // Only start cron jobs if not in test environment
       if (process.env.NODE_ENV !== 'test' && process.env.ENABLE_CRON !== 'false') {
-        const { startCronJobs } = await import('./src/jobs/cron.js');
+        const cron = await import('./src/jobs/cron.js');
+        stopCronJobs = cron.stopCronJobs;
+        const { startCronJobs } = cron;
         startCronJobs();
       } else {
         logger.info('Cron jobs disabled in test environment');
@@ -127,7 +106,9 @@ const startServer = async () => {
       // Safer default: require explicit opt-in to start workers in non-test environments.
       // This prevents unexpected worker storms or remote Redis request spikes in developer machines.
       if (process.env.NODE_ENV !== 'test' && process.env.ENABLE_WORKERS === 'true') {
-        const { startWorkers } = await import('./src/workers/index.js');
+        const workerManager = await import('./src/workers/index.js');
+        shutdownWorkers = workerManager.shutdownWorkers;
+        const { startWorkers } = workerManager;
         startWorkers();
       } else {
         logger.info('Workers not started. Set ENABLE_WORKERS=true to enable background workers.');
@@ -154,34 +135,30 @@ const startServer = async () => {
 
 // 🔥 Graceful shutdown
 const shutdown = async (signal) => {
+  if (shuttingDown) return;
+  shuttingDown = true;
   logger.info(`${signal} received. Shutting down gracefully...`);
 
   try {
-    // 1. Stop accepting new connections
-    if (server) {
-      server.close(() => {
-        logger.info('💤 HTTP Server closed');
-      });
-    }
-
-    // 2. Close Socket.IO connections and Redis adapter
+    // Socket.IO closes the attached HTTP server as well as its sockets.
+    const cronStopped = stopCronJobs?.();
     if (io) {
+      await io.close();
       await cleanupSocketAdapter(io);
-      io.close(() => {
-        logger.info('💤 Socket.IO closed');
-      });
+      delete global.io;
+    } else if (server) {
+      await new Promise((resolve) => server.close(resolve));
     }
+    await cronStopped;
 
-    // 3. Shutdown BullMQ workers
     try {
-      if (process.env.NODE_ENV !== 'test' && 
-          process.env.ENABLE_QUEUE !== 'false' && 
-          process.env.ENABLE_WORKERS !== 'false') {
-        const { shutdownWorkers } = await import('./src/workers/index.js');
-        await shutdownWorkers();
-      }
+      await shutdownWorkers?.();
     } catch (err) {
       logger.warn('Workers shutdown skipped:', err.message);
+    }
+    const queues = await Promise.allSettled([closeQueues(), closeNotificationQueue()]);
+    if (queues.some((result) => result.status === 'rejected')) {
+      logger.warn('One or more BullMQ producer queues failed to close');
     }
 
     // 4. Close database connection

@@ -8,7 +8,7 @@ import redis from '../config/redis.js';
 const notificationWorker = new Worker(
   QUEUE_NAMES.NOTIFICATION,
   async (job) => {
-    const { userId, title, message, email, phone, type } = job.data;
+    const { userId, title, message, email, phone } = job.data;
 
     logger.info(`Processing notification for user ${userId}: ${title}`);
 

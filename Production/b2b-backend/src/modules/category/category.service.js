@@ -67,7 +67,7 @@ export const updateCategory = async (id, data) => {
   return repo.updateCategory(id, data);
 };
 
-export const deleteCategory = async (id) => {
+export const deleteCategory = async (id, version) => {
   const category = await repo.findById(id);
   if (!category) throw new AppError('Category not found', 404);
 
@@ -79,6 +79,8 @@ export const deleteCategory = async (id) => {
   if (productCount > 0 || childCount > 0 || supplierMappingCount > 0) {
     throw new AppError('Category cannot be deleted while products, child categories, or supplier mappings reference it. Deactivate it instead.', 409);
   }
-  await repo.deleteCategory(id);
+  if (!await repo.deleteCategory(id, version) && version) {
+    throw new AppError('Category changed before deletion', 409, 'DELETE_TARGET_STALE');
+  }
   return category;
 };

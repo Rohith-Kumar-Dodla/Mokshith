@@ -1,20 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { getUserFacingErrorMessage } from '../../utils/apiResponse';
-import {
-  LineChart,
-  Line,
-  BarChart,
-  Bar,
-  PieChart,
-  Pie,
-  Cell,
-  XAxis,
-  YAxis,
-  CartesianGrid,
-  Tooltip,
-  Legend,
-  ResponsiveContainer
-} from 'recharts';
+import { BarChart, Bar, PieChart, Pie, Cell, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer } from 'recharts';
 import PageHeader from '../../components/admin/PageHeader';
 import Card from '../../components/admin/Card';
 import analyticsService from '../../services/analyticsService';
@@ -34,7 +20,7 @@ const Analytics = () => {
       setError('');
       try {
         // Admin should not fetch full financial dashboard; fetch delivery analytics only (non-financial)
-        const deliveryPayload = await analyticsService.getDeliveryAnalytics().catch(() => null);
+        const deliveryPayload = await analyticsService.getDeliveryAnalytics();
         setAnalytics(null);
         setDeliveryAnalytics(deliveryPayload?.data ?? deliveryPayload);
       } catch (err) {
@@ -90,7 +76,7 @@ const Analytics = () => {
 
       {loading ? (
         <p className="text-sm text-gray-500">Loading analytics...</p>
-      ) : (
+      ) : !error && (
         <>
       <div className="grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-6">
         <Card className="p-4 sm:p-6">

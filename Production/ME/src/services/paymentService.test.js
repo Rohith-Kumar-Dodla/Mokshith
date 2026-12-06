@@ -51,8 +51,8 @@ describe('paymentService', () => {
   it('approves bank transfer proof', async () => {
     api.patch.mockResolvedValue({ data: { success: true, data: { status: 'APPROVED' } } });
 
-    await paymentService.approveBankTransfer('proof-1');
+    await paymentService.approveBankTransfer('proof-1', 725);
 
-    expect(api.patch).toHaveBeenCalledWith('/payments/bank-transfer/proof-1/approve');
+    expect(api.patch).toHaveBeenCalledWith('/payments/bank-transfer/proof-1/approve', { verifiedAmount: 725 });
   });
 });

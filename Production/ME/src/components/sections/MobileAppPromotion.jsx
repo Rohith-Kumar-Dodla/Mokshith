@@ -1,4 +1,5 @@
 import React, { memo } from 'react';
+import { Link } from 'react-router-dom';
 
 const MobileAppPromotion = () => {
   return (
@@ -10,7 +11,7 @@ const MobileAppPromotion = () => {
               <div className="phone-screen">
                 <div className="screen-header">
                   <div className="status-bar"></div>
-                  <div className="app-bar">Mokshith B2B</div>
+                  <div className="app-bar">DailyDropp</div>
                 </div>
                 <div className="screen-body">
                 <div className="screen-card card-1">
@@ -32,10 +33,10 @@ const MobileAppPromotion = () => {
 
           <div className="app-info">
             <h2 className="app-title">
-              Manage Your Business On The Go
+              Access DailyDropp on the web
             </h2>
             <p className="app-subtitle">
-              Download our mobile app to track orders, manage inventory, and access business credit from anywhere. Stay connected to your B2B operations 24/7.
+              Sign in through your browser to manage orders. The Android and iOS apps are currently unavailable.
             </p>
 
             <div className="app-features">
@@ -56,33 +57,14 @@ const MobileAppPromotion = () => {
               <div className="app-feature">
                 <span className="feature-icon">Payments</span>
                 <div className="feature-text">
-                  <div className="feature-title">Mobile Payments</div>
-                  <div className="feature-desc">Pay on the go</div>
+                  <div className="feature-title">Payments</div>
+                  <div className="feature-desc">View payment information</div>
                 </div>
               </div>
             </div>
 
             <div className="app-buttons">
-              <a href="#" className="app-button google-play" aria-label="Get it on Google Play">
-                <img 
-                  src="/assets/google-play-badge.svg" 
-                  alt="Get it on Google Play"
-                  className="app-badge-img"
-                  width="135"
-                  height="40"
-                  loading="lazy"
-                />
-              </a>
-              <a href="#" className="app-button app-store" aria-label="Download on the App Store">
-                <img 
-                  src="/assets/app-store-badge.svg" 
-                  alt="Download on the App Store"
-                  className="app-badge-img"
-                  width="135"
-                  height="40"
-                  loading="lazy"
-                />
-              </a>
+              <Link to="/login" className="app-button rounded-lg bg-blue-700 px-4 py-3 font-semibold text-white">Sign in on the web</Link>
             </div>
           </div>
         </div>
@@ -270,9 +252,6 @@ const MobileAppPromotion = () => {
           box-shadow: 0 8px 20px rgba(0, 0, 0, 0.15);
         }
 
-        .app-badge-img {
-          height: 48px;
-        }
 
         @media (max-width: 1024px) {
           .app-content {
@@ -316,9 +295,6 @@ const MobileAppPromotion = () => {
             align-items: center;
           }
 
-          .app-badge-img {
-            height: 40px;
-          }
         }
       `}</style>
     </section>

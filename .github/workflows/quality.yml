@@ -1,0 +1,43 @@
+name: DailyDropp quality
+on:
+  pull_request:
+  push:
+    branches: [main, develop, 'v2/**']
+
+permissions:
+  contents: read
+
+jobs:
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: Production/ME
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: Production/ME/package-lock.json
+      - run: npm ci --legacy-peer-deps
+      - run: npm run lint
+      - run: npm run test:unit -- --run --maxWorkers=2
+      - run: npm run build
+        env:
+          VITE_API_BASE_URL: http://localhost:5000/api/v1
+  backend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: Production/b2b-backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: Production/b2b-backend/package-lock.json
+      - run: npm ci --legacy-peer-deps
+      - run: npm run lint
+      - run: npm test -- --maxWorkers=2 --workerIdleMemoryLimit=350MB

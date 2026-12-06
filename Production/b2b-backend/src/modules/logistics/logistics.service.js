@@ -1,3 +1,5 @@
+import path from 'node:path';
+import { findLocalMedia } from '../../utils/privateMedia.js';
 import * as repo from './logistics.repository.js';
 import Logistics from './logistics.model.js';
 import AppError from '../../errors/AppError.js';
@@ -18,6 +20,7 @@ import { validateDeliveryAmount } from './deliveryAmount.service.js';
 import { geocodeAddress, hasValidCoordinates } from '../../services/geocoding.service.js';
 import { getDeliveryOrigin } from '../warehouse/warehouse.service.js';
 import { publishSuperAdminEvent } from '../notification/businessNotification.service.js';
+import { emitToSocketAudience } from '../../config/realtime.js';
 
 const LOGISTICS_TRANSITIONS = {
   [DELIVERY_STATUS.PENDING]: [DELIVERY_STATUS.ASSIGNED],
@@ -142,8 +145,7 @@ async function notifyDeliveryStakeholders(shipment, logisticsStatus) {
 }
 
 function emitDeliveryStatusUpdate(shipment, previousStatus = null) {
-  if (!global.io) return;
-  global.io.emit('delivery:statusUpdated', {
+  emitToSocketAudience('delivery:statusUpdated', {
     shipmentId: shipment._id,
     orderId: resolveOrderId(shipment.orderId),
     previousStatus,
@@ -151,7 +153,7 @@ function emitDeliveryStatusUpdate(shipment, previousStatus = null) {
     deliveryPartnerId: shipment.deliveryPartnerId?._id || shipment.deliveryPartnerId || null,
     currentOfferId: shipment.currentOfferId?._id || shipment.currentOfferId || null,
     currentOfferVersion: shipment.currentOfferVersion || 0,
-  });
+  }, [shipment.deliveryPartnerId], { operators: true });
 }
 
 export const createShipment = async (order, warehouses) => {
@@ -264,14 +266,12 @@ export const autoAssignDelivery = async (orderId) => {
     { shipmentId: shipment._id }
   );
 
-  if (global.io) {
-    global.io.emit('delivery:assigned', {
+  emitToSocketAudience('delivery:assigned', {
       orderId: order._id,
       deliveryPartnerId: chosenPartner._id,
       shipmentId: shipment._id,
       logisticsStatus: DELIVERY_STATUS.ASSIGNED,
-    });
-  }
+  }, [order.userId, chosenPartner._id], { operators: true });
 
   console.log(`Order ${orderId} auto-assigned to ${chosenPartner.name}`);
   return shipment;
@@ -385,6 +385,7 @@ export const updateStatus = async (id, status, userId, extra = {}) => {
 
   await syncOrderStatusFromLogistics(linkedOrderId, status, actor, {
     shipmentId: populated._id,
+    deliveryPartnerId: populated.deliveryPartnerId,
   });
   await notifyDeliveryStakeholders(populated, status);
 
@@ -425,6 +426,16 @@ export const collectCodPayment = async (id, userId, payload = {}) => {
     throw new AppError('Cash collection proof image is required', 400);
   }
 
+  if (collectionMode === 'CASH' && payload.cashCollectionProof.startsWith('private://')) {
+    const prefix = 'private://cod-cash-proof/';
+    const name = payload.cashCollectionProof.slice(prefix.length);
+    if (!payload.cashCollectionProof.startsWith(prefix)
+      || !name.startsWith(String(userId) + '-')
+      || !findLocalMedia([path.resolve('private-uploads/cod-cash-proof')], [name])) {
+      throw new AppError('Cash collection proof is unavailable for this delivery partner', 400);
+    }
+  }
+
   order.paymentStatus = PAYMENT_STATUS.PAID;
   order.collectionMode = collectionMode;
   order.paymentCollectedBy = userId;
@@ -446,22 +457,20 @@ export const collectCodPayment = async (id, userId, payload = {}) => {
 
   await order.save();
 
-  if (global.io) {
-    global.io.emit('order:paymentCollected', {
+  emitToSocketAudience('order:paymentCollected', {
       orderId: order._id,
       shipmentId: shipment._id,
       paymentStatus: order.paymentStatus,
       collectionMode: order.collectionMode,
       paymentCollectedAt: order.paymentCollectedAt,
-    });
-    global.io.emit('order:statusUpdated', {
+  }, [order.userId, partnerId], { operators: true });
+  emitToSocketAudience('order:statusUpdated', {
       orderId: order._id,
       status: order.status,
       paymentStatus: order.paymentStatus,
       collectionMode: order.collectionMode,
       statusHistory: order.statusHistory,
-    });
-  }
+  }, [order.userId], { operators: true });
 
   await notifyDeliveryStakeholders(shipment, 'PAYMENT_COLLECTED').catch(() => {});
 
@@ -605,15 +614,13 @@ export const rejectAssignment = async (shipmentId, userId, { reason } = {}) => {
     });
   }
 
-  if (global.io) {
-    global.io.emit('delivery:assignmentRejected', {
+  emitToSocketAudience('delivery:assignmentRejected', {
       shipmentId: populated._id,
       orderId: resolveOrderId(populated.orderId),
       logisticsStatus: DELIVERY_STATUS.REJECTED,
       rejectedBy: userId,
-    });
-    emitDeliveryStatusUpdate(populated, null);
-  }
+  }, [userId], { operators: true });
+  emitDeliveryStatusUpdate(populated, null);
 
   const User = mongoose.model('User');
   const admins = await User.find({ role: { $in: ['ADMIN', 'SUPER_ADMIN'] } }).select('_id').lean();
@@ -818,10 +825,7 @@ async function notifyOfferRecipient(userId, title, message, event, data = {}) {
   await sendNotification({ userId, title, message, type: 'ORDER' }).catch((error) => {
     logger.warn('Delivery offer notification failed', { userId, event, error: error.message });
   });
-  if (global.io) {
-    if (typeof global.io.to === 'function') global.io.to(`user:${String(userId)}`).emit(event, data);
-    global.io.emit(event, { userId, ...data });
-  }
+  emitToSocketAudience(event, { userId, ...data }, [userId], { operators: true });
 }
 
 async function loadOfferContext(logisticsId, { resolveCustomerCoordinates = true } = {}) {
@@ -1035,7 +1039,7 @@ export const createDeliveryOffer = async ({ logisticsId, deliveryPartnerId, deli
 };
 
 export const getDeliveryDistance = async (logisticsId) => {
-  const { shipment, order, warehouse } = await loadOfferContext(logisticsId);
+  const { order, warehouse } = await loadOfferContext(logisticsId);
   const route = calculateRouteDistance({ warehouse, order });
   await Logistics.findByIdAndUpdate(logisticsId, {
     distanceKm: route.distance,

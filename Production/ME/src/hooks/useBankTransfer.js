@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import paymentService from '../services/paymentService';
 import { mapPaymentProof } from '../utils/bankTransferUtils';
 import { unwrapApiData, getUserFacingErrorMessage } from '../utils/apiResponse';
@@ -44,32 +44,40 @@ export function useBankTransferProof(orderId) {
   const [orderInfo, setOrderInfo] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+  const requestId = useRef(0);
 
   const loadProof = useCallback(async () => {
+    const request = ++requestId.current;
+    setProof(null);
+    setBankDetails(null);
+    setOrderInfo(null);
+    setError(null);
     if (!orderId) {
       setLoading(false);
       return;
     }
 
     setLoading(true);
-    setError(null);
     try {
       const response = await paymentService.getBankTransferByOrder(orderId);
+      if (request !== requestId.current) return;
       const data = unwrapApiData(response);
       setProof(mapPaymentProof(data?.proof));
       setBankDetails(data?.bankDetails || null);
       setOrderInfo(data?.order || null);
     } catch (loadError) {
+      if (request !== requestId.current) return;
       setError(
         getUserFacingErrorMessage(loadError, 'Failed to load payment information')
       );
     } finally {
-      setLoading(false);
+      if (request === requestId.current) setLoading(false);
     }
   }, [orderId]);
 
   useEffect(() => {
     loadProof();
+    return () => { requestId.current++; };
   }, [loadProof]);
 
   return { proof, bankDetails, orderInfo, loading, error, reload: loadProof };

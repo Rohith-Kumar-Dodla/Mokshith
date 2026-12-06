@@ -46,7 +46,6 @@ const StatusBadge = ({ status }) => {
         };
       case 'delivery_failed':
       case 'customer_unavailable':
-      case 'rejected':
         return {
           bgColor: 'bg-orange-100',
           textColor: 'text-orange-800',

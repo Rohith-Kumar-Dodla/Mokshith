@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+import { getTransactionSupport } from '../../config/db.js';
 import mongoose from 'mongoose';
 import * as repo from './inventory.repository.js';
 import AppError from '../../errors/AppError.js';
@@ -8,12 +10,19 @@ import { logger } from '../../config/logger.js';
 const DEFAULT_REORDER_LEVEL = 10;
 
 const syncInventoryTotalToProduct = async (productId, { session } = {}) => {
-  let query = mongoose.model('Inventory').find({ productId }).select('stock');
-  if (session) query = query.session(session);
-  const rows = await query.lean();
-  const stock = rows.reduce((sum, row) => sum + Number(row.stock || 0), 0);
-  await Product.findByIdAndUpdate(productId, { $set: { stock } }, { session });
-  return stock;
+  for (let attempt = 0; attempt < (session ? 1 : 5); attempt++) {
+    const product = await Product.findById(productId).select('__v').session(session || null).lean();
+    const rows = await mongoose.model('Inventory').find({ productId }).select('stock').session(session || null).lean();
+    const stock = rows.reduce((sum, row) => sum + Number(row.stock || 0), 0);
+    if (!product) return stock;
+    const updated = await Product.updateOne(
+      { _id: productId, __v: product.__v ?? null },
+      { $set: { stock }, $inc: { __v: 1 } },
+      { session },
+    );
+    if (updated.matchedCount) return stock;
+  }
+  throw new AppError('Inventory totals changed during synchronization', 409, 'INVENTORY_PROJECTION_CONFLICT');
 };
 
 export async function getOrCreateDefaultWarehouse() {
@@ -283,15 +292,15 @@ export const reduceStock = async (productId, quantity, options = {}) => {
   while (attempt < maxRetries) {
     checkTimeout(); // 🔒 Check timeout before each attempt
     
+    const updates = [];
     try {
-      const items = await repo.findByProduct(productId);
+      const items = await repo.findByProduct(productId).session(session || null);
 
       if (items.length === 0) {
         throw new AppError(`No inventory found for product: ${productId}`, 404);
       }
 
       let remaining = quantity;
-      const updates = [];
 
       // First, verify total stock is sufficient
       const totalStock = items.reduce((sum, i) => sum + i.stock, 0);
@@ -335,10 +344,13 @@ export const reduceStock = async (productId, quantity, options = {}) => {
       }
 
       await syncInventoryTotalToProduct(productId, { session });
+      options.recordDeductions?.(updates.map((entry) => ({ ...entry, productId })));
       logger.info(`✅ Stock deducted for product ${productId}: ${quantity} units`, { updates });
       return true;
 
     } catch (error) {
+      if (session) throw error;
+      await compensateDeductions(updates.map((entry) => ({ ...entry, productId })));
       checkTimeout(); // 🔒 Check timeout after error
       
       if (error.message === 'INVENTORY_CONFLICT' && attempt < maxRetries - 1) {
@@ -449,7 +461,9 @@ export const reserveInventory = async (orderId, items, ttlSeconds = 900) => {
       expiresAt: Date.now() + (ttlSeconds * 1000)
     };
     
-    await redisClient.setex(reservationKey, ttlSeconds, JSON.stringify(reservationData));
+    if (!await redisClient.setex(reservationKey, ttlSeconds, JSON.stringify(reservationData))) {
+      throw new AppError('Inventory reservation is temporarily unavailable', 503);
+    }
     
     logger.info('Inventory reserved', { orderId, items, ttlSeconds });
     return true;
@@ -464,36 +478,75 @@ export const reserveInventory = async (orderId, items, ttlSeconds = 900) => {
  * @param {string} orderId - Order ID
  * @param {Object} options - Transaction options
  */
+async function compensateDeductions(updates) {
+  try {
+    for (const update of updates) {
+      const result = await mongoose.model('Inventory').updateOne({ _id: update.item }, {
+        $inc: { stock: update.deducted, version: 1 },
+      });
+      if (!result.modifiedCount) throw new Error('Inventory compensation target missing');
+    }
+    for (const productId of new Set(updates.map((update) => String(update.productId)))) {
+      await syncInventoryTotalToProduct(productId);
+    }
+  } catch (error) {
+    logger.error('Inventory compensation requires review', { error: error.message });
+    throw new AppError('Inventory reconciliation required', 503, 'INVENTORY_COMPENSATION_FAILED');
+  }
+}
+
 export const finalizeReservation = async (orderId, options = {}) => {
   const { redisClient } = await import('../../config/redis.js');
-  const { session } = options;
-  
+  const lockKey = `inventory:finalize:${orderId}`;
+  const owner = randomUUID();
+  if (!await redisClient.acquireLock(lockKey, owner, 120)) {
+    throw new AppError('Inventory settlement is already in progress', 409);
+  }
+  const key = `inventory:reservation:${orderId}`;
+  let session = options.session;
+  let ownsTransaction = false;
+  let completed = false;
+  const updates = [];
   try {
-    // 1. Get reservation details
-    const reservationKey = `inventory:reservation:${orderId}`;
-    const reservationData = await redisClient.get(reservationKey);
-    
-    if (!reservationData) {
-      logger.warn('Reservation not found or expired', { orderId });
-      // Reservation expired, but payment succeeded - proceed with stock check
-      throw new AppError('Reservation expired - please contact support', 400);
+    const stored = await redisClient.get(key);
+    if (!stored) throw new AppError('Reservation not found or expired', 409, 'RESERVATION_UNAVAILABLE');
+    const reservation = JSON.parse(stored);
+    if (reservation.expiresAt <= Date.now()) throw new AppError('Reservation expired, please contact support', 409, 'RESERVATION_UNAVAILABLE');
+    if (!session && getTransactionSupport()) {
+      session = await mongoose.startSession();
+      ownsTransaction = true;
+      session.startTransaction();
     }
-    
-    const reservation = JSON.parse(reservationData);
-    
-    // 2. Deduct stock for all items
     for (const item of reservation.items) {
-      await reduceStock(item.productId, item.quantity, { session, maxRetries: 5 });
+      await reduceStock(item.productId, item.quantity, {
+        session,
+        maxRetries: 5,
+        recordDeductions: (entries) => updates.push(...entries),
+      });
     }
-    
-    // 3. Delete reservation after successful deduction
-    await redisClient.del(reservationKey);
-    
-    logger.info('Inventory reservation finalized', { orderId });
-    return true;
+    if (ownsTransaction) await session.commitTransaction();
+    completed = true;
   } catch (error) {
-    logger.error('Failed to finalize reservation', { orderId, error: error.message });
+    if (error.hasErrorLabel?.('UnknownTransactionCommitResult')) {
+      throw new AppError('Inventory reconciliation required', 503, 'INVENTORY_COMPENSATION_FAILED');
+    }
+    if (ownsTransaction && session.inTransaction()) await session.abortTransaction();
+    if (!session) await compensateDeductions(updates);
     throw error;
+  } finally {
+    if (ownsTransaction) await session.endSession();
+    // Hold the lock through cache consumption on success.
+    if (!completed) {
+      await redisClient.releaseLock(lockKey, owner);
+    }
+  }
+  try {
+    if ((await redisClient.del(key)) === null) {
+      throw new AppError('Inventory reconciliation required', 503, 'INVENTORY_COMPENSATION_FAILED');
+    }
+    return true;
+  } finally {
+    await redisClient.releaseLock(lockKey, owner);
   }
 };
 

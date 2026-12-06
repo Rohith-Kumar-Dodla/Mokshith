@@ -1,5 +1,5 @@
 import React, { useEffect } from 'react';
-import { FiBell, FiX, FiCheck } from 'react-icons/fi';
+import { FiBell, FiX } from 'react-icons/fi';
 
 const NotificationDrawer = ({ isOpen, onClose, notifications, onMarkAsRead, onMarkAllAsRead }) => {
   useEffect(() => {

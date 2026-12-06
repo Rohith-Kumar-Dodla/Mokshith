@@ -6,14 +6,11 @@ import PageHeader from '../../components/vendor/PageHeader';
 import StatusBadge from '../../components/vendor/StatusBadge';
 import invoiceService from '../../services/invoiceService';
 import orderService from '../../services/orderService';
-import { mapBackendPaymentStatus } from '../../utils/orderMapper';
+import { invoicePaymentStatus } from '../../utils/invoiceDisplay';
 
 function mapInvoice(invoice) {
   const order = invoice.orderId;
-  const orderId = typeof order === 'object' ? order._id || order.id : order;
-  const paymentStatus = typeof order === 'object'
-    ? mapBackendPaymentStatus(order.paymentStatus)
-    : 'paid';
+  const orderId = order?._id || order?.id || (typeof order === 'string' ? order : null);
 
   return {
     id: invoice.invoiceNumber || invoice._id || invoice.id,
@@ -21,8 +18,8 @@ function mapInvoice(invoice) {
     invoiceDate: invoice.createdAt
       ? new Date(invoice.createdAt).toLocaleDateString('en-IN')
       : '—',
-    grandTotal: Number(invoice.totalAmount || invoice.amount || 0),
-    status: paymentStatus,
+    grandTotal: Number(invoice.totalAmount ?? invoice.amount ?? 0),
+    status: invoicePaymentStatus(invoice),
     fileUrl: invoice.fileUrl,
     raw: invoice,
   };
@@ -69,6 +66,7 @@ const Invoices = () => {
     paid: invoices.filter((i) => i.status === 'paid').length,
     pending: invoices.filter((i) => i.status === 'pending').length,
     failed: invoices.filter((i) => i.status === 'failed').length,
+    refunded: invoices.filter((i) => i.status === 'refunded').length,
   }), [invoices]);
 
   const handleDownload = async (invoice) => {
@@ -140,7 +138,7 @@ const Invoices = () => {
           <div className="p-8 sm:p-12 text-center">
             <p className="text-sm text-gray-600">Loading invoices...</p>
           </div>
-        ) : (
+        ) : !error || invoices.length > 0 ? (
           <div className="overflow-x-auto">
             <table className="w-full min-w-[600px]">
               <thead>
@@ -177,7 +175,7 @@ const Invoices = () => {
                     <td className="py-3 sm:py-4 px-4 sm:px-6 whitespace-nowrap">
                       <div className="flex items-center justify-center gap-1 sm:gap-2">
                         <Link
-                          to={`/vendor/orders/${invoice.orderId}`}
+                          to={`/vendor/invoices/${invoice.orderId}`}
                           className="p-2 text-blue-600 hover:bg-blue-50 rounded-lg transition-colors"
                           title="View"
                         >
@@ -207,9 +205,9 @@ const Invoices = () => {
               </tbody>
             </table>
           </div>
-        )}
+        ) : null}
 
-        {!loading && filteredInvoices.length === 0 && (
+        {!loading && !error && filteredInvoices.length === 0 && (
           <div className="p-8 sm:p-12 text-center">
             <p className="text-xs sm:text-sm text-gray-600">No invoices found for the selected filter.</p>
           </div>

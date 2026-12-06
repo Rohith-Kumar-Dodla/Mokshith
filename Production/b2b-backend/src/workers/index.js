@@ -1,6 +1,7 @@
 import { Worker } from 'bullmq';
 import { logger } from '../config/logger.js';
 import { getBullConnection } from '../config/redis.js';
+import { emitToSocketAudience } from '../config/realtime.js';
 
 /**
  * BullMQ Worker Manager for background job processing
@@ -34,13 +35,13 @@ const createWorkers = () => {
   const emailWorker = new Worker(
     'email',
     async (job) => {
-      const { to, subject, body, html } = job.data;
+      const { to, subject } = job.data;
       
-      logger.info('Processing email job', { to, subject, jobId: job.id });
+      logger.info('Processing email job', { jobId: job.id });
       
       // TODO: Implement actual email sending (SendGrid, AWS SES, etc.)
       // For now, just log
-      logger.info('Email sent (mock)', { to, subject });
+      logger.info('Email delivery is simulated', { jobId: job.id });
       
       return { success: true, to, subject };
     },
@@ -68,16 +69,16 @@ const createWorkers = () => {
     async (job) => {
       const { userId, type, title, message, skipRealtime } = job.data;
       
-      logger.info('Processing notification job', { userId, type, jobId: job.id });
+      logger.info('Processing notification job', { type, jobId: job.id });
       
       // Send notification via Socket.IO
-      if (global.io && !skipRealtime) {
-        global.io.to(userId).emit('notification', {
+      if (!skipRealtime) {
+        emitToSocketAudience('notification', {
           type,
           title,
           message,
           timestamp: new Date()
-        });
+        }, [userId]);
       }
       
       return { success: true, userId };
@@ -99,7 +100,7 @@ const createWorkers = () => {
   const inventoryWorker = new Worker(
     'inventory',
     async (job) => {
-      const { productId, warehouseId, quantity, operation } = job.data;
+      const { productId, operation } = job.data;
       
       logger.info('Processing inventory job', { productId, operation, jobId: job.id });
       
@@ -120,7 +121,7 @@ const createWorkers = () => {
   const paymentWorker = new Worker(
     'payment',
     async (job) => {
-      const { orderId, paymentId, operation } = job.data;
+      const { orderId, operation } = job.data;
       
       logger.info('Processing payment job', { orderId, operation, jobId: job.id });
       
@@ -148,7 +149,7 @@ const createWorkers = () => {
     async (job) => {
       const { url, payload, headers, retryCount = 0 } = job.data;
       
-      logger.info('Processing webhook job', { url, jobId: job.id, retryCount });
+      logger.info('Processing webhook job', { jobId: job.id, retryCount });
       
       try {
         const response = await fetch(url, {
@@ -165,10 +166,10 @@ const createWorkers = () => {
           throw new Error(`Webhook failed with status ${response.status}`);
         }
         
-        logger.info('Webhook delivered successfully', { url, jobId: job.id });
+        logger.info('Webhook delivered successfully', { jobId: job.id, status: response.status });
         return { success: true, status: response.status };
       } catch (error) {
-        logger.error('Webhook delivery failed', { url, error: error.message, retryCount, attemptsMade: job.attemptsMade });
+        logger.error('Webhook delivery failed', { jobId: job.id, errorName: error.name, retryCount, attemptsMade: job.attemptsMade });
         throw error; // Let BullMQ handle retries
       }
     },
@@ -194,7 +195,7 @@ const createWorkers = () => {
   const auditWorker = new Worker(
     'audit',
     async (job) => {
-      const { userId, action, resource, details } = job.data;
+      const { userId, action, resource } = job.data;
       
       logger.info('Processing audit log', { userId, action, resource, jobId: job.id });
       
@@ -215,9 +216,9 @@ const createWorkers = () => {
   const imageWorker = new Worker(
     'image-processing',
     async (job) => {
-      const { imageUrl, operations } = job.data;
+      const { imageUrl } = job.data;
       
-      logger.info('Processing image optimization', { imageUrl, jobId: job.id });
+      logger.info('Processing image optimization', { jobId: job.id });
       
       // TODO: Implement image processing (resize, compress, format conversion)
       // Using Sharp, Jimp, or external service like Cloudinary
@@ -236,7 +237,7 @@ const createWorkers = () => {
   const archivalWorker = new Worker(
     'data-archival',
     async (job) => {
-      const { collection, filter, archiveDate } = job.data;
+      const { collection } = job.data;
       
       logger.info('Processing data archival', { collection, jobId: job.id });
       
@@ -270,7 +271,7 @@ const createWorkers = () => {
   // 🔒 Production-grade error handlers for all workers
   newWorkers.forEach((worker) => {
   // ✅ Job completed successfully
-  worker.on('completed', (job, result) => {
+  worker.on('completed', (job) => {
     logger.info(`Worker ${worker.name} completed job`, { 
       jobId: job.id, 
       jobName: job.name,
@@ -281,20 +282,17 @@ const createWorkers = () => {
 
   // ❌ Job failed after all retries
   worker.on('failed', (job, err) => {
-    logger.error(`Worker ${worker.name} job failed permanently`, { 
+    logger.error(`Worker ${worker.name} job attempt failed`, {
       jobId: job?.id,
       jobName: job?.name,
       attemptsMade: job?.attemptsMade,
-      error: err.message,
-      stack: err.stack,
-      data: job?.data
+      errorName: err.name
     });
     
     // TODO: Send alert for critical failed jobs (payment, webhook)
     if (['payment', 'webhook'].includes(worker.name)) {
       logger.error(`CRITICAL: ${worker.name} job failed - manual intervention required`, {
-        jobId: job?.id,
-        data: job?.data
+        jobId: job?.id
       });
     }
   });

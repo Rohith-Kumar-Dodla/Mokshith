@@ -10,7 +10,7 @@ import { logger } from '../config/logger.js';
 const READ_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
 const WRITE_ALLOWLIST = [
-  /^\/api\/(?:v1\/)?auth\/(?:login|register|refresh-token|forgot-password|reset-password|csrf-token|verify-2fa)/,
+  /^\/api\/(?:v1\/)?auth\/(?:login|register|refresh-token|forgot-password|reset-password|csrf-token|2fa\/verify)(?:\/)?$/,
   /^\/api\/(?:v1\/)?settings\/public\/config/,
   /^\/api\/(?:v1\/)?health(?:\/|$)/,
   /^\/health(?:\/|$)/,

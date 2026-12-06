@@ -44,7 +44,9 @@ const SupplierDashboardLayout = () => {
               type="button"
               onClick={toggleMobileMenu}
               className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg transition-colors hover:bg-gray-100 lg:hidden"
-              aria-label={mobileMenuOpen ? 'Close menu' : 'Open menu'}
+              aria-label="Open menu"
+              aria-hidden={mobileMenuOpen || undefined}
+              tabIndex={mobileMenuOpen ? -1 : undefined}
               aria-expanded={mobileMenuOpen}
               aria-controls="supplier-dashboard-sidebar"
             >

@@ -1,4 +1,4 @@
-import { mapBackendOrderStatus, mapBackendOrder } from './orderMapper';
+import { mapBackendOrder } from './orderMapper';
 
 export function getOrderStatusLabel(status) {
   const normalized = String(status || '').toUpperCase();

@@ -10,13 +10,7 @@ import AppError from '../../errors/AppError.js';
 import { formatCurrency } from '../../utils/currency.utils.js';
 import { SUPPLIER_STATUS } from '../../constants/supplierStatus.js';
 import { SUPPLIER_PRODUCT_STATUS } from '../../constants/supplierProductStatus.js';
-import {
-  CANCELLABLE_PURCHASE_REQUEST_STATUSES,
-  EDITABLE_PURCHASE_REQUEST_STATUSES,
-  PURCHASE_REQUEST_STATUS,
-  RECEIVABLE_PURCHASE_REQUEST_STATUSES,
-  TERMINAL_PURCHASE_REQUEST_STATUSES,
-} from '../../constants/purchaseRequestStatus.js';
+import { CANCELLABLE_PURCHASE_REQUEST_STATUSES, EDITABLE_PURCHASE_REQUEST_STATUSES, PURCHASE_REQUEST_STATUS, RECEIVABLE_PURCHASE_REQUEST_STATUSES } from '../../constants/purchaseRequestStatus.js';
 import { compareSuppliersForProduct } from '../supplier/supplierProduct.service.js';
 import { addStock, getOrCreateDefaultWarehouse } from '../inventory/inventory.service.js';
 import { DATE_ONLY_PATTERN } from '../../constants/procurementDemand.js';

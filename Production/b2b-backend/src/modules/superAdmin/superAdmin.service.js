@@ -4,7 +4,7 @@ import User from '../user/user.model.js';
 import { ROLES } from '../../constants/roles.js';
 import { USER_STATUS } from '../../constants/userStatus.js';
 import { hashPassword } from '../../utils/hashPassword.js';
-import { fetchSetting, updateSetting, getAllSettings } from '../settings/settings.service.js';
+import { updateSetting, getAllSettings } from '../settings/settings.service.js';
 import {
   getPlatformSettings,
   updatePlatformSettings,

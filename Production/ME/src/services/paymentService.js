@@ -41,8 +41,8 @@ const paymentService = {
     return response.data;
   },
 
-  approveBankTransfer: async (proofId) => {
-    const response = await api.patch(`/payments/bank-transfer/${proofId}/approve`);
+  approveBankTransfer: async (proofId, verifiedAmount) => {
+    const response = await api.patch(`/payments/bank-transfer/${proofId}/approve`, { verifiedAmount });
     return response.data;
   },
 

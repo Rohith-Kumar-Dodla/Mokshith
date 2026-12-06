@@ -2,7 +2,6 @@ import { render, screen } from '@testing-library/react';
 import { describe, it, expect, beforeEach } from 'vitest';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { createContext, useContext } from 'react';
-import ProtectedRoute from './ProtectedRoute';
 
 // Mock component to render inside ProtectedRoute
 const TestComponent = () => <div>Protected Content</div>;

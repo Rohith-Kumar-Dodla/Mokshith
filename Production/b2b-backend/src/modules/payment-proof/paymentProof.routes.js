@@ -12,7 +12,7 @@ import AppError from '../../errors/AppError.js';
 import {
   uploadPaymentProofSchema,
   rejectPaymentProofSchema,
-  paymentProofIdSchema,
+  approvePaymentProofSchema,
   orderIdParamSchema,
 } from './paymentProof.validation.js';
 
@@ -76,12 +76,14 @@ router.get(
   controller.getPaymentProofByOrderId
 );
 
+router.get('/order/:orderId/file', protect, validate(orderIdParamSchema), controller.downloadProof);
+
 router.patch(
   '/:id/approve',
   protect,
   authorize('SUPER_ADMIN'),
   csrfProtection,
-  validate(paymentProofIdSchema),
+  validate(approvePaymentProofSchema),
   controller.approvePaymentProof
 );
 

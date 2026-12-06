@@ -6,10 +6,6 @@ import { LEGACY_GST_RATE, calculateLineTax, money, normalizeGstRate } from '../.
 
 import fs from 'fs';
 import path from 'path';
-import { fileURLToPath } from 'url';
-
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
 
 export const generateInvoice = async (orderId, force = false) => {
   console.log(`[InvoiceService] 🚀 Generating invoice for Order: ${orderId}`);
@@ -20,6 +16,10 @@ export const generateInvoice = async (orderId, force = false) => {
 
   // 🔥 Prevent duplicate invoice record, but allow re-generating file
   let invoice = await repo.findByOrderId(order._id);
+  if (!invoice && order.paymentMethod === 'BANK_TRANSFER' &&
+      (order.paymentStatus !== 'PAID' || order.metadata?.inventoryNeedsReview)) {
+    throw new AppError('Invoice is awaiting bank payment and inventory confirmation', 409, 'INVOICE_PENDING_SETTLEMENT');
+  }
   
   if (invoice && invoice.fileUrl && !force) {
     // Check if file exists on disk
@@ -76,7 +76,7 @@ export const generateInvoice = async (orderId, force = false) => {
   // Generate PDF synchronously (wait for it)
   try {
     console.log(`[InvoiceService] 🎨 Starting PDF generation for ${invoice.invoiceNumber}`);
-    const pdfPath = await createInvoicePDF(invoice, { ...order.toObject(), itemDetails }, order.userId);
+    await createInvoicePDF(invoice, { ...order.toObject(), itemDetails }, order.userId);
     invoice.fileUrl = `/uploads/invoices/invoice-${invoice.invoiceNumber}.pdf`;
     await invoice.save();
     console.log(`[InvoiceService] ✨ Invoice ${invoice.invoiceNumber} saved successfully`);

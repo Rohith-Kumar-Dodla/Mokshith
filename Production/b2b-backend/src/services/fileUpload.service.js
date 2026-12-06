@@ -1,9 +1,11 @@
 import fs from 'fs';
+import path from 'node:path';
+import { randomUUID } from 'node:crypto';
 import { cloudinaryService } from './cloudinary.service.js';
 import { s3Service } from './s3.service.js';
 import { logger } from '../config/logger.js';
 
-export const uploadFile = async (file, folder = 'images') => {
+export const uploadFile = async (file, folder = 'images', { allowLocalBuffer = false } = {}) => {
   if (!file) {
     throw new Error('No file provided for upload');
   }
@@ -31,6 +33,14 @@ export const uploadFile = async (file, folder = 'images') => {
       url: `/uploads/${filename}`,
       publicId: null,
     };
+  }
+
+  if (allowLocalBuffer && file.buffer) {
+    const directory = path.resolve('uploads');
+    const filename = randomUUID() + path.extname(file.originalname).toLowerCase();
+    await fs.promises.mkdir(directory, { recursive: true });
+    await fs.promises.writeFile(path.join(directory, filename), file.buffer, { flag: 'wx' });
+    return { url: `/uploads/${filename}`, publicId: null };
   }
 
   if (file.buffer) {

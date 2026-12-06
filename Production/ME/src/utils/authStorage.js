@@ -1,5 +1,6 @@
 const TAB_SESSION_KEY = 'tabSessionId';
 const AUTH_SESSION_PREFIX = 'auth_session_';
+export const AUTH_SESSION_CHANGED = 'auth-session-changed';
 
 const LEGACY_AUTH_KEYS = [
   'accessToken',
@@ -163,6 +164,9 @@ export function persistSession({ accessToken, refreshToken, csrfToken, user, rol
   writeSession(next);
   // Ensure no leftover global keys can overwrite another tab later.
   clearLegacyAuthKeys();
+  if (current.accessToken !== next.accessToken && typeof window !== 'undefined') {
+    window.dispatchEvent(new Event(AUTH_SESSION_CHANGED));
+  }
 }
 
 export function clearAuthStorage() {
@@ -174,4 +178,5 @@ export function clearAuthStorage() {
   if (canUseSessionStorage()) {
     sessionStorage.removeItem(TAB_SESSION_KEY);
   }
+  if (typeof window !== 'undefined') window.dispatchEvent(new Event(AUTH_SESSION_CHANGED));
 }

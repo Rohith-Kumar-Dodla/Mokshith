@@ -31,7 +31,7 @@ const sanitizeObject = (target, req) => {
       if (req) {
         logger.warn('⚠️ Potential NoSQL injection attempt blocked', {
           ip: req.ip,
-          path: req.originalUrl,
+          path: req.path,
           key,
         });
       }

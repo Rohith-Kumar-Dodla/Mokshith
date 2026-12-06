@@ -29,7 +29,7 @@ const ProductDetails = () => {
   const [selectedTab, setSelectedTab] = useState('description');
   const [cartMessage, setCartMessage] = useState(null);
   const { addToCart, actionLoading: cartLoading } = useCart({ autoLoad: false });
-  const { addToWishlist, actionLoading: wishlistLoading } = useWishlist({ autoLoad: false });
+  const { addToWishlist } = useWishlist({ autoLoad: false });
   const addingRef = useRef(false);
   const [adding, setAdding] = useState(false);
 

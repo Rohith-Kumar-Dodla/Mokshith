@@ -38,29 +38,7 @@ function Toast({ message, type, onClose }) {
 }
 
 export default function SettingsPage({ PageHeader, role = 'vendor' }) {
-  const {
-    profile,
-    settings,
-    sessions,
-    loading,
-    saving,
-    error,
-    success,
-    twoFASetup,
-    clearMessages,
-    loadAll,
-    saveProfile,
-    uploadProfilePhoto,
-    saveSettings,
-    changePassword,
-    logoutAllDevices,
-    revokeSession,
-    start2FASetup,
-    confirm2FASetup,
-    disable2FA,
-    setProfile,
-    setSettings,
-  } = useSettings();
+  const { profile, settings, sessions, loading, saving, error, success, twoFASetup, clearMessages, loadAll, saveProfile, uploadProfilePhoto, saveSettings, changePassword, logoutAllDevices, revokeSession, start2FASetup, confirm2FASetup, disable2FA } = useSettings();
 
   const [activeTab, setActiveTab] = useState(role === 'delivery' ? 'account' : 'profile');
   const [profileForm, setProfileForm] = useState({});

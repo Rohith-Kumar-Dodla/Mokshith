@@ -3,6 +3,7 @@ import * as service from './logistics.service.js';
 import Order from '../order/order.model.js';
 import Warehouse from '../warehouse/warehouse.model.js';
 import { successResponse } from '../../utils/responseHandler.js';
+import { emitToSocketAudience } from '../../config/realtime.js';
 
 export const createShipment = asyncHandler(async (req, res) => {
   const order = await Order.findById(req.params.orderId).populate('userId');
@@ -105,13 +106,10 @@ export const updateLocation = asyncHandler(async (req, res) => {
   const shipment = await service.updateLocation(req.params.id, { lat, lng }, req.user._id);
 
   // Emit real-time location update
-  const io = global.io || req.app.get('io');
-  if (io) {
-    io.emit('locationUpdate', {
-      deliveryId: req.params.id,
-      location: { lat, lng }
-    });
-  }
+  emitToSocketAudience('locationUpdate', {
+    deliveryId: req.params.id,
+    location: { lat, lng },
+  }, [req.user._id], { operators: true });
 
   successResponse(res, shipment, 'Location updated');
 });

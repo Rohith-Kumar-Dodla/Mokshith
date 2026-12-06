@@ -12,7 +12,6 @@ import { comparePassword } from '../../utils/comparePassword.js';
 import {
   generateAccessToken,
   generateRefreshToken,
-  verifyToken,
 } from './auth.token.js';
 import { USER_STATUS } from '../../constants/userStatus.js';
 import { ROLES } from '../../constants/roles.js';
@@ -21,7 +20,7 @@ import { validatePassword, checkPasswordBreach } from '../../utils/passwordPolic
 import { isAuthStrictMode } from '../../config/authStrictMode.js';
 import { fraudDetection } from '../../services/fraudDetection.service.js';
 import { twoFactorAuth } from '../../services/twoFactorAuth.service.js';
-import RefreshToken from '../../models/RefreshToken.model.js';
+import RefreshToken, { digestRefreshToken } from '../../models/RefreshToken.model.js';
 import PasswordResetToken from '../../models/PasswordResetToken.model.js';
 import crypto from 'crypto';
 import { logger } from '../../config/logger.js';
@@ -46,7 +45,7 @@ export const register = async (data, req = {}) => {
   }
 
   // Track registration attempts (fraud detection)
-  await fraudDetection.trackRegistration(ip, email);
+  await fraudDetection.trackRegistration(ip);
 
   // Check if email or mobile already exists
   const existingEmail = email ? await findUserByEmailOrMobile(email) : null;
@@ -72,7 +71,7 @@ export const register = async (data, req = {}) => {
   if (isAuthStrictMode()) {
     const breachCheck = await checkPasswordBreach(password);
     if (breachCheck.breached && breachCheck.count > 1000) {
-      logger.warn('User attempted to register with breached password', { email, breachCount: breachCheck.count });
+      logger.warn('Registration blocked by password breach check');
       throw new AppError(
         'This password has been exposed in data breaches. Please choose a different password',
         400
@@ -114,7 +113,7 @@ export const register = async (data, req = {}) => {
     logger.error('Failed to create credit account:', err);
   }
 
-  logger.info('User registered', { userId: user._id, email, role: user.role });
+  logger.info('User registered', { userId: user._id, role: user.role });
   await publishSuperAdminEvent('USER_REGISTERED', { entityType: 'USER', entityId: user._id, businessKey: 'registered', message: `${user.businessName || user.name} submitted a new vendor registration.` });
 
   return sanitizeUser(user);
@@ -145,10 +144,7 @@ export const loginWithPassword = async ({ mobile, identifier, password }, req = 
     user = await findUserByEmailOrMobile(loginIdentifier);
   } catch (lookupError) {
     if (isDatabaseConnectionError(lookupError)) {
-      logger.error('Login failed due to database connectivity', {
-        identifier: loginIdentifier,
-        error: lookupError.message,
-      });
+      logger.error('Login failed due to database connectivity');
       throw new AppError('Database temporarily unavailable', 503);
     }
     throw lookupError;
@@ -163,7 +159,7 @@ export const loginWithPassword = async ({ mobile, identifier, password }, req = 
 
   if (!isMatch) {
     await fraudDetection.trackLoginAttempt(loginIdentifier, ip, false);
-    logger.warn('Failed login attempt', { identifier: loginIdentifier, ip });
+    logger.warn('Failed login attempt', { userId: user._id });
     throw new AppError('Invalid credentials', 401, 'INVALID_CREDENTIALS');
   }
 
@@ -188,34 +184,55 @@ export const loginWithPassword = async ({ mobile, identifier, password }, req = 
 
   // Check if 2FA is enabled
   if (user.twoFactorEnabled) {
+    const challengeToken = crypto.randomBytes(32).toString('hex');
+    await User.updateOne({ _id: user._id }, { $set: {
+      twoFactorLoginChallengeHash: digestRefreshToken(challengeToken),
+      twoFactorLoginChallengeExpiresAt: new Date(Date.now() + 5 * 60 * 1000),
+    } });
     // Return indicator that 2FA is required
     return {
       requires2FA: true,
+      challengeToken,
       userId: user._id,
       email: user.email,
       twoFactorMethod: user.twoFactorMethod || 'totp'
     };
   }
 
-  // Generate tokens
+  return issueSession(user, req);
+};
+
+async function issueSession(user, req, challengeToken, usedBackupCode) {
   // Create a single active session id and persist on user
   const sessionId = crypto.randomUUID();
   const userAgent = req.get?.('user-agent') || 'unknown';
   const device = parseUserAgent(userAgent);
 
-  await updateUser(user._id, {
+  const filter = { _id: user._id, status: user.status, isDeleted: { $ne: true } };
+  if (challengeToken) {
+    filter.twoFactorEnabled = true;
+    filter.twoFactorLoginChallengeHash = digestRefreshToken(challengeToken);
+    filter.twoFactorLoginChallengeExpiresAt = { $gt: new Date() };
+  }
+  const update = { $set: {
     activeSessionId: sessionId,
     lastLoginAt: new Date(),
     lastLoginDevice: `${device.browser} ${device.os}`,
     lastLoginIp: req.ip || 'unknown',
-  });
+  }, $unset: { twoFactorLoginChallengeHash: 1, twoFactorLoginChallengeExpiresAt: 1 } };
+  if (usedBackupCode) {
+    filter.twoFactorBackupCodes = usedBackupCode;
+    update.$pull = { twoFactorBackupCodes: usedBackupCode };
+  }
+  const result = await User.updateOne(filter, update);
+  if (!result.modifiedCount) throw new AppError('Sign in again to continue', 401);
 
   // Ensure access token contains sessionId
   user.activeSessionId = sessionId;
   const accessToken = generateAccessToken(user);
   const refreshTokenValue = await createRefreshToken(user, req);
 
-  logger.info('User logged in', { userId: user._id, ip });
+  logger.info('User logged in', { userId: user._id });
 
   return { 
     user: sanitizeUser(user), 
@@ -237,11 +254,10 @@ export const refreshAuthToken = async (token, req = {}) => {
     if (isDatabaseConnectionError(lookupError)) {
       logger.error('Refresh token lookup failed due to database connectivity', {
         ip,
-        error: lookupError.message,
       });
       throw new AppError('Database temporarily unavailable', 503);
     }
-    logger.error('Refresh token lookup failed', { ip, error: lookupError.message });
+    logger.error('Refresh token lookup failed', { ip });
     throw lookupError;
   }
 
@@ -254,7 +270,6 @@ export const refreshAuthToken = async (token, req = {}) => {
   if (refreshTokenDoc.reuseDetected) {
     logger.error('Refresh token reuse detected - revoking entire family', {
       userId: refreshTokenDoc.userId,
-      family: refreshTokenDoc.family,
       ip
     });
 
@@ -263,9 +278,6 @@ export const refreshAuthToken = async (token, req = {}) => {
     
     throw new AppError('Security violation detected. Please log in again', 401);
   }
-
-  // Mark token as used
-  await refreshTokenDoc.markUsed();
 
   // Get user
   let user;
@@ -298,14 +310,24 @@ export const refreshAuthToken = async (token, req = {}) => {
     throw new AppError('Account is not active', 403);
   }
 
-  // Generate new access token
+  if (refreshTokenDoc.sessionId && refreshTokenDoc.sessionId !== user.activeSessionId) {
+    throw new AppError('Session expired. Please sign in again.', 401, 'SESSION_REPLACED');
+  }
+
+  const now = new Date();
+  const claim = await RefreshToken.updateOne(
+    { _id: refreshTokenDoc._id, isRevoked: false, expiresAt: { $gt: now } },
+    {
+      $set: { isRevoked: true, revokedAt: now, revokedBy: 'system', revokedReason: 'rotated', lastUsedAt: now },
+      $inc: { usageCount: 1 },
+    }
+  );
+  if (!claim.modifiedCount) throw new AppError('Refresh token has already been used', 401);
+
   const accessToken = generateAccessToken(user);
 
   // Generate new refresh token (rotation)
   const newRefreshToken = await createRefreshToken(user, req, refreshTokenDoc.family);
-
-  // Revoke old refresh token
-  await refreshTokenDoc.revoke('system', 'rotated');
 
   logger.info('Tokens rotated successfully', { userId: user._id });
 
@@ -331,7 +353,8 @@ const createRefreshToken = async (user, req = {}, existingFamily = null) => {
 
   await RefreshToken.create({
     userId: user._id,
-    token: tokenValue,
+    token: digestRefreshToken(tokenValue),
+    sessionId: user.activeSessionId || null,
     family,
     expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000), // 7 days
     deviceInfo,
@@ -344,11 +367,17 @@ const createRefreshToken = async (user, req = {}, existingFamily = null) => {
 /**
  * Verify 2FA code during login
  */
-export const verify2FALogin = async ({ userId, code }, req = {}) => {
-  const user = await findUserById(userId);
+export const verify2FALogin = async ({ userId, code, challengeToken }, req = {}) => {
+  if (!challengeToken) throw new AppError('Sign in again to complete 2FA', 401);
+  const user = await User.findOne({
+    _id: userId,
+    twoFactorLoginChallengeHash: digestRefreshToken(challengeToken),
+    twoFactorLoginChallengeExpiresAt: { $gt: new Date() },
+    isDeleted: { $ne: true },
+  }).select('+twoFactorSecret +twoFactorBackupCodes');
 
   if (!user) {
-    throw new AppError('User not found', 404);
+    throw new AppError('Sign in again to complete 2FA', 401);
   }
 
   if (!user.twoFactorEnabled) {
@@ -367,24 +396,11 @@ export const verify2FALogin = async ({ userId, code }, req = {}) => {
     throw new AppError('Invalid 2FA code', 401);
   }
 
-  // If backup code was used, mark it as used
-  if (result.method === 'backup_code') {
-    user.twoFactorBackupCodes.splice(result.usedCodeIndex, 1);
-    await user.save();
-    logger.warn('Backup code used for login', { userId: user._id });
+  if (user.status !== USER_STATUS.ACTIVE && user.role !== ROLES.SUPER_ADMIN) {
+    throw new AppError('Account is not active', 403);
   }
-
-  // Generate tokens
-  const accessToken = generateAccessToken(user);
-  const refreshToken = await createRefreshToken(user, req);
-
-  logger.info('2FA login successful', { userId: user._id, method: result.method });
-
-  return {
-    user: sanitizeUser(user),
-    accessToken,
-    refreshToken
-  };
+  const usedBackupCode = result.method === 'backup_code' ? user.twoFactorBackupCodes[result.usedCodeIndex] : undefined;
+  return issueSession(user, req, challengeToken, usedBackupCode);
 };
 
 /**
@@ -565,7 +581,7 @@ export const logout = async (refreshToken) => {
     // Clear activeSessionId for the user to invalidate sessions
     try {
       await updateUser(tokenDoc.userId, { activeSessionId: null });
-    } catch (err) {
+    } catch {
       logger.warn('Failed to clear activeSessionId on logout', { userId: tokenDoc.userId });
     }
     logger.info('User logged out', { userId: tokenDoc.userId });
@@ -684,13 +700,17 @@ export const resetPassword = async (token, newPassword) => {
 
   const hashedPassword = await hashPassword(newPassword);
 
-  await updateUser(user._id, {
-    password: hashedPassword,
-    lastPasswordChange: new Date(),
-  });
+  const now = new Date();
+  const claim = await PasswordResetToken.updateOne(
+    { _id: resetDoc._id, usedAt: null, expiresAt: { $gt: now } },
+    { $set: { usedAt: now } }
+  );
+  if (!claim.modifiedCount) throw new AppError('Invalid or expired reset token', 400);
 
-  resetDoc.usedAt = new Date();
-  await resetDoc.save();
+  await User.updateOne({ _id: user._id }, {
+    $set: { password: hashedPassword, lastPasswordChange: now, activeSessionId: null },
+    $unset: { twoFactorLoginChallengeHash: 1, twoFactorLoginChallengeExpiresAt: 1 },
+  });
 
   await RefreshToken.revokeAllUserTokens(user._id, 'password_reset');
 

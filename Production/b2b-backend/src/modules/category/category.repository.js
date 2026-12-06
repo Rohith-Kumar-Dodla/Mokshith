@@ -57,5 +57,5 @@ export const updateCategory = async (id, data) => {
   return withCount;
 };
 
-export const deleteCategory = async (id) =>
-  Category.findByIdAndDelete(id);
+export const deleteCategory = async (id, version = {}) =>
+  Category.findOneAndDelete({ _id: id, ...version });

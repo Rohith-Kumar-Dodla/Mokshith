@@ -2,6 +2,29 @@ import { getRazorpay, isRazorpayEnabled } from '../../config/razorpay.js';
 import crypto from 'crypto';
 import { env } from '../../config/env.js';
 import { logger } from '../../config/logger.js';
+import AppError from '../../errors/AppError.js';
+
+async function withGatewayDeadline(operation, ms) {
+  let timer;
+  try {
+    return await Promise.race([
+      operation,
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error('Razorpay API deadline exceeded')), ms);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function fetchCapture(paymentId) {
+  try {
+    return await withGatewayDeadline(getRazorpay().payments.fetch(paymentId), 10000);
+  } catch {
+    throw new AppError('Payment capture could not be confirmed. Check the order status before retrying.', 503, 'PAYMENT_CAPTURE_UNAVAILABLE');
+  }
+}
 
 /**
  * Creates a Razorpay order for payment processing
@@ -44,15 +67,7 @@ export const createPaymentOrder = async ({ amount, currency = 'INR', receipt }) 
   }
 
   try {
-    // 🔒 Timeout protection: 10 second timeout for Razorpay API
-    const timeoutPromise = new Promise((_, reject) => {
-      setTimeout(() => reject(new Error('Razorpay API timeout after 10 seconds')), 10000);
-    });
-    
-    const order = await Promise.race([
-      razorpay.orders.create(options),
-      timeoutPromise
-    ]);
+    const order = await withGatewayDeadline(razorpay.orders.create(options), 10000);
     
     logger.info('Razorpay order created successfully', {
       orderId: order.id,
@@ -196,15 +211,7 @@ export const createRefund = async ({ paymentId, amount, notes, receipt }) => {
       isPartial: !!refundOptions.amount,
     });
 
-    // 🔒 Timeout protection: 15 second timeout for refund API
-    const timeoutPromise = new Promise((_, reject) => {
-      setTimeout(() => reject(new Error('Razorpay refund API timeout after 15 seconds')), 15000);
-    });
-
-    const refund = await Promise.race([
-      razorpay.payments.refund(paymentId, refundOptions),
-      timeoutPromise,
-    ]);
+    const refund = await withGatewayDeadline(razorpay.payments.refund(paymentId, refundOptions), 15000);
 
     logger.info('Razorpay refund created successfully', {
       refundId: refund.id,
@@ -253,11 +260,7 @@ export const fetchRefund = async (refundId) => {
       throw new Error('Refund ID is required');
     }
 
-    const timeoutPromise = new Promise((_, reject) => {
-      setTimeout(() => reject(new Error('Razorpay fetch refund timeout')), 10000);
-    });
-
-    const refund = await Promise.race([razorpay.refunds.fetch(refundId), timeoutPromise]);
+    const refund = await withGatewayDeadline(razorpay.refunds.fetch(refundId), 10000);
 
     return {
       id: refund.id,

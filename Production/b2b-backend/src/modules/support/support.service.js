@@ -6,9 +6,9 @@ import { USER_STATUS } from '../../constants/userStatus.js';
 import { sendNotification } from '../notification/notification.service.js';
 import { logger } from '../../config/logger.js';
 import { logAction } from '../audit/audit.service.js';
+import { emitToSocketAudience } from '../../config/realtime.js';
 
 function emitSupportUpdate(ticket, event = 'support:updated') {
-  if (!global.io) return;
   const payload = {
     ticketId: ticket._id,
     publicTicketId: ticket.ticketId,
@@ -17,10 +17,7 @@ function emitSupportUpdate(ticket, event = 'support:updated') {
     lastMessageAt: ticket.lastMessageAt,
     updatedAt: ticket.updatedAt,
   };
-  global.io.emit(event, payload);
-  if (ticket.userId) {
-    global.io.to(String(ticket.userId._id || ticket.userId)).emit(event, payload);
-  }
+  emitToSocketAudience(event, payload, [ticket.userId], { operators: true });
 }
 
 async function notifyAdmins(title, message) {

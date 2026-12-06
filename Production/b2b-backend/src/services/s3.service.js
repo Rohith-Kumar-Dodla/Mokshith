@@ -83,7 +83,7 @@ class S3Service {
   /**
    * Upload file to S3 with retry logic
    */
-  async upload(file, folder = 'uploads') {
+  async upload(file, folder = 'uploads', { privateObject = false } = {}) {
     if (!this.enabled) {
       throw new Error('S3 storage is not enabled');
     }
@@ -102,8 +102,8 @@ class S3Service {
           Key: key,
           Body: file.buffer,
           ContentType: file.mimetype,
-          ACL: 'public-read',
-          CacheControl: 'max-age=31536000',
+          ...(!privateObject && { ACL: 'public-read' }),
+          CacheControl: privateObject ? 'private, no-store' : 'max-age=31536000',
           Metadata: {
             originalName: file.originalname,
             uploadedAt: new Date().toISOString()
@@ -112,8 +112,8 @@ class S3Service {
 
         await this.client.send(command);
 
-        const url = this.getPublicUrl(key);
-        logger.info('File uploaded to S3', { key, url });
+        const url = privateObject ? null : this.getPublicUrl(key);
+        logger.info('File uploaded to S3', { key });
 
         return {
           key,

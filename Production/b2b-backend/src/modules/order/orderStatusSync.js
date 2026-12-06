@@ -4,6 +4,7 @@ import { DELIVERY_STATUS } from '../../constants/deliveryStatus.js';
 import { validateTransition } from './order.workflow.js';
 import { logger } from '../../config/logger.js';
 import Order from './order.model.js';
+import { emitToSocketAudience } from '../../config/realtime.js';
 
 export const LOGISTICS_TO_ORDER_STATUS = {
   [DELIVERY_STATUS.PENDING]: ORDER_STATUS.ASSIGNED,
@@ -78,8 +79,6 @@ export function shouldApplyDeliveryOrderStatus(currentStatus, nextStatus) {
 }
 
 export function emitOrderStatusUpdate(order, previousStatus, meta = {}) {
-  if (!global.io) return;
-
   const payload = {
     orderId: order._id,
     status: order.status,
@@ -87,23 +86,23 @@ export function emitOrderStatusUpdate(order, previousStatus, meta = {}) {
     statusHistory: order.statusHistory,
     updatedAt: order.updatedAt,
     logisticsStatus: meta.logisticsStatus || null,
-    deliveryPartnerId: meta.deliveryPartnerId || null,
+    deliveryPartnerId: meta.deliveryPartnerId?._id || meta.deliveryPartnerId || null,
   };
 
-  global.io.emit('order:statusUpdated', payload);
-  global.io.emit('delivery:statusUpdated', {
+  emitToSocketAudience('order:statusUpdated', payload, [order.userId], { operators: true });
+  emitToSocketAudience('delivery:statusUpdated', {
     ...payload,
     shipmentId: meta.shipmentId || null,
     orderStatus: order.status,
     logisticsStatus: meta.logisticsStatus || null,
-  });
+  }, [order.userId, meta.deliveryPartnerId], { operators: true });
 }
 
 export async function applyOrderStatusUpdate(
   orderId,
   newStatus,
   actor = {},
-  { note = '', source = 'admin', logisticsStatus = null, shipmentId = null } = {}
+  { note = '', source = 'admin', logisticsStatus = null, shipmentId = null, deliveryPartnerId = null } = {}
 ) {
   const order = await Order.findById(orderId);
   if (!order) {
@@ -159,7 +158,7 @@ export async function applyOrderStatusUpdate(
   emitOrderStatusUpdate(order, previousStatus, {
     logisticsStatus,
     shipmentId,
-    deliveryPartnerId: actor.id || actor._id,
+    deliveryPartnerId,
   });
 
   return order;
@@ -176,5 +175,6 @@ export async function syncOrderStatusFromLogistics(orderId, logisticsStatus, act
     logisticsStatus,
     note: options.note,
     shipmentId: options.shipmentId,
+    deliveryPartnerId: options.deliveryPartnerId,
   });
 }

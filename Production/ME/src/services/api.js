@@ -13,12 +13,12 @@ const CSRF_EXEMPT_URL_PATTERNS = [
   '/auth/refresh-token',
   '/auth/forgot-password',
   '/auth/reset-password',
-  '/auth/2fa/verify-login',
+  '/auth/2fa/verify',
   '/auth/csrf-token',
 ];
 
 const isCsrfExemptRequest = (url = '') =>
-  CSRF_EXEMPT_URL_PATTERNS.some((pattern) => String(url).includes(pattern));
+  CSRF_EXEMPT_URL_PATTERNS.some((pattern) => String(url).split(/[?#]/, 1)[0].replace(/\/$/, '').endsWith(pattern));
 
 const configuredApiBaseUrl = import.meta.env.VITE_API_BASE_URL;
 // Support runtime-injected global (window.__BACKEND_URL__) for platforms where build-time env is unavailable
@@ -93,20 +93,6 @@ api.interceptors.request.use(
       config.timeout = Math.max(config.timeout || 0, 60000);
     }
 
-    // TEMP LOG: trace outgoing requests for duplicate detection (only in non-production)
-    if (import.meta.env.DEV) {
-      try {
-        console.debug('API request', {
-          url: config.url,
-          method: config.method,
-          headers: config.headers,
-          data: config.data,
-        });
-      } catch (e) {
-        // ignore
-      }
-    }
-
     return config;
   },
   (error) => Promise.reject(error)
@@ -126,15 +112,15 @@ api.interceptors.response.use(
     }
 
     const backendCode = error.response?.data?.error?.code;
-    if (backendCode === 'SESSION_REPLACED') {
+    if (status === 401 && backendCode === 'SESSION_REPLACED') {
       // Only invalidate this tab's session — never broadcast to other tabs.
-      clearAuthStorage();
       redirectToLogin();
       return Promise.reject(error);
     }
 
     // One CSRF retry: refresh header+cookie via single-flight. Order create keeps the same Idempotency-Key.
-    if (isCsrfError(error) && originalRequest && !originalRequest._csrfRetry) {
+    if (isCsrfError(error) && originalRequest && !originalRequest._csrfRetry &&
+        STATE_CHANGING_METHODS.includes(originalRequest.method?.toLowerCase()) && !isCsrfExemptRequest(requestUrl)) {
       originalRequest._csrfRetry = true;
       const csrfToken = await fetchCsrfToken(api, true);
       if (csrfToken) {
@@ -147,21 +133,13 @@ api.interceptors.response.use(
       status !== 401 ||
       !originalRequest ||
       originalRequest._retry ||
-      requestUrl.includes('/auth/login') ||
-      requestUrl.includes('/auth/refresh-token')
+      isCsrfExemptRequest(requestUrl)
     ) {
-      // If this is a 403 to analytics or payment-finance endpoints, return neutral response instead of throwing
-      if (status === 403 && originalRequest && (
-        requestUrl.includes('/analytics') ||
-        requestUrl.includes('/payments/bank-transfer') ||
-        requestUrl.includes('/payments/bank-transfer') // duplicate intentionally safe
-      )) {
-        return Promise.resolve({ data: null, status: 200 });
-      }
       return Promise.reject(error);
     }
 
     if (isRefreshing) {
+      originalRequest._retry = true;
       return new Promise((resolve, reject) => {
         failedQueue.push({ resolve, reject });
       }).then((token) => {
@@ -185,6 +163,7 @@ api.interceptors.response.use(
       const response = await api.post('/auth/refresh-token', { refreshToken });
       const payload = response.data?.data ?? {};
       const { accessToken, refreshToken: newRefreshToken } = payload;
+      if (!accessToken || !newRefreshToken) throw new Error('The session refresh response was incomplete');
 
       persistSession({
         accessToken,
@@ -198,7 +177,7 @@ api.interceptors.response.use(
       return api(originalRequest);
     } catch (refreshError) {
       processQueue(refreshError, null);
-      redirectToLogin();
+      if ([401, 403].includes(refreshError.response?.status)) redirectToLogin();
       return Promise.reject(refreshError);
     } finally {
       isRefreshing = false;

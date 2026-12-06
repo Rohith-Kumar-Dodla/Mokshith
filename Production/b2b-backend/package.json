@@ -5,7 +5,7 @@
   "main": "server.js",
   "type": "module",
   "engines": {
-    "node": ">=20"
+    "node": ">=22.12.0 <23"
   },
   "scripts": {
     "start": "node server.js",
@@ -19,8 +19,8 @@
     "test:infrastructure": "cross-env NODE_OPTIONS=--experimental-vm-modules jest --config=jest.infrastructure.cjs",
     "test:coverage": "cross-env NODE_OPTIONS=--experimental-vm-modules jest --coverage",
     "test:watch": "cross-env NODE_OPTIONS=--experimental-vm-modules jest --watch",
-    "lint": "eslint . || echo 'ESLint not configured'",
-    "lint:fix": "eslint . --fix || echo 'ESLint not configured'",
+    "lint": "eslint src",
+    "lint:fix": "eslint src --fix",
     "format": "prettier --write . || echo 'Prettier not configured'",
     "format:check": "prettier --check . || echo 'Prettier not configured'",
     "verify:superadmin": "node scripts/verifySuperAdmin.js",
@@ -75,7 +75,6 @@
     "jest": "^30.4.2",
     "mongodb-memory-server": "^10.1.2",
     "nodemon": "^3.1.9",
-    "cross-env": "^7.0.3",
     "prettier": "^3.5.1",
     "supertest": "^7.0.0"
   }

@@ -1,15 +1,15 @@
 /**
  * Mirrors backend AUTH_STRICT_MODE for client-side validation messages.
- * Production builds default to strict unless VITE_AUTH_STRICT_MODE=false.
+ * Both applications default to strict unless explicitly configured otherwise.
  */
 export const isAuthStrictMode = () => {
-  if (import.meta.env.VITE_AUTH_STRICT_MODE === 'true') {
+  if (['true', '1'].includes(import.meta.env.VITE_AUTH_STRICT_MODE)) {
     return true;
   }
   if (import.meta.env.VITE_AUTH_STRICT_MODE === 'false') {
     return false;
   }
-  return import.meta.env.PROD;
+  return !import.meta.env.VITE_AUTH_STRICT_MODE;
 };
 
 export const getPasswordMinLength = () => (isAuthStrictMode() ? 12 : 6);

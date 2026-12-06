@@ -1,4 +1,5 @@
 import { describe, it, expect, jest, beforeEach, afterEach } from '@jest/globals';
+import { createHash } from 'node:crypto';
 import * as passwordPolicy from '../../src/utils/passwordPolicy.js';
 import AppError from '../../src/errors/AppError.js';
 
@@ -122,18 +123,26 @@ describe('Password Policy Service - Unit Tests', () => {
 
   describe('checkPasswordBreach()', () => {
     it('should return breach info object', async () => {
+      const hash = createHash('sha1').update('password123').digest('hex').toUpperCase();
+      jest.spyOn(global, 'fetch').mockResolvedValue({
+        ok: true,
+        text: async () => `${hash.slice(5)}:42`,
+      });
       const result = await passwordPolicy.checkPasswordBreach('password123');
       expect(result).toHaveProperty('breached');
       expect(result).toHaveProperty('count');
       expect(typeof result.breached).toBe('boolean');
       expect(typeof result.count).toBe('number');
+      expect(result).toEqual({ breached: true, count: 42 });
     });
 
     it('should handle API errors gracefully', async () => {
+      jest.spyOn(global, 'fetch').mockRejectedValue(new Error('Fixture provider unavailable'));
       const result = await passwordPolicy.checkPasswordBreach('RandomNonBreached@Pass2024!');
       expect(result).toHaveProperty('breached');
       expect(result).toHaveProperty('count');
       expect(typeof result.breached).toBe('boolean');
+      expect(result).toEqual({ breached: false, count: 0 });
     });
   });
 

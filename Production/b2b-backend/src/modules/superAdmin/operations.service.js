@@ -1,3 +1,4 @@
+import { findLocalMedia, findPrivateMedia } from '../../utils/privateMedia.js';
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
@@ -15,7 +16,6 @@ import CompanyDocument from '../companyDocument/companyDocument.model.js';
 import Audit from '../audit/audit.model.js';
 import AppError from '../../errors/AppError.js';
 import { ROLES } from '../../constants/roles.js';
-import { uploadFile } from '../../services/fileUpload.service.js';
 import { s3Service } from '../../services/s3.service.js';
 import { cloudinaryService } from '../../services/cloudinary.service.js';
 
@@ -113,7 +113,8 @@ export async function createDocument(body, file, actor, ip) {
     else throw new AppError('Uploaded document content is unavailable', 400);
     result = { url: `private://${filename}`, publicId: filename };
   } else {
-    result = await uploadFile(file, 'company-documents');
+    const uploaded = await s3Service.upload(file, 'company-documents', { privateObject: true });
+    result = { url: 's3-private://' + uploaded.key, publicId: uploaded.key };
   }
   const document = await CompanyDocument.create({ name: body.name, type: body.type, description: body.description || '', documentNumber: body.documentNumber || '', issuedDate: body.issuedDate || undefined, expiryDate: body.expiryDate || undefined, notes: body.notes || '', fileUrl: result.url, fileKey: result.publicId, originalName: file.originalname, mimeType: file.mimetype, fileSize: file.size, uploadedBy: actor });
   await Audit.create({ userId: actor, action: 'UPLOAD_COMPANY_DOCUMENT', entity: 'COMPANY_DOCUMENT', entityId: document._id, details: `Uploaded company document: ${document.name}`, ip, severity: 'INFO' });
@@ -136,19 +137,25 @@ export async function listDocuments(query) {
 export async function getDocumentFile(id) {
   const document = await CompanyDocument.findOne({ _id: id, isArchived: false }).select('+fileUrl +fileKey').lean();
   if (!document) throw new AppError('Document not found', 404);
-  if (document.fileUrl.startsWith('private://')) return { document, localPath: path.resolve(process.cwd(), 'private-uploads', 'company-documents', document.fileUrl.slice(10)) };
-  if (document.fileKey && s3Service.isEnabled()) return { document, redirect: await s3Service.getPresignedUrl(document.fileKey, 300) };
-  if (document.fileUrl.startsWith('/uploads/')) return { document, localPath: path.resolve(process.cwd(), document.fileUrl.slice(1)) };
-  return { document, redirect: document.fileUrl };
+  if (document.fileUrl.startsWith('private://')) return { document, localPath: findLocalMedia([path.resolve('private-uploads/company-documents')], [document.fileUrl.slice(10)]) };
+  if (document.fileUrl.startsWith('s3-private://') && s3Service.isEnabled()) return { document, redirect: await s3Service.getPresignedUrl(document.fileKey, 300) };
+  if (document.fileUrl.startsWith('/uploads/')) return { document, localPath: findPrivateMedia(document.fileUrl, 'company-documents') };
+  throw new AppError('Document storage requires migration', 503);
 }
 
 export async function archiveDocument(id, actor, ip) {
   const document = await CompanyDocument.findOneAndUpdate({ _id: id, isArchived: false }, { isArchived: true }, { new: true }).select('+fileUrl +fileKey');
   if (!document) throw new AppError('Document not found', 404);
-  if (document.fileUrl.startsWith('private://')) { const target = path.resolve(process.cwd(), 'private-uploads', 'company-documents', document.fileUrl.slice(10)); const root = path.resolve(process.cwd(), 'private-uploads', 'company-documents'); if (target.startsWith(root) && fs.existsSync(target)) fs.unlinkSync(target); }
+  if (document.fileUrl.startsWith('private://')) {
+    const target = findLocalMedia([path.resolve('private-uploads/company-documents')], [document.fileUrl.slice(10)]);
+    if (target) fs.unlinkSync(target);
+  }
   else if (document.fileKey && s3Service.isEnabled()) await s3Service.delete(document.fileKey);
   else if (document.fileKey && cloudinaryService.isEnabled()) await cloudinaryService.delete(document.fileKey);
-  else if (document.fileUrl.startsWith('/uploads/')) { const target = path.resolve(process.cwd(), document.fileUrl.slice(1)); const root = path.resolve(process.cwd(), 'uploads'); if (target.startsWith(root) && fs.existsSync(target)) fs.unlinkSync(target); }
+  else if (document.fileUrl.startsWith('/uploads/')) {
+    const target = findPrivateMedia(document.fileUrl, 'company-documents');
+    if (target) fs.unlinkSync(target);
+  }
   await Audit.create({ userId: actor, action: 'ARCHIVE_COMPANY_DOCUMENT', entity: 'COMPANY_DOCUMENT', entityId: id, details: `Archived company document: ${document.name}`, ip, severity: 'WARNING' });
   return { message: 'Document archived' };
 }

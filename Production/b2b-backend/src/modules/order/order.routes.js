@@ -31,6 +31,7 @@ router.patch(
 // Read-only routes (no CSRF needed)
 router.get('/', protect, validate(getOrdersQuerySchema), controller.getOrders);
 router.get('/:id/invoice', protect, controller.downloadInvoice);
+router.get('/:id/cod-proof', protect, authorize('SUPER_ADMIN'), controller.downloadCodProof);
 router.get('/:id', protect, controller.getOrderById);
 
 export default router;

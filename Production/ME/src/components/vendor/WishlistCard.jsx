@@ -1,5 +1,5 @@
 import React from 'react';
-import { FiHeart, FiShoppingCart, FiTrash2, FiBell } from 'react-icons/fi';
+import { FiShoppingCart, FiTrash2, FiBell } from 'react-icons/fi';
 
 const WishlistCard = ({ item, onAddToCart, onRemove, onToggleNotify, disabled = false }) => {
   const getStatusColor = (status) => {

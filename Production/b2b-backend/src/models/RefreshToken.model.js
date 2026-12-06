@@ -1,9 +1,12 @@
+import { createHash } from 'node:crypto';
 import mongoose from 'mongoose';
 
 /**
  * Refresh Token Model for Secure Token Rotation
  * Implements OWASP token best practices
  */
+export const digestRefreshToken = (value) => 'sha256:' + createHash('sha256').update(value).digest('hex');
+
 const refreshTokenSchema = new mongoose.Schema(
   {
     userId: {
@@ -26,6 +29,8 @@ const refreshTokenSchema = new mongoose.Schema(
       required: true,
       index: true
     },
+
+    sessionId: { type: String, default: null },
 
     // Parent token for rotation chain tracking
     parentToken: {
@@ -118,8 +123,9 @@ refreshTokenSchema.index({ family: 1, isRevoked: 1 });
 
 // Find active token
 refreshTokenSchema.statics.findActiveToken = function(token) {
+  if (typeof token !== 'string' || token.startsWith('sha256:')) return null;
   return this.findOne({
-    token,
+    token: { $in: [digestRefreshToken(token), token] },
     isRevoked: false,
     expiresAt: { $gt: new Date() }
   });

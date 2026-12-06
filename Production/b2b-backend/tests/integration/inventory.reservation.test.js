@@ -12,6 +12,16 @@ import { clearDatabase } from '../helpers/testUtils.js';
 import { seedCustomerCatalogFixture } from '../helpers/integrationFixtures.js';
 import { redisClient } from '../../src/config/redis.js';
 
+async function advanceReservationClock(ms, operation) {
+  const now = Date.now.bind(Date);
+  const clock = jest.spyOn(Date, 'now').mockImplementation(() => now() + ms);
+  try {
+    return await operation();
+  } finally {
+    clock.mockRestore();
+  }
+}
+
 /**
  * 🔒 CRITICAL: Inventory Reservation System Tests
  * Tests reservation creation, TTL expiry, finalization, concurrent access, and edge cases
@@ -262,10 +272,9 @@ describe('Inventory Reservation Tests', () => {
       expect(reservation).toBeDefined();
 
       // Wait for TTL to expire
-      await new Promise(resolve => setTimeout(resolve, 3000));
 
       // Verify reservation auto-deleted
-      reservation = await redisClient.get(reservationKey);
+      reservation = await advanceReservationClock(3000, () => redisClient.get(reservationKey));
       expect(reservation).toBeNull();
     }, 5000);
 
@@ -277,10 +286,8 @@ describe('Inventory Reservation Tests', () => {
       await reserveInventory(orderId, items, 1);
 
       // Wait for expiry
-      await new Promise(resolve => setTimeout(resolve, 2000));
-
       // Try to finalize expired reservation
-      await expect(finalizeReservation(orderId)).rejects.toThrow(
+      await expect(advanceReservationClock(2000, () => finalizeReservation(orderId))).rejects.toThrow(
         /reservation not found|expired/i
       );
 
@@ -297,10 +304,8 @@ describe('Inventory Reservation Tests', () => {
       await reserveInventory(orderId, items, 3);
 
       // Wait almost to expiry
-      await new Promise(resolve => setTimeout(resolve, 2500));
-
       // Should still be able to finalize
-      await finalizeReservation(orderId);
+      await advanceReservationClock(2500, () => finalizeReservation(orderId));
 
       const inventory = await Inventory.findOne({ productId: testProduct._id });
       expect(inventory.stock).toBe(90);
@@ -308,6 +313,22 @@ describe('Inventory Reservation Tests', () => {
   });
 
   describe('Concurrent Reservation Scenarios', () => {
+    it('allocates the final units across warehouses to at most one competing order', async () => {
+      await Inventory.updateOne({ _id: testInventory._id }, { $set: { stock: 3 } });
+      await Inventory.create({ productId: testProduct._id, warehouseId: new mongoose.Types.ObjectId(), stock: 2 });
+      const orderIds = Array.from({ length: 3 }, () => new mongoose.Types.ObjectId());
+      const items = [{ productId: testProduct._id, quantity: 5 }];
+      await expect(Promise.all(orderIds.map(orderId => reserveInventory(orderId, items))))
+        .resolves.toEqual([true, true, true]);
+
+      const outcomes = await Promise.allSettled(orderIds.map(orderId => finalizeReservation(orderId)));
+      expect(outcomes.filter(result => result.status === 'fulfilled')).toHaveLength(1);
+      expect((await Inventory.find({ productId: testProduct._id })).map(row => row.stock)).toEqual([0, 0]);
+      expect((await Product.findById(testProduct._id)).stock).toBe(0);
+      await Promise.all(orderIds.flatMap(orderId => [releaseReservation(orderId), releaseReservation(orderId)]));
+      expect((await Inventory.find({ productId: testProduct._id })).map(row => row.stock)).toEqual([0, 0]);
+    });
+
     it('should handle concurrent reservations for different orders', async () => {
       const promises = [];
 

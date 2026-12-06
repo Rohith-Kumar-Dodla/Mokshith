@@ -12,6 +12,7 @@ const deleteRequestSchema = new mongoose.Schema({
   reviewedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
   reviewedAt: { type: Date, default: null },
   rejectionReason: { type: String, trim: true, maxlength: 500, default: '' },
+  decisionClaimedAt: { type: Date, default: null },
   executionResult: { type: mongoose.Schema.Types.Mixed, default: null },
 }, { timestamps: true });
 

@@ -153,10 +153,9 @@ export const getUserById = async (id) => {
   return user;
 };
 
-export const deleteUser = async (id) => {
-  const user = await repo.updateUserById(id, {
-    isDeleted: true,
-  });
+export const deleteUser = async (id, version) => {
+  const user = await repo.updateUserById(id, { isDeleted: true }, version);
+  if (!user && version) throw new AppError('Account changed before deletion', 409, 'DELETE_TARGET_STALE');
 
   if (!user) throw new AppError('User not found', 404);
 

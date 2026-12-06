@@ -114,6 +114,7 @@ function mapStatusToMessage(status, fallback) {
  */
 export function getUserFacingErrorMessage(error, fallback = "We couldn't complete your request. Please try again.") {
   if (!error) return fallback;
+  if (error.code === 'ERR_CANCELED' || error.name === 'AbortError') return 'Request canceled.';
 
   // Already sanitized Error thrown by AuthContext / mappers
   if (error instanceof Error && !error.response && error.message && !INTERNAL_MESSAGE_PATTERNS.some((re) => re.test(error.message))) {

@@ -73,7 +73,9 @@ const AdminLayout = () => {
                 type="button"
                 onClick={toggleMobileMenu}
                 className="lg:hidden flex-shrink-0 p-2 hover:bg-gray-100 rounded-lg transition-colors min-h-[44px] min-w-[44px] flex items-center justify-center"
-                aria-label={mobileMenuOpen ? 'Close menu' : 'Open menu'}
+                aria-label="Open menu"
+                aria-hidden={mobileMenuOpen || undefined}
+                tabIndex={mobileMenuOpen ? -1 : undefined}
                 aria-expanded={mobileMenuOpen}
                 aria-controls="admin-sidebar"
               >
@@ -105,7 +107,7 @@ const AdminLayout = () => {
               </button>
 
               <div className="flex items-center gap-3 p-2 min-h-[44px]" aria-label="Signed in user">
-                <div className="w-10 h-10 bg-blue-500 rounded-full flex items-center justify-center text-white font-semibold flex-shrink-0">
+                <div className="w-10 h-10 bg-blue-600 rounded-full flex items-center justify-center text-white font-semibold flex-shrink-0">
                   {initials}
                 </div>
                 <div className="hidden md:block text-left min-w-0">

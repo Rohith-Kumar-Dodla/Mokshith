@@ -90,8 +90,8 @@ const authService = {
     return response.data;
   },
 
-  verify2FALogin: async ({ userId, code }) => {
-    const response = await api.post('/auth/2fa/verify', { userId, code });
+  verify2FALogin: async ({ userId, code, challengeToken }) => {
+    const response = await api.post('/auth/2fa/verify', { userId, code, challengeToken });
     return response.data;
   },
 };

@@ -3,7 +3,6 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import Suppliers from './Suppliers';
 import SupplierProductsCatalog from './SupplierProductsCatalog';
-import { formatSupplierPrice } from './SupplierProductsCatalog.utils';
 import SupplierCategoriesPanel from './SupplierCategoriesPanel';
 import SupplierSummaryCard from './SupplierSummaryCard';
 import superAdminService from '../../services/superAdminService';
