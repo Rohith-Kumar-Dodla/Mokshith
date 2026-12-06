@@ -20,6 +20,9 @@ const paymentProofSchema = new mongoose.Schema(
       required: true,
       min: 0,
     },
+    submittedAmount: { type: Number, min: 0, default: null },
+    settledAmount: { type: Number, min: 0, default: null },
+    paymentId: { type: mongoose.Schema.Types.ObjectId, ref: 'Payment', default: null },
     paymentMethod: {
       type: String,
       enum: ['BANK_TRANSFER'],

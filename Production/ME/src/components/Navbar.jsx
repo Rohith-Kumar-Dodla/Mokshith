@@ -44,7 +44,7 @@ const Navbar = () => {
     setTimeout(() => {
       try {
         firstMobileLinkRef.current?.focus();
-      } catch {}
+      } catch { /* Notification updates can be retried. */ }
     }, 0);
 
     return () => {

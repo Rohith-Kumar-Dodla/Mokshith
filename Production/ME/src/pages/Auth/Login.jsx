@@ -31,7 +31,7 @@ const Login = () => {
     try {
       const result = await login(formData.mobile, formData.password);
       if (result?.requires2FA) {
-        setPending2FA({ userId: result.userId, message: result.message });
+        setPending2FA({ userId: result.userId, challengeToken: result.challengeToken, message: result.message });
         return;
       }
       navigate(getDashboardRoute(result.role));
@@ -47,7 +47,7 @@ const Login = () => {
     setError('');
     setLoading(true);
     try {
-      const result = await verify2FALogin(pending2FA.userId, otpCode);
+      const result = await verify2FALogin(pending2FA.userId, otpCode, pending2FA.challengeToken);
       navigate(getDashboardRoute(result.role));
     } catch (err) {
       setError(err.message || 'Invalid verification code.');
@@ -59,7 +59,7 @@ const Login = () => {
   return (
     <div className="min-h-screen bg-background">
       <Navbar />
-      <div className="pt-24 sm:pt-32 pb-16 sm:pb-20 px-4 sm:px-6 lg:px-8">
+      <main className="pt-24 sm:pt-32 pb-16 sm:pb-20 px-4 sm:px-6 lg:px-8">
         <div className="max-w-md mx-auto">
           <Card>
             <div className="text-center mb-6 sm:mb-8">
@@ -72,24 +72,26 @@ const Login = () => {
             </div>
 
             {error && (
-              <div className="bg-danger bg-opacity-10 border border-danger text-danger px-4 py-3 rounded-lg mb-6">{error}</div>
+              <div role="alert" className="bg-red-50 border border-red-200 text-red-800 px-4 py-3 rounded-lg mb-6">{error}</div>
             )}
 
             {!pending2FA ? (
               <form onSubmit={handleSubmit} className="space-y-4 sm:space-y-6">
                 <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-2">Mobile Number</label>
+                  <label htmlFor="login-mobile" className="block text-sm font-medium text-gray-700 mb-2">Mobile Number</label>
                   <div className="relative">
                     <FaMobile className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400" />
-                    <input type="tel" name="mobile" value={formData.mobile} onChange={handleChange} className="input-field pl-10 h-12" placeholder="Enter your 10-digit mobile number" pattern="[0-9]{10}" maxLength={10} required />
+                    <input id="login-mobile" type="tel" name="mobile" autoComplete="username" value={formData.mobile} onChange={handleChange} className="input-field pl-10 h-12" placeholder="Enter your 10-digit mobile number" pattern="[0-9]{10}" maxLength={10} required />
                   </div>
                 </div>
                 <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-2">Password</label>
+                  <label htmlFor="login-password" className="block text-sm font-medium text-gray-700 mb-2">Password</label>
                   <div className="relative">
                     <FaLock className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400" />
                     <PasswordInput
+                      id="login-password"
                       name="password"
+                      autoComplete="current-password"
                       value={formData.password}
                       onChange={handleChange}
                       className="input-field pl-10 h-12"
@@ -116,10 +118,10 @@ const Login = () => {
             ) : (
               <form onSubmit={handle2FASubmit} className="space-y-4 sm:space-y-6">
                 <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-2">Verification Code</label>
+                  <label htmlFor="login-verification" className="block text-sm font-medium text-gray-700 mb-2">Verification Code</label>
                   <div className="relative">
                     <FaShieldAlt className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400" />
-                    <input type="text" value={otpCode} onChange={(e) => setOtpCode(e.target.value)} className="input-field pl-10 h-12" placeholder="6-digit code or backup code" maxLength={8} required autoFocus />
+                    <input id="login-verification" type="text" autoComplete="one-time-code" value={otpCode} onChange={(e) => setOtpCode(e.target.value)} className="input-field pl-10 h-12" placeholder="6-digit code or backup code" maxLength={8} required autoFocus />
                   </div>
                 </div>
                 <Button type="submit" className="w-full h-12" disabled={loading}>
@@ -141,7 +143,7 @@ const Login = () => {
             )}
           </Card>
         </div>
-      </div>
+      </main>
     </div>
   );
 };

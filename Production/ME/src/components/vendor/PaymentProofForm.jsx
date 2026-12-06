@@ -5,6 +5,7 @@ import paymentService from '../../services/paymentService';
 
 const PaymentProofForm = ({ orderId, onSuccess, disabled = false, submitLabel = 'Submit Payment Proof' }) => {
   const [utrNumber, setUtrNumber] = useState('');
+  const [transferredAmount, setTransferredAmount] = useState('');
   const [screenshot, setScreenshot] = useState(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
@@ -26,12 +27,14 @@ const PaymentProofForm = ({ orderId, onSuccess, disabled = false, submitLabel = 
     const formData = new FormData();
     formData.append('orderId', orderId);
     formData.append('utrNumber', utrNumber.trim());
+    formData.append('transferredAmount', transferredAmount);
     formData.append('screenshot', screenshot);
 
     setSubmitting(true);
     try {
       await paymentService.uploadBankTransferProof(formData);
       setUtrNumber('');
+      setTransferredAmount('');
       setScreenshot(null);
       if (onSuccess) await onSuccess();
     } catch (submitError) {
@@ -45,6 +48,9 @@ const PaymentProofForm = ({ orderId, onSuccess, disabled = false, submitLabel = 
 
   return (
     <form onSubmit={handleSubmit} className="space-y-4">
+      <label className="block text-sm font-medium">Amount transferred (₹)
+        <input type="number" min="0.01" step="0.01" required value={transferredAmount} onChange={(event) => setTransferredAmount(event.target.value)} className="mt-1 w-full rounded-lg border px-3 py-2" />
+      </label>
       {error && (
         <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
           {error}

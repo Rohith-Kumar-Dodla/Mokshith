@@ -58,6 +58,7 @@ export function useDelivery({ autoLoad = true } = {}) {
   const [notifications, setNotifications] = useState([]);
 
   const [analytics, setAnalytics] = useState(null);
+  const [analyticsError, setAnalyticsError] = useState('');
 
   const [earningsSeries, setEarningsSeries] = useState([]);
 
@@ -78,6 +79,7 @@ export function useDelivery({ autoLoad = true } = {}) {
     }
     setError(null);
     setProfileError(null);
+    setAnalyticsError('');
 
 
 
@@ -113,7 +115,10 @@ export function useDelivery({ autoLoad = true } = {}) {
 
         loadSafely(() => deliveryService.getNotifications(), { data: [] }),
 
-        loadSafely(() => deliveryService.getDeliveryAnalytics(), null),
+        deliveryService.getDeliveryAnalytics().catch(error => {
+          setAnalyticsError(getUserFacingErrorMessage(error, 'Unable to load delivery analytics'));
+          return null;
+        }),
 
       ]);
 
@@ -203,15 +208,10 @@ export function useDelivery({ autoLoad = true } = {}) {
 
   }, []);
 
-  const realtimeRefreshRef = useRef(null);
-  useOrderStatusSync((event) => {
-    if (!event?.orderId && !event?.logisticsId && !event?.shipmentId) return;
-    if (realtimeRefreshRef.current) return;
-    realtimeRefreshRef.current = window.setTimeout(() => {
-      realtimeRefreshRef.current = null;
-      refreshAll({ silent: true });
-    }, 150);
-  });
+  useOrderStatusSync(
+    () => refreshAll({ silent: true }),
+    (event) => Boolean(event?.orderId || event?.logisticsId || event?.shipmentId),
+  );
 
   const refreshProfile = useCallback(async () => {
 
@@ -640,6 +640,7 @@ export function useDelivery({ autoLoad = true } = {}) {
     unreadCount: notifications.filter((notification) => !notification.isRead && !notification.read).length,
 
     analytics,
+    analyticsError,
 
     earningsSeries,
 

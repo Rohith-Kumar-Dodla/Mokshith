@@ -78,8 +78,10 @@ export const getLoginSchema = () => Joi.object({
 
 export const getVerify2FASchema = () => Joi.object({
   body: Joi.object({
-    userId: Joi.string().required(),
-    code: Joi.string().length(6).required(),
+    userId: Joi.string().hex().length(24).required(),
+    challengeToken: Joi.string().hex().length(64).required(),
+      code: Joi.string().trim().uppercase().pattern(/^(?:[0-9]{6}|[0-9A-F]{8})$/)
+        .messages({ 'string.pattern.base': 'Enter a six-digit code or an eight-character backup code' }).required(),
   }),
 });
 

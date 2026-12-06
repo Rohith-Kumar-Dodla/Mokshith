@@ -1,3 +1,5 @@
+import path from 'node:path';
+import { findLocalMedia, sendPrivateFile } from '../../utils/privateMedia.js';
 import { asyncHandler } from '../../utils/asyncHandler.js';
 import * as service from './order.service.js';
 import { successResponse } from '../../utils/responseHandler.js';
@@ -14,7 +16,7 @@ export const createOrder = asyncHandler(async (req, res) => {
       paymentMethod: req.body?.paymentMethod,
       items: Array.isArray(req.body?.items) ? req.body.items.length : undefined,
     });
-  } catch (e) {
+  } catch {
     // ignore logging errors
   }
 
@@ -38,7 +40,7 @@ export const getOrderById = asyncHandler(async (req, res) => {
 
 export const downloadInvoice = asyncHandler(async (req, res) => {
   const { filePath, fileName } = await service.downloadInvoice(req.params.id, req.user);
-  res.download(filePath, fileName);
+  return sendPrivateFile(res, filePath, fileName);
 });
 
 export const markOrderAsFailed = asyncHandler(async (req, res) => {
@@ -55,4 +57,12 @@ export const updateOrderStatus = asyncHandler(async (req, res) => {
   );
 
   successResponse(res, order, 'Order status updated');
+});
+export const downloadCodProof = asyncHandler(async (req, res) => {
+  const order = await service.getOrderByIdWithUser(req.params.id, req.user);
+  const prefix = 'private://cod-cash-proof/';
+  const file = order?.cashCollectionProof?.startsWith(prefix)
+    ? findLocalMedia([path.resolve('private-uploads/cod-cash-proof')], [order.cashCollectionProof.slice(prefix.length)])
+    : null;
+  return sendPrivateFile(res, file);
 });

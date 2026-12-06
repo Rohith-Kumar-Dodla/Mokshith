@@ -61,7 +61,6 @@ class FraudDetectionService {
       // Check if exceeded threshold
       if (attempts > this.thresholds.maxLoginAttempts) {
         logger.warn('Login attempt threshold exceeded', {
-          identifier,
           ip,
           attempts
         });
@@ -218,7 +217,7 @@ class FraudDetectionService {
   /**
    * Track registration attempts per IP
    */
-  async trackRegistration(ip, email) {
+  async trackRegistration(ip) {
     // RE-ENABLE BEFORE PRODUCTION: registration IP limits disabled when AUTH_STRICT_MODE=false
     if (!isAuthStrictMode()) {
       return { attempts: 0, remaining: this.thresholds.maxRegistrationsPerIP };
@@ -235,8 +234,7 @@ class FraudDetectionService {
       if (attempts > this.thresholds.maxRegistrationsPerIP) {
         logger.error('Registration abuse detected', {
           ip,
-          attempts,
-          email
+          attempts
         });
 
         throw new AppError(

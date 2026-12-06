@@ -186,7 +186,7 @@ export const updateProduct = async (id, data) => {
   return serializeProduct(updatedProduct);
 };
 
-export const deleteProduct = async (id, actor = {}) => {
+export const deleteProduct = async (id, actor = {}, version) => {
   const product = await repo.findById(id);
 
   if (!product) throw new AppError('Product not found', 404);
@@ -198,7 +198,8 @@ export const deleteProduct = async (id, actor = {}) => {
   // Products are referenced by orders, inventory, supplier mappings, carts,
   // wishlists, reviews, invoices and procurement records. Preserve those
   // references and remove the product only from active catalog use.
-  await repo.updateProduct(id, { isActive: false });
+  const updated = await repo.updateProduct(id, { isActive: false }, version);
+  if (!updated && version) throw new AppError('Product changed before deactivation', 409, 'DELETE_TARGET_STALE');
   await logAction({
     userId: actor.userId,
     action: 'PRODUCT_DEACTIVATED',

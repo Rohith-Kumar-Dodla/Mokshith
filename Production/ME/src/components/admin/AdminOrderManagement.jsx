@@ -11,7 +11,6 @@ import orderService from '../../services/orderService';
 import {
   extractAdminOrdersResponse,
   formatPaymentMethodLabel,
-  mapAdminOrderView,
 } from '../../utils/orderMapper';
 import useDebouncedValue from '../../hooks/useDebouncedValue';
 import useOrderStatusSync from '../../hooks/useOrderStatusSync';
@@ -63,19 +62,6 @@ const PAYMENT_STATUS_OPTIONS = [
   { value: 'REJECTED', label: 'Rejected' },
   { value: 'REFUNDED', label: 'Refunded' },
 ];
-
-const NEXT_STATUS_MAP = {
-  PENDING: ['CONFIRMED', 'CANCELLED'],
-  CONFIRMED: ['PROCESSING', 'PACKED', 'CANCELLED'],
-  PROCESSING: ['PACKED', 'CANCELLED'],
-  PACKED: ['READY_TO_DISPATCH', 'CANCELLED'],
-  READY_TO_DISPATCH: ['SHIPPED', 'CANCELLED'],
-  SHIPPED: ['OUT_FOR_DELIVERY', 'CANCELLED'],
-  OUT_FOR_DELIVERY: ['DELIVERED', 'CANCELLED'],
-  DELIVERED: ['COMPLETED', 'RETURNED'],
-  COMPLETED: ['RETURNED'],
-  RETURNED: ['REFUNDED'],
-};
 
 const KPI_KEYS = {
   total: 'total',
@@ -177,23 +163,34 @@ export default function AdminOrderManagement({ PageHeader, title, subtitle, deli
     }
   }, []);
 
+  const latestOrderRequest = useRef(0);
   const loadOrders = useCallback(async ({ silent = false, forceRefresh = false } = {}) => {
+    const request = ++latestOrderRequest.current;
     if (!silent) setLoading(true);
     setError(null);
     try {
       const params = buildListParams();
       if (forceRefresh) params._refresh = Date.now();
       const response = await orderService.getAllOrders(params);
+      if (request !== latestOrderRequest.current) return;
       const { orders: mapped, pagination: pag } = extractAdminOrdersResponse(response);
       setOrders(mapped);
       setPagination(pag);
+      setSelectedOrder((current) => {
+        if (!current) return current;
+        const updated = mapped.find((order) => order.id === current.id);
+        return updated ? { ...updated, rawId: updated.raw?._id || updated.id } : current;
+      });
       hasLoadedOnceRef.current = true;
     } catch (loadError) {
+      if (request !== latestOrderRequest.current) return;
       setError(getUserFacingErrorMessage(loadError, 'Failed to load orders'));
-      setOrders([]);
-      setPagination(null);
+      if (!silent) {
+        setOrders([]);
+        setPagination(null);
+      }
     } finally {
-      if (!silent) setLoading(false);
+      if (request === latestOrderRequest.current) setLoading(false);
     }
   }, [buildListParams]);
 
@@ -216,37 +213,10 @@ export default function AdminOrderManagement({ PageHeader, title, subtitle, deli
     loadOrders({ silent: hasLoadedOnceRef.current });
   }, [loadOrders]);
 
-  useOrderStatusSync((event) => {
-    setOrders((current) =>
-      current.map((order) => {
-        const orderId = String(order.raw?._id || order.id);
-        if (orderId !== String(event.orderId)) return order;
-
-        const updatedRaw = {
-          ...(order.raw || {}),
-          status: event.status,
-          statusHistory: event.statusHistory || order.raw?.statusHistory,
-          logisticsStatus: event.logisticsStatus || order.raw?.logisticsStatus,
-          updatedAt: event.updatedAt || order.raw?.updatedAt,
-        };
-        return mapAdminOrderView(updatedRaw);
-      })
-    );
-
-    setSelectedOrder((current) => {
-      if (!current) return current;
-      const currentId = String(current.raw?._id || current.id);
-      if (currentId !== String(event.orderId)) return current;
-      const updatedRaw = {
-        ...(current.raw || {}),
-        status: event.status,
-        statusHistory: event.statusHistory || current.raw?.statusHistory,
-        logisticsStatus: event.logisticsStatus || current.raw?.logisticsStatus,
-        updatedAt: event.updatedAt || current.raw?.updatedAt,
-      };
-      return mapAdminOrderView(updatedRaw);
-    });
-  });
+  useOrderStatusSync(
+    () => loadOrders({ silent: true, forceRefresh: true }),
+    (event) => Boolean(event?.orderId),
+  );
 
   useEffect(() => {
     loadKpiCounts();

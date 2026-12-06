@@ -23,10 +23,7 @@ const Reports = () => {
       setError('');
       try {
         // Do not fetch financial analytics here. Admin should not receive revenue data.
-        const [deliveryPayload, statsPayload] = await Promise.all([
-          analyticsService.getDeliveryAnalytics().catch(() => null),
-          adminService.getStats(),
-        ]);
+        const statsPayload = await adminService.getStats();
         setAnalytics(null);
         setStats(statsPayload?.data ?? statsPayload);
         setAnalytics((prev) => prev); // keep analytics null for Admin

@@ -13,7 +13,6 @@ const ProductCard = ({
   selected = false,
   onToggleSelect,
   hideAddToCart = false,
-  hideStock = false,
 }) => {
   const productId = product.id || product._id;
   const imageSrc = product.imageUrl || product.image || '';
@@ -52,7 +51,6 @@ const ProductCard = ({
     }
   };
 
-  const hasBulkOffers = Array.isArray(product.bulkPricing) && product.bulkPricing.length > 0;
 
   return (
     <div

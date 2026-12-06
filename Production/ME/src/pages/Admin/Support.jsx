@@ -4,6 +4,7 @@ import supportService from '../../services/supportService';
 import Card from '../../components/admin/Card';
 import StatusBadge from '../../components/admin/StatusBadge';
 import useDebouncedValue from '../../hooks/useDebouncedValue';
+import { getUserFacingErrorMessage } from '../../utils/apiResponse';
 
 const STATUS_OPTIONS = [
   { value: 'all', label: 'All Status' },
@@ -34,6 +35,9 @@ const AdminSupport = () => {
   const [sending, setSending] = useState(false);
   const [error, setError] = useState('');
   const [assignees, setAssignees] = useState([]);
+  const [assigneesLoading, setAssigneesLoading] = useState(true);
+  const [assigneesError, setAssigneesError] = useState('');
+  const [assigning, setAssigning] = useState(false);
 
   const loadTickets = useCallback(async () => {
     setLoading(true);
@@ -58,7 +62,12 @@ const AdminSupport = () => {
   }, [loadTickets]);
 
   useEffect(() => {
-    supportService.getAssignableAdmins().then(setAssignees).catch(() => setAssignees([]));
+    let current = true;
+    supportService.getAssignableAdmins()
+      .then(data => { if (current) setAssignees(data); })
+      .catch(error => { if (current) setAssigneesError(getUserFacingErrorMessage(error, 'Failed to load assignees')); })
+      .finally(() => { if (current) setAssigneesLoading(false); });
+    return () => { current = false; };
   }, []);
 
   const openTicket = async (ticketId) => {
@@ -100,13 +109,16 @@ const AdminSupport = () => {
   };
 
   const handleAssign = async (assigneeId) => {
-    if (!selectedTicket?._id || !assigneeId) return;
+    if (!selectedTicket?._id || !assigneeId || assigning) return;
+    setAssigning(true);
     try {
       const updated = await supportService.assignTicket(selectedTicket._id, assigneeId);
       setSelectedTicket(updated);
       await loadTickets();
     } catch (assignError) {
       setError(assignError?.response?.data?.message || assignError.message || 'Failed to assign ticket');
+    } finally {
+      setAssigning(false);
     }
   };
 
@@ -213,7 +225,18 @@ const AdminSupport = () => {
                 <p><span className="font-medium">Category:</span> {selectedTicket.category || 'GENERAL'}</p>
                 <p><span className="font-medium">Priority:</span> {selectedTicket.priority || 'MEDIUM'}</p>
                 <p><span className="font-medium">Assigned to:</span> {selectedTicket.assignedAdmin?.name || 'Unassigned'}</p>
-                <label className="flex items-center gap-2"><span className="font-medium">Assign:</span><select aria-label="Assign support ticket" value={selectedTicket.assignedAdmin?._id || ''} onChange={(e) => handleAssign(e.target.value)} className="border border-gray-300 rounded px-2 py-1"><option value="">Unassigned</option>{assignees.map((assignee) => <option key={assignee._id} value={assignee._id}>{assignee.name} ({assignee.role})</option>)}</select></label>
+                {assigneesLoading ? <p role="status">Loading assignees…</p> : assigneesError ? <p role="alert" className="text-red-700">{assigneesError}</p> : !assignees.length ? <p>No eligible assignees.</p> : (
+                  <label className="flex items-center gap-2">
+                    <span className="font-medium">Assign</span>
+                    <select aria-label="Assign support ticket" disabled={assigning} value={selectedTicket.assignedAdmin?._id || ''} onChange={(e) => handleAssign(e.target.value)} className="border border-gray-300 rounded px-2 py-1">
+                      <option value="" disabled>Select an assignee</option>
+                      {selectedTicket.assignedAdmin && !assignees.some(assignee => assignee._id === selectedTicket.assignedAdmin._id) && (
+                        <option value={selectedTicket.assignedAdmin._id} disabled>{selectedTicket.assignedAdmin.name}</option>
+                      )}
+                      {assignees.map(assignee => <option key={assignee._id} value={assignee._id}>{assignee.name} ({assignee.role})</option>)}
+                    </select>
+                  </label>
+                )}
               </div>
 
               <div className="space-y-3 max-h-96 overflow-y-auto border border-gray-100 rounded-lg p-3 bg-gray-50">

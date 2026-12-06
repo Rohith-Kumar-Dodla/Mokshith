@@ -1,3 +1,4 @@
+import PaymentProofDownload from '../../components/common/PaymentProofDownload';
 import React, { useState } from 'react';
 import { Link, useLocation, useParams } from 'react-router-dom';
 import { FiArrowLeft, FiCheckCircle } from 'react-icons/fi';
@@ -37,9 +38,9 @@ const BankTransferPayment = () => {
     );
   }
 
-  if (error && !orderInfo) {
+  if (error) {
     return (
-      <div className="bg-white rounded-lg border border-gray-200 p-12 text-center">
+      <div role="alert" className="bg-white rounded-lg border border-gray-200 p-12 text-center">
         <h2 className="text-xl font-semibold text-gray-900 mb-2">Unable to load payment page</h2>
         <p className="text-sm text-gray-600 mb-4">{error}</p>
         <Link to="/vendor/orders" className="text-blue-600 hover:text-blue-700">
@@ -69,7 +70,7 @@ const BankTransferPayment = () => {
 
       <PageHeader
         title="Submit Bank Transfer Payment"
-        subtitle="Complete your bank transfer and upload payment proof. Any transfer amount is accepted."
+        subtitle="Complete your bank transfer and upload payment proof. A submitted proof is pending until the transfer is verified."
       />
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-6">
@@ -130,14 +131,7 @@ const BankTransferPayment = () => {
                 {proof.screenshot && (
                   <div>
                     <p className="text-gray-500 mb-1">Screenshot</p>
-                    <a
-                      href={proof.screenshot}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="text-blue-600 hover:text-blue-700 text-sm"
-                    >
-                      View uploaded proof
-                    </a>
+                    <PaymentProofDownload orderId={proof.orderId || orderId} className="text-sm text-blue-600 hover:text-blue-700" />
                   </div>
                 )}
               </div>

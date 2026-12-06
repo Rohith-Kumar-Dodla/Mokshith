@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { FiEye, FiEdit, FiTrash2, FiSearch } from 'react-icons/fi';
+import { FiEye, FiEdit, FiTrash2 } from 'react-icons/fi';
 import PageHeader from '../../components/admin/PageHeader';
 import Card from '../../components/admin/Card';
 import TableResponsive from '../../components/common/TableResponsive';

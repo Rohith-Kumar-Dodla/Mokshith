@@ -5,6 +5,7 @@ import RefreshToken from '../../src/models/RefreshToken.model.js';
 import { clearDatabase } from '../helpers/testUtils.js';
 import * as authService from '../../src/modules/auth/auth.service.js';
 import { hashPassword } from '../../src/utils/hashPassword.js';
+import { authenticator } from '@otplib/preset-default';
 
 describe('Auth refresh token rotation and logout-all', () => {
   beforeEach(async () => {
@@ -78,5 +79,48 @@ describe('Auth refresh token rotation and logout-all', () => {
     const tokens = await RefreshToken.find({ userId: user._id });
     expect(tokens.length).toBeGreaterThan(0);
     tokens.forEach((t) => expect(t.isRevoked).toBe(true));
+  });
+
+  it('allows only one rotation when simultaneous requests present the same token', async () => {
+    const user = await User.create({
+      name: 'Rotation Fixture', email: 'rotation@example.test', mobile: '9876500110',
+      password: await hashPassword('Test@12345'), role: 'B2B_CUSTOMER', status: 'ACTIVE',
+    });
+    const token = 'legacy.rotation.fixture';
+    await RefreshToken.create({
+      userId: user._id, token, family: 'rotation-fixture',
+      expiresAt: new Date(Date.now() + 60_000), ipAddress: '127.0.0.1',
+    });
+    const results = await Promise.allSettled([
+      authService.refreshAuthToken(token),
+      authService.refreshAuthToken(token),
+    ]);
+    expect(results.map(result => result.status).sort()).toEqual(['fulfilled', 'rejected']);
+    const [active] = await RefreshToken.find({ userId: user._id, isRevoked: false });
+    expect(active.token).not.toBe(results.find(result => result.status === 'fulfilled').value.refreshToken);
+    expect(await RefreshToken.countDocuments({ userId: user._id, isRevoked: false })).toBe(1);
+  });
+
+  it('requires a password-issued 2FA challenge and accepts it once', async () => {
+    const password = 'Test@12345';
+    const secret = authenticator.generateSecret();
+    const user = await User.create({
+      name: 'Two Factor Fixture', email: 'two-factor@example.test', mobile: '9876500111',
+      password: await hashPassword(password), role: 'B2B_CUSTOMER', status: 'ACTIVE',
+      twoFactorEnabled: true, twoFactorSecret: secret,
+    });
+    const userId = String(user._id);
+    const code = authenticator.generate(secret);
+    await expect(authService.verify2FALogin({ userId, code })).rejects.toMatchObject({ statusCode: 401 });
+    const expiredAttempt = await authService.loginWithPassword({ identifier: user.email, password });
+    await User.updateOne({ _id: user._id }, { $set: { twoFactorLoginChallengeExpiresAt: new Date(0) } });
+    await expect(authService.verify2FALogin({ userId, code, challengeToken: expiredAttempt.challengeToken }))
+      .rejects.toMatchObject({ statusCode: 401 });
+    const attempt = await authService.loginWithPassword({ identifier: user.email, password });
+    expect(attempt.requires2FA).toBe(true);
+    const payload = { userId, code, challengeToken: attempt.challengeToken };
+    const result = await authService.verify2FALogin(payload);
+    expect(result.accessToken).toBeDefined();
+    await expect(authService.verify2FALogin(payload)).rejects.toMatchObject({ statusCode: 401 });
   });
 });

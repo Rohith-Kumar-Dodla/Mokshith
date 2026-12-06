@@ -19,8 +19,8 @@ export const countUsers = async (filter) => {
   return User.countDocuments(filter);
 };
 
-export const updateUserById = async (id, data) => {
-  return User.findByIdAndUpdate(id, data, {
+export const updateUserById = async (id, data, version = {}) => {
+  return User.findOneAndUpdate({ _id: id, ...version }, data, {
     new: true,
     runValidators: true,
   });

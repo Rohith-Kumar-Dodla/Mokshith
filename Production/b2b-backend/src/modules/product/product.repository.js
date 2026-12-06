@@ -22,8 +22,8 @@ export const countProducts = (filter) => Product.countDocuments(filter).maxTimeM
 export const findById = (id) =>
   Product.findById(id).populate('categoryId vendorId companyId');
 
-export const updateProduct = (id, data) =>
-  Product.findByIdAndUpdate(id, data, { new: true, runValidators: true }).lean();
+export const updateProduct = (id, data, version = {}) =>
+  Product.findOneAndUpdate({ _id: id, ...version }, data, { new: true, runValidators: true }).lean();
 
 export const deleteProduct = (id) =>
   Product.findByIdAndDelete(id);

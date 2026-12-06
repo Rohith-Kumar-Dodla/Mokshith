@@ -14,7 +14,7 @@ const OrderSuccess = () => {
 
   const [order, setOrder] = useState(stateOrder || null);
   const [loading, setLoading] = useState(!stateOrder && !!orderIdFromQuery);
-  const [error, setError] = useState('');
+  const [, setError] = useState('');
 
   const paymentPending = statePaymentPending;
   const paymentMethodId = statePaymentMethodId || (order && order.paymentMethod);

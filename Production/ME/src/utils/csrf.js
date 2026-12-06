@@ -38,5 +38,5 @@ export async function fetchCsrfToken(apiClient, force = false) {
 export function isCsrfError(error) {
   const status = error?.response?.status;
   const message = String(error?.response?.data?.message || '').toLowerCase();
-  return status === 403 && message.includes('csrf');
+  return status === 403 && ['csrf token missing', 'invalid csrf token'].includes(message.trim());
 }

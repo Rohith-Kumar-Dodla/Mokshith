@@ -10,7 +10,7 @@ try {
   } else {
     Redis = require('ioredis');
   }
-} catch (err) {
+} catch {
   // Fallback to real ioredis if mock not available
   Redis = require('ioredis');
 }
@@ -37,7 +37,7 @@ function traceRedisCall(command, args) {
       types: args.map((a) => (a === null ? 'null' : typeof a)),
       stack: new Error().stack.split('\n').slice(2, 8).join('\n'),
     });
-  } catch (err) {
+  } catch {
     // swallow tracing errors
   }
 }
@@ -161,7 +161,7 @@ try {
     redisHost: redactedHost,
     tlsEnabled
   });
-} catch (diagErr) {
+} catch {
   // swallow
 }
 

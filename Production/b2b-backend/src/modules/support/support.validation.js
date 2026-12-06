@@ -3,6 +3,10 @@ import { SUPPORT_PRIORITY, SUPPORT_STATUS } from './support.model.js';
 
 const objectId = Joi.string().hex().length(24);
 
+export const ticketIdSchema = Joi.object({
+  params: Joi.object({ id: objectId.required() }),
+});
+
 export const createTicketSchema = Joi.object({
   body: Joi.object({
     subject: Joi.string().trim().max(200).optional().allow(''),

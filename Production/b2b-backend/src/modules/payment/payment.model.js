@@ -29,7 +29,7 @@ const paymentSchema = new mongoose.Schema(
 
     paymentMethod: {
       type: String,
-      enum: ['ONLINE', 'COD', 'CREDIT', 'HYBRID'],
+      enum: ['ONLINE', 'COD', 'CREDIT', 'HYBRID', 'BANK_TRANSFER'],
       default: 'ONLINE',
     },
 

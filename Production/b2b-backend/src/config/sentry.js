@@ -2,7 +2,7 @@ import * as Sentry from '@sentry/node';
 import { nodeProfilingIntegration } from '@sentry/profiling-node';
 import { logger } from './logger.js';
 
-export const initializeSentry = (app) => {
+export const initializeSentry = () => {
   // Only initialize Sentry if DSN is provided
   if (!process.env.SENTRY_DSN) {
     logger.warn('Sentry DSN not configured - error tracking disabled');
@@ -24,13 +24,18 @@ export const initializeSentry = (app) => {
       ],
 
       // Filter sensitive data
-      beforeSend(event, hint) {
+      beforeSend(event) {
         // Remove sensitive headers
         if (event.request) {
           delete event.request.cookies;
+          delete event.request.data;
+          delete event.request.query_string;
+          if (event.request.url) event.request.url = event.request.url.split('?')[0];
           if (event.request.headers) {
-            delete event.request.headers.authorization;
-            delete event.request.headers.cookie;
+            const sensitiveHeaders = ['authorization', 'cookie', 'x-csrf-token', 'x-metrics-token', 'x-razorpay-signature'];
+            for (const name of Object.keys(event.request.headers)) {
+              if (sensitiveHeaders.includes(name.toLowerCase())) delete event.request.headers[name];
+            }
           }
         }
 
@@ -97,7 +102,6 @@ export const setSentryUser = (user) => {
   if (process.env.SENTRY_DSN && user) {
     Sentry.setUser({
       id: user.id || user._id,
-      email: user.email,
       role: user.role
     });
   }

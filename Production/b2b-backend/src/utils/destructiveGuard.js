@@ -1,7 +1,7 @@
 export const REQUIRED_DESTRUCTIVE_CONFIRM = 'I_UNDERSTAND_DATA_LOSS';
 
 // APPLICATION_DATABASE_NAME moved to centralized resolver. Keep a local alias for compatibility.
-import { LEGACY_APPLICATION_DATABASE_NAME, getNodeEnv, isDatabaseAllowed, getAllowedDatabases } from '../config/environmentResolver.js';
+import { LEGACY_APPLICATION_DATABASE_NAME, getAppDatabaseName, getNodeEnv, isDatabaseAllowed, getAllowedDatabases } from '../config/environmentResolver.js';
 export const APPLICATION_DATABASE_NAME = LEGACY_APPLICATION_DATABASE_NAME;
 
 /**

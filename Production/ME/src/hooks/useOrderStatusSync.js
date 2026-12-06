@@ -1,60 +1,131 @@
 import { useEffect, useRef } from 'react';
 import { io } from 'socket.io-client';
-import { getAccessToken } from '../utils/authStorage';
+import authService from '../services/authService';
+import { AUTH_SESSION_CHANGED, getAccessToken, getAuthSessionKey } from '../utils/authStorage';
 
-function resolveSocketUrl() {
-  const configuredApi = import.meta.env.VITE_API_BASE_URL;
-  const runtimeBackendUrl = typeof window !== 'undefined' ? window.__BACKEND_URL__ : undefined;
-  const apiBase = configuredApi || runtimeBackendUrl || (import.meta.env.PROD ? '' : 'http://localhost:5000/api/v1');
-  return apiBase.replace(/\/api\/v1\/?$/, '');
-}
+const ORDER_EVENTS = [
+  'order:statusUpdated',
+  'order:paymentCollected',
+  'payment:success',
+  'payment:bank-transfer:approved',
+  'payment:bank-transfer:rejected',
+  'delivery:statusUpdated',
+  'delivery:assigned',
+  'delivery:assignmentRejected',
+  'delivery:offerCreated',
+  'delivery:offerAccepted',
+  'delivery:offerRejected',
+  'delivery:offerExpired',
+];
 
-let sharedSocket = null;
+let sharedConnection = null;
 
-export function getSocket() {
-  if (sharedSocket) return sharedSocket;
-  const url = resolveSocketUrl();
-  if (!url) return null;
+function openConnection() {
+  const api = import.meta.env.VITE_API_BASE_URL || window.__BACKEND_URL__ ||
+    (import.meta.env.PROD ? '' : 'http://localhost:5000/api/v1');
+  if (!api) return null;
 
-  sharedSocket = io(url, {
+  let currentToken = null;
+  let checkedToken = null;
+  const socket = io(api.replace(/\/api\/v1\/?$/, ''), {
     transports: ['websocket', 'polling'],
     withCredentials: true,
-    autoConnect: true,
-    auth: { token: getAccessToken() },
+    autoConnect: false,
+    reconnectionAttempts: 8,
+    auth: (send) => send({ token: getAccessToken() }),
   });
 
-  return sharedSocket;
+  function syncSession() {
+    const token = getAccessToken();
+    if (token === currentToken) return;
+    currentToken = token;
+    checkedToken = null;
+    socket.disconnect();
+    if (token) socket.connect();
+  }
+
+  function onStorage(event) {
+    if (event.key === getAuthSessionKey()) syncSession();
+  }
+
+  function checkSession() {
+    if (!currentToken || checkedToken === currentToken) return;
+    const token = currentToken;
+    checkedToken = token;
+    // The existing REST interceptor owns refresh rotation and session replacement.
+    authService.getCurrentUser().then(() => {
+      if (currentToken === token && !socket.active) socket.connect();
+    }).catch(() => {});
+  }
+
+  socket.on('connect_error', (error) => {
+    if (error.data?.code === 'SOCKET_AUTH_REQUIRED') checkSession();
+  });
+  socket.on('disconnect', (reason) => {
+    if (reason === 'io server disconnect') checkSession();
+  });
+  window.addEventListener(AUTH_SESSION_CHANGED, syncSession);
+  window.addEventListener('storage', onStorage);
+  return {
+    socket,
+    syncSession,
+    subscribers: 0,
+    close() {
+      currentToken = null;
+      window.removeEventListener(AUTH_SESSION_CHANGED, syncSession);
+      window.removeEventListener('storage', onStorage);
+      socket.removeAllListeners();
+      socket.disconnect();
+    },
+  };
 }
 
-export function useOrderStatusSync(onStatusUpdated) {
-  const handlerRef = useRef(onStatusUpdated);
-  handlerRef.current = onStatusUpdated;
+export function useRealtimeRefresh(events, refresh, acceptsEvent) {
+  const callback = useRef(refresh);
+  const filter = useRef(acceptsEvent);
+  callback.current = refresh;
+  filter.current = acceptsEvent;
 
   useEffect(() => {
-    const socket = getSocket();
-    if (!socket) return undefined;
+    const connection = sharedConnection ??= openConnection();
+    if (!connection) return undefined;
+    const { socket } = connection;
+    connection.subscribers += 1;
+    let connectedBefore = socket.connected;
+    let pending;
 
-    const handleUpdate = (event) => {
-      if (!event?.orderId) return;
-      handlerRef.current?.(event);
+    const refreshSoon = () => {
+      if (pending !== undefined) return;
+      pending = window.setTimeout(() => {
+        pending = undefined;
+        if (getAccessToken()) callback.current?.();
+      }, 150);
     };
 
-    const events = [
-      'order:statusUpdated',
-      'delivery:statusUpdated',
-      'delivery:assigned',
-      'delivery:assignmentRejected',
-      'delivery:offerCreated',
-      'delivery:offerAccepted',
-      'delivery:offerRejected',
-      'delivery:offerExpired',
-    ];
-    events.forEach((eventName) => socket.on(eventName, handleUpdate));
+    const onConnect = () => {
+      if (connectedBefore) refreshSoon();
+      connectedBefore = true;
+    };
+    const onEvent = (event) => {
+      if (!filter.current || filter.current(event)) refreshSoon();
+    };
+    socket.on('connect', onConnect);
+    events.forEach((event) => socket.on(event, onEvent));
+    connection.syncSession();
 
     return () => {
-      events.forEach((eventName) => socket.off(eventName, handleUpdate));
+      window.clearTimeout(pending);
+      socket.off('connect', onConnect);
+      events.forEach((event) => socket.off(event, onEvent));
+      connection.subscribers -= 1;
+      if (connection.subscribers === 0) {
+        connection.close();
+        sharedConnection = null;
+      }
     };
-  }, []);
+  }, [events]);
 }
 
-export default useOrderStatusSync;
+export default function useOrderStatusSync(refresh, acceptsEvent) {
+  useRealtimeRefresh(ORDER_EVENTS, refresh, acceptsEvent);
+}

@@ -64,7 +64,7 @@ export const readinessProbe = async (req, res) => {
 
   const ready =
     dbHealthy.status === 'healthy' &&
-    (!redisRequired || redisHealthy.status === 'healthy' || redisHealthy.status === 'degraded');
+    (!redisRequired || redisHealthy.status === 'healthy');
 
   res.status(ready ? 200 : 503).json({
     status: ready ? 'ready' : 'not ready',
@@ -286,6 +286,14 @@ async function checkQueues() {
         status: 'healthy',
         message: 'Queues disabled',
         enabled: false,
+        details: emptyDetails,
+      };
+    }
+    if (process.env.ENABLE_WORKERS === 'true' && workers.length === 0) {
+      return {
+        status: 'unhealthy',
+        message: 'Local workers are enabled but none were started',
+        enabled: true,
         details: emptyDetails,
       };
     }

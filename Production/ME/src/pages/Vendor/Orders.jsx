@@ -6,7 +6,7 @@ import SearchBar from '../../components/vendor/SearchBar';
 import useOrders from '../../hooks/useOrders';
 import orderService from '../../services/orderService';
 import StatsCard from '../../components/vendor/StatsCard';
-import { Package, Clock, Check, Loader2, Truck, CheckCircle, X, DollarSign } from 'lucide-react';
+import { Package, Clock, Check, Loader2, Truck, CheckCircle, DollarSign } from 'lucide-react';
 
 const STATUS_OPTIONS = [
   { value: 'all', label: 'All' },

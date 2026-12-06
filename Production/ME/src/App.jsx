@@ -21,9 +21,6 @@ const ResetPassword = lazy(() => import('./pages/Auth/ResetPassword'));
 const SuperAdminLayout = lazy(() => import('./layouts/SuperAdminLayout'));
 const SuperAdminDashboard = lazy(() => import('./pages/SuperAdmin/Dashboard'));
 const Platform = lazy(() => import('./pages/SuperAdmin/Platform'));
-const AdminApprovals = lazy(() => import('./pages/SuperAdmin/AdminApprovals'));
-const SuperAdminVendors = lazy(() => import('./pages/SuperAdmin/Vendors'));
-const DeliveryPartners = lazy(() => import('./pages/SuperAdmin/DeliveryPartners'));
 const UserManagement = lazy(() => import('./pages/SuperAdmin/UserManagement'));
 const SuperAdminOrders = lazy(() => import('./pages/SuperAdmin/Orders'));
 const SuperAdminAnalytics = lazy(() => import('./pages/SuperAdmin/Analytics'));
@@ -32,6 +29,7 @@ const SystemSettings = lazy(() => import('./pages/SuperAdmin/SystemSettings'));
 const StaffOnboarding = lazy(() => import('./pages/SuperAdmin/StaffOnboarding'));
 const SuperAdminPayments = lazy(() => import('./pages/SuperAdmin/Payments'));
 const CompanyDocuments = lazy(() => import('./pages/SuperAdmin/CompanyDocuments'));
+const DeleteRequests = lazy(() => import('./pages/SuperAdmin/DeleteRequests'));
 const OtherRoles = lazy(() => import('./pages/SuperAdmin/OtherRoles'));
 const SuperAdminNotifications = lazy(() => import('./pages/SuperAdmin/Notifications'));
 const SuperAdminSuppliers = lazy(() => import('./pages/SuperAdmin/Suppliers'));
@@ -80,6 +78,7 @@ const BankTransferPayment = lazy(() => import('./pages/Vendor/BankTransferPaymen
 const VendorOrders = lazy(() => import('./pages/Vendor/Orders'));
 const VendorOrderDetails = lazy(() => import('./pages/Vendor/OrderDetails'));
 const VendorInvoices = lazy(() => import('./pages/Vendor/Invoices'));
+const VendorInvoiceDetails = lazy(() => import('./pages/Vendor/InvoiceDetails'));
 const VendorWishlist = lazy(() => import('./pages/Vendor/Wishlist'));
 const VendorProfile = lazy(() => import('./pages/Vendor/Profile'));
 const VendorSettings = lazy(() => import('./pages/Vendor/Settings'));
@@ -138,6 +137,7 @@ function App() {
                 <Route path="other-roles" element={<OtherRoles />} />
                 <Route path="payments" element={<SuperAdminPayments />} />
                 <Route path="company-documents" element={<CompanyDocuments />} />
+                <Route path="delete-requests" element={<DeleteRequests />} />
                 <Route path="notifications" element={<SuperAdminNotifications />} />
                 <Route path="suppliers/comparison" element={<SuperAdminSupplierComparison />} />
                 <Route path="suppliers" element={<SuperAdminSuppliers />} />
@@ -194,7 +194,7 @@ function App() {
                 <Route path="returns" element={<ReturnsPage />} />
                 <Route path="returns/:id" element={<ReturnsPage />} />
                 <Route path="invoices" element={<VendorInvoices />} />
-                <Route path="invoices/:id" element={<VendorInvoices />} />
+                <Route path="invoices/:orderId" element={<VendorInvoiceDetails />} />
                 <Route path="wishlist" element={<VendorWishlist />} />
                 <Route path="support" element={<VendorSupport />} />
                 <Route path="profile" element={<VendorProfile />} />

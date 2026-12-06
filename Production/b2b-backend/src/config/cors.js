@@ -1,6 +1,6 @@
 import cors from 'cors';
 
-const allowedOrigins = [
+const localOrigins = [
   'http://localhost:5175',
   'http://127.0.0.1:5175',
   'http://localhost:5174',
@@ -8,36 +8,29 @@ const allowedOrigins = [
   'http://localhost:5173',
   'http://127.0.0.1:5173',
   'http://localhost:3000',
-  /\.vercel\.app$/,
-  'https://dailydropp.com',
-  'https://www.dailydropp.com',
   'https://mokshith-entreprises.vercel.app',
   'https://mokshith-entreprises-aqhjasnx9-subhashande72071-9652s-projects.vercel.app', // Specific origin from error
-  process.env.FRONTEND_URL
-].filter(Boolean);
+];
+
+function isAllowedOrigin(origin) {
+  const publicOrigins = ['https://dailydropp.com', 'https://www.dailydropp.com', process.env.FRONTEND_URL];
+  if (publicOrigins.includes(origin)) return true;
+  return process.env.NODE_ENV !== 'production'
+    && (localOrigins.includes(origin) || /^https:\/\/[-a-z0-9]+\.vercel\.app$/i.test(origin));
+}
+
+export function enforceBrowserOrigin(req, res, next) {
+  const origin = req.get('origin');
+  if (!origin || isAllowedOrigin(origin)) return next();
+  return res.status(403).json({ success: false, message: 'Origin not allowed' });
+}
 
 export const corsConfig = cors({
   origin: function (origin, callback) {
     // allow requests with no origin (like mobile apps or curl requests)
     if (!origin) return callback(null, true);
     
-    const isAllowed = allowedOrigins.some(allowed => {
-      if (allowed instanceof RegExp) {
-        return allowed.test(origin);
-      }
-      return allowed === origin;
-    });
-
-    if (isAllowed) {
-      return callback(null, true);
-    } else {
-      console.warn(`⚠️ CORS blocked for origin: ${origin}`);
-      // In production, we might want to be more strict, but for debugging let's allow it if it's a vercel preview
-      if (origin.includes('vercel.app')) {
-        return callback(null, true);
-      }
-      return callback(null, false); // Reject without error to allow middleware to handle it
-    }
+    return callback(null, isAllowedOrigin(origin));
   },
   credentials: true,
   methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],

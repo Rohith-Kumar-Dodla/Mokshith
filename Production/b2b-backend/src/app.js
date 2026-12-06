@@ -1,20 +1,19 @@
 import express from 'express';
 import morgan from 'morgan';
-import cors from 'cors';
 import compression from 'compression';
 import cookieParser from 'cookie-parser';
 
 import path from 'path';
 import { fileURLToPath } from 'url';
-import fs from 'fs';
+import { findPublicImage } from './utils/privateMedia.js';
 
 import routes from './routes/index.js';
 import { errorHandler } from './middlewares/error.middleware.js';
 import { notFound } from './middlewares/notFound.middleware.js';
 
-import { corsConfig } from './config/cors.js';
+import { corsConfig, enforceBrowserOrigin } from './config/cors.js';
 import { securityMiddleware } from './config/security.js';
-import { requestLogger } from './middlewares/requestLogger.middleware.js';
+import { mongoSanitizeMiddleware } from './middlewares/mongoSanitize.middleware.js';
 import { idempotencyMiddleware } from './middlewares/idempotency.middleware.js';
 import { maintenanceMiddleware } from './middlewares/maintenance.middleware.js';
 import { ipBlockMiddleware } from './middlewares/ipBlock.middleware.js';
@@ -27,12 +26,11 @@ import { healthCheck, livenessProbe, readinessProbe, getMetrics, redisOnlyProbe 
 import jwt from 'jsonwebtoken';
 import { logger } from './config/logger.js';
 import { ROLES } from './constants/roles.js';
-import logisticsRoutes from './modules/logistics/logistics.routes.js';
 
 /** Metrics require SUPER_ADMIN bearer token OR METRICS_TOKEN header — never public in production. */
 const metricsGate = (req, res, next) => {
   const metricsToken = process.env.METRICS_TOKEN;
-  const provided = req.headers['x-metrics-token'] || req.query.token;
+  const provided = req.headers['x-metrics-token'];
   if (metricsToken && provided && provided === metricsToken) {
     return next();
   }
@@ -69,91 +67,16 @@ const potentialPaths = [
   path.resolve(__dirname, '..', '..', 'uploads')
 ];
 
-let uploadsPath = potentialPaths[0]; // Default
-
-for (const p of potentialPaths) {
-  if (fs.existsSync(p)) {
-    uploadsPath = p;
-    break;
-  }
-}
-
-// Ensure directory exists if none found
-if (!fs.existsSync(uploadsPath)) {
-  fs.mkdirSync(uploadsPath, { recursive: true });
-}
-
-// 1. Global headers for cross-origin assets (images, etc)
-app.use((req, res, next) => {
-  // Only set * for static assets if needed, but the main CORS middleware handles the rest
-  if (req.path.startsWith('/uploads')) {
-    res.header('Access-Control-Allow-Origin', '*');
-  }
-  res.header('Cross-Origin-Resource-Policy', 'cross-origin');
-  res.header('Cross-Origin-Embedder-Policy', 'unsafe-none');
-  next();
-});
-
-// 2. Serve static files with absolute control to fix ERR_ABORTED
-app.get('/uploads/:filename', (req, res) => {
-  const filename = req.params.filename;
-  let foundPath = null;
-
-  // Check all potential paths for the file
-  for (const p of potentialPaths) {
-    const fullPath = path.join(p, filename);
-    if (fs.existsSync(fullPath)) {
-      foundPath = fullPath;
-      break;
-    }
-  }
-  
-  if (foundPath) {
-    // Set explicit headers to bypass all security blocks
-    res.header('Access-Control-Allow-Origin', '*');
-    res.header('Cross-Origin-Resource-Policy', 'cross-origin');
-    res.header('Cross-Origin-Embedder-Policy', 'unsafe-none');
-    res.header('Cache-Control', 'public, max-age=3600');
-    
-    // Explicitly set MIME type for webp images
-    if (filename.endsWith('.webp')) {
-      res.type('image/webp');
-    }
-    
-    return res.sendFile(foundPath);
-  } else {
-    return res.status(404).send(`Image not found: ${filename}`);
-  }
-});
-
-// Also handle subdirectories like /uploads/invoices/:filename
-app.get('/uploads/:folder/:filename', (req, res) => {
-  const { folder, filename } = req.params;
-  let foundPath = null;
-
-  for (const p of potentialPaths) {
-    const fullPath = path.join(p, folder, filename);
-    if (fs.existsSync(fullPath)) {
-      foundPath = fullPath;
-      break;
-    }
-  }
-
-  if (foundPath) {
-    res.header('Access-Control-Allow-Origin', '*');
-    res.header('Cross-Origin-Resource-Policy', 'cross-origin');
-    res.header('Cross-Origin-Embedder-Policy', 'unsafe-none');
-    return res.sendFile(foundPath);
-  } else {
-    return res.status(404).send(`File not found: ${folder}/${filename}`);
-  }
-});
-
-// Backup for nested files if any
-potentialPaths.forEach(p => {
-  if (fs.existsSync(p)) {
-    app.use('/uploads', express.static(p));
-  }
+app.get('/uploads/*asset', (req, res, next) => {
+  const file = findPublicImage(potentialPaths, req.params.asset);
+  if (!file) return res.sendStatus(404);
+  res.set({
+    'Access-Control-Allow-Origin': '*',
+    'Cross-Origin-Resource-Policy': 'cross-origin',
+    'Cache-Control': 'public, max-age=3600',
+    'X-Content-Type-Options': 'nosniff',
+  });
+  return res.sendFile(file, (error) => { if (error) next(error); });
 });
 
 const mountHealthRoutes = (basePath) => {
@@ -198,6 +121,10 @@ app.use(compression({
 
 // 🔥 CORS CONFIG
 app.use(corsConfig);
+app.use('/api', (req, res, next) => {
+  if (['GET', 'HEAD', 'OPTIONS'].includes(req.method)) return next();
+  return enforceBrowserOrigin(req, res, next);
+});
 
 // 🔥 IP Blocking
 app.use(ipBlockMiddleware);
@@ -218,8 +145,8 @@ app.use(cookieParser());
 // 🔥 Body parsers with size limits
 app.use(express.json({
   limit: '10mb', // Prevent large payload attacks
-  verify: (req, res, buf) => {
-    if (req.originalUrl.includes('/webhook')) {
+  verify: (req, _res, buf) => {
+    if (/^\/api(?:\/v1)?\/payments\/webhook\/?$/i.test(req.path)) {
       req.rawBody = buf.toString();
     }
   }
@@ -229,11 +156,14 @@ app.use(express.urlencoded({
   limit: '10mb',
   parameterLimit: 100 // Limit number of parameters
 }));
+app.use(mongoSanitizeMiddleware);
 
 
 // 📜 Logging (now using structured format with correlation IDs)
-app.use(morgan('dev'));
-app.use(requestLogger);
+if (process.env.NODE_ENV !== 'production' && process.env.ENABLE_HTTP_LOGGING !== 'false') {
+  morgan.token('safe-path', (req) => req.path);
+  app.use(morgan(':method :safe-path :status :response-time ms'));
+}
 
 
 // 🔁 Idempotency middleware

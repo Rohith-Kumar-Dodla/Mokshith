@@ -217,6 +217,7 @@ export const validatePasswordChange = (oldPassword, newPassword, userData) => {
  * Uses k-anonymity model with haveibeenpwned.com API
  */
 export const checkPasswordBreach = async (password) => {
+  let timeoutId;
   try {
     const crypto = await import('crypto');
     const hash = crypto.createHash('sha1').update(password).digest('hex').toUpperCase();
@@ -225,15 +226,13 @@ export const checkPasswordBreach = async (password) => {
 
     // 🔒 Timeout protection: 5 second timeout for HIBP API
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 5000);
+    timeoutId = setTimeout(() => controller.abort(), 5000);
 
     const response = await fetch(`https://api.pwnedpasswords.com/range/${prefix}`, {
       headers: { 'User-Agent': 'B2B-Platform-Security-Check' },
       signal: controller.signal
     });
     
-    clearTimeout(timeoutId);
-
     if (!response.ok) {
       // If API fails, skip check but log warning
       logger.warn('Password breach check API unavailable');
@@ -258,6 +257,8 @@ export const checkPasswordBreach = async (password) => {
       logger.error('Password breach check failed:', error);
     }
     return { breached: false, count: 0 };
+  } finally {
+    clearTimeout(timeoutId);
   }
 };
 

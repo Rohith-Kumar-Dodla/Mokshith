@@ -123,7 +123,7 @@ const DeliveryPartners = () => {
     },
   ];
 
-  const [actionLoading, setActionLoading] = useState(false);
+  const [, setActionLoading] = useState(false);
 
   const runStatusAction = async (id, action) => {
     setActionLoading(true);

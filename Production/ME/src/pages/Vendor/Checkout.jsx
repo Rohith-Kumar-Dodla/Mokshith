@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { FiCreditCard, FiSmartphone, FiTruck, FiCheck, FiDollarSign } from 'react-icons/fi';
+import { FiSmartphone, FiTruck, FiCheck } from 'react-icons/fi';
 import PageHeader from '../../components/vendor/PageHeader';
 import BankTransferDetails from '../../components/vendor/BankTransferDetails';
 import useCart from '../../hooks/useCart';

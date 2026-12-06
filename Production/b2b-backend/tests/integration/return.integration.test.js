@@ -67,8 +67,11 @@ describe('Return workflow', () => {
 
   it('allows an owner to cancel only while a request is pending', async () => {
     const id = (await create().expect(200)).body.data._id;
+    await withAuth(request.post(`/api/v1/returns/${id}/cancel`), other).expect(404);
     await withAuth(request.post(`/api/v1/returns/${id}/cancel`), customer).expect(200);
     expect((await ReturnRequest.findById(id)).status).toBe('CANCELLED');
+    expect((await Inventory.findById(inventory._id)).stock).toBe(10);
+    expect(await Refund.countDocuments({ returnRequestId: id })).toBe(0);
     await withAuth(request.post(`/api/v1/returns/${id}/cancel`), customer).expect(409);
   });
 

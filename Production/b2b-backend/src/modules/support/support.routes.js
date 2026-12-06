@@ -9,6 +9,7 @@ import {
   updateTicketStatusSchema,
   listTicketsSchema,
   assignTicketSchema,
+  ticketIdSchema,
 } from './support.validation.js';
 
 const router = express.Router();
@@ -26,7 +27,8 @@ router.get(
   controller.getAllTickets
 );
 
-router.get('/:id', protect, controller.getTicketById);
+router.get('/assignees', protect, authorize('ADMIN', 'SUPER_ADMIN'), controller.getAssignableAdmins);
+router.get('/:id', protect, validate(ticketIdSchema), controller.getTicketById);
 router.post('/:id/reply', protect, validate(replyTicketSchema), controller.replyToTicket);
 router.patch(
   '/:id/status',
@@ -35,7 +37,6 @@ router.patch(
   validate(updateTicketStatusSchema),
   controller.updateTicketStatus
 );
-router.get('/assignees', protect, authorize('ADMIN', 'SUPER_ADMIN'), controller.getAssignableAdmins);
 router.patch('/:id/assign', protect, authorize('ADMIN', 'SUPER_ADMIN'), validate(assignTicketSchema), controller.assignTicket);
 
 export default router;

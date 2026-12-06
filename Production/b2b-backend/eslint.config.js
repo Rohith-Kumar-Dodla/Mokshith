@@ -5,6 +5,11 @@ export default [
       ecmaVersion: 2022,
       sourceType: 'module',
       globals: {
+        URL: 'readonly',
+        URLSearchParams: 'readonly',
+        AbortController: 'readonly',
+        AbortSignal: 'readonly',
+        fetch: 'readonly',
         process: 'readonly',
         __dirname: 'readonly',
         __filename: 'readonly',

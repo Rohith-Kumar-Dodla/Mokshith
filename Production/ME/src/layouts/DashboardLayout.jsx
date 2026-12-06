@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Outlet, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
-import { FaBars, FaTimes, FaUserCircle, FaSignOutAlt, FaHome, FaBox, FaUsers, FaTruck, FaChartBar, FaCog, FaShieldAlt } from 'react-icons/fa';
+import { FaBars, FaTimes, FaUserCircle, FaSignOutAlt, FaHome, FaBox, FaUsers, FaTruck, FaChartBar, FaCog } from 'react-icons/fa';
 
 const DashboardLayout = ({ role }) => {
   const { user, logout } = useAuth();

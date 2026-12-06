@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterAll, beforeEach } from '@jest/globals';
+import { describe, it, expect, beforeAll, afterAll, beforeEach, jest } from '@jest/globals';
 import supertest from 'supertest';
 import crypto from 'crypto';
 
@@ -96,6 +96,27 @@ describe('Payment module - stable integration tests', () => {
 
     // Compute a valid signature using env secret
     const signature = computeSignature('order_test_verify', 'pay_test_verify');
+    const capture = {
+      id: 'pay_test_verify', order_id: 'order_test_verify', amount: 200000,
+      currency: 'INR', status: 'captured', captured: true,
+    };
+    const fetchCapture = jest.spyOn(ensureRazorpayMock().payments, 'fetch');
+    fetchCapture.mockResolvedValueOnce({ ...capture, status: 'authorized', captured: false });
+    fetchCapture.mockResolvedValueOnce({ ...capture, currency: 'USD' });
+    fetchCapture.mockResolvedValueOnce({ ...capture, amount: capture.amount - 1 });
+    fetchCapture.mockResolvedValueOnce(capture);
+    const submit = () => request.post('/api/v1/payments/verify')
+      .set('Authorization', `Bearer ${accessToken}`)
+      .set('Cookie', `csrf-token=${csrfToken}`)
+      .set('x-csrf-token', csrfToken)
+      .send({
+        orderId: order._id.toString(), razorpay_order_id: 'order_test_verify',
+        razorpay_payment_id: 'pay_test_verify', razorpay_signature: signature,
+      });
+    await submit().expect(409);
+    await submit().expect(409);
+    await submit().expect(400);
+    expect((await Payment.findById(payment._id)).status).toBe('PENDING');
 
     const verifyRes = await request
       .post('/api/v1/payments/verify')
@@ -167,7 +188,10 @@ describe('Payment module - stable integration tests', () => {
     const payload = {
       entity: 'event',
       event: 'payment.captured',
-      payload: { payment: { entity: { id: 'pay_webhook_1', order_id: 'order_webhook_1', amount: 1200 * 100 } } },
+      payload: { payment: { entity: {
+        id: 'pay_webhook_1', order_id: 'order_webhook_1', amount: 1200 * 100,
+        currency: 'INR', status: 'captured', captured: true,
+      } } },
     };
     const raw = JSON.stringify(payload);
     const signature = crypto.createHmac('sha256', process.env.RAZORPAY_WEBHOOK_SECRET || process.env.RAZORPAY_KEY_SECRET || 'test_secret').update(raw).digest('hex');

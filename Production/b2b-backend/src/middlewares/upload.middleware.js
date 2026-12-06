@@ -79,9 +79,9 @@ function shouldUseMemoryStorage() {
   return s3Service.isEnabled() || cloudinaryService.isEnabled();
 }
 
-function createUploader(maxFiles = 1) {
+function createUploader(maxFiles, memoryOnly) {
   return multer({
-    storage: shouldUseMemoryStorage() ? memoryStorage : diskStorage,
+    storage: memoryOnly || shouldUseMemoryStorage() ? memoryStorage : diskStorage,
     fileFilter,
     limits: {
       fileSize: MAX_FILE_SIZE,
@@ -94,10 +94,10 @@ function createUploader(maxFiles = 1) {
  * Parse multipart uploads only. Cloud upload happens in controllers via imageUpload.utils.
  */
 export const parseUpload = (fieldName, options = {}) => {
-  const { maxFiles = 1, category = 'images' } = options;
+  const { maxFiles = 1, category = 'images', memoryOnly = false } = options;
 
   return async (req, res, next) => {
-    const uploader = createUploader(maxFiles);
+    const uploader = createUploader(maxFiles, memoryOnly);
     const uploadHandler = maxFiles === 1
       ? uploader.single(fieldName)
       : uploader.array(fieldName, maxFiles);

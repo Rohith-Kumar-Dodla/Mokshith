@@ -233,7 +233,7 @@ export function validateEnv({ logger = console } = {}) {
     logger.info(`[env] Mongo Source : ${mongo.source || (env.USE_IN_MEMORY_MONGO ? 'in-memory' : '(unset)')}`);
     logger.info(`[env] Environment File : ${envFileInfo}`);
     logger.info('======================================');
-  } catch (e) {
+  } catch {
     // Non-fatal - logging only
   }
 

@@ -9,10 +9,10 @@ const money = (value) => Number.isFinite(Number(value)) ? `₹${Number(value).to
 const display = (value) => value || 'Unavailable';
 
 const DeliveryDashboard = () => {
-  const { assignments = [], offers = [], profile, analytics, loading, error, actionLoading, acceptOffer, rejectOffer } = useDelivery();
+  const { assignments = [], offers = [], profile, analytics, analyticsError, loading, error, actionLoading, acceptOffer, rejectOffer } = useDelivery();
   const pendingOffers = offers.filter((offer) => offer.status === 'OFFERED');
   const activeDelivery = assignments.find((delivery) => !['delivered', 'completed', 'failed'].includes(delivery.status));
-  const today = analytics?.today;
+  const today = analyticsError ? null : analytics?.today;
 
   if (loading && !analytics) return <div className="space-y-4"><div className="h-8 w-2/3 animate-pulse rounded bg-gray-200" /><div className="h-40 animate-pulse rounded-xl bg-gray-200" /><div className="h-32 animate-pulse rounded-xl bg-gray-200" /></div>;
 
@@ -24,9 +24,10 @@ const DeliveryDashboard = () => {
       </header>
 
       {error ? <div role="alert" className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div> : null}
+      {analyticsError && <p role="alert" className="text-sm text-red-700">{analyticsError}</p>}
 
       <section aria-labelledby="today-summary"><h2 id="today-summary" className="mb-3 text-lg font-bold text-gray-900">Today&apos;s summary</h2><div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-        <div className="rounded-xl border border-gray-200 bg-white p-4"><div className="mb-3 flex h-10 w-10 items-center justify-center rounded-lg bg-green-50 text-green-600"><FiCheckCircle /></div><p className="text-sm text-gray-600">Completed deliveries</p><p className="mt-1 text-2xl font-bold text-gray-900">{today?.completedDeliveries ?? 0}</p></div>
+        <div className="rounded-xl border border-gray-200 bg-white p-4"><div className="mb-3 flex h-10 w-10 items-center justify-center rounded-lg bg-green-50 text-green-600"><FiCheckCircle /></div><p className="text-sm text-gray-600">Completed deliveries</p><p className="mt-1 text-2xl font-bold text-gray-900">{analyticsError ? 'Unavailable' : today?.completedDeliveries ?? 0}</p></div>
         <div className="rounded-xl border border-gray-200 bg-white p-4"><div className="mb-3 flex h-10 w-10 items-center justify-center rounded-lg bg-purple-50 text-purple-600"><FiDollarSign /></div><p className="text-sm text-gray-600">Today&apos;s earnings</p><p className="mt-1 text-2xl font-bold text-gray-900">{money(today?.todaysEarnings)}</p></div>
         <div className="rounded-xl border border-gray-200 bg-white p-4"><div className="mb-3 flex h-10 w-10 items-center justify-center rounded-lg bg-orange-50 text-orange-600"><FiClock /></div><p className="text-sm text-gray-600">Action required</p><p className="mt-1 text-2xl font-bold text-gray-900">{pendingOffers.length + (activeDelivery ? 1 : 0)}</p></div>
       </div></section>

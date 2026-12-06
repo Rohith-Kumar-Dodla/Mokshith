@@ -9,7 +9,7 @@ import { successResponse } from '../../utils/responseHandler.js';
  * Mirrors order.service ownership checks used by GET /orders/:id/invoice.
  */
 const assertOrderInvoiceAccess = async (orderId, user) => {
-  const order = await Order.findById(orderId).select('userId');
+  const order = await Order.findById(orderId).select('userId paymentStatus');
   if (!order) throw new AppError('Order not found', 404);
 
   const orderUserId = order.userId?._id ?? order.userId;
@@ -18,8 +18,7 @@ const assertOrderInvoiceAccess = async (orderId, user) => {
 
   if (
     !(role === 'ADMIN' || role === 'SUPER_ADMIN') &&
-    userId &&
-    orderUserId.toString() !== userId.toString()
+    (!userId || String(orderUserId) !== String(userId))
   ) {
     throw new AppError('Access denied', 403);
   }
@@ -34,10 +33,10 @@ export const generateInvoice = asyncHandler(async (req, res) => {
 });
 
 export const getInvoiceByOrderId = asyncHandler(async (req, res) => {
-  await assertOrderInvoiceAccess(req.params.orderId, req.user);
+  const order = await assertOrderInvoiceAccess(req.params.orderId, req.user);
   const invoice = await service.getInvoiceByOrderId(req.params.orderId);
   if (!invoice) throw new AppError('Invoice not found', 404);
-  successResponse(res, invoice, 'Invoice fetched');
+  successResponse(res, { ...invoice.toObject(), paymentStatus: order.paymentStatus ?? null }, 'Invoice fetched');
 });
 
 export const getInvoices = asyncHandler(async (req, res) => {

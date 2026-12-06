@@ -152,6 +152,7 @@ const orderSchema = new mongoose.Schema(
       index: true,
     },
     supplierAllocationLock: { type: Boolean, default: false },
+    paymentOperation: { type: { id: String, startedAt: Date }, default: null, select: false },
     returnRequestId: { type: mongoose.Schema.Types.ObjectId, ref: 'ReturnRequest', unique: true, sparse: true, index: true },
     replacementForOrderId: { type: mongoose.Schema.Types.ObjectId, ref: 'Order', default: null, index: true },
 

@@ -1,3 +1,6 @@
+import { withPaymentOperation } from '../order/paymentOperation.js';
+import Payment from '../payment/payment.model.js';
+import { finalizeReservation } from '../inventory/inventory.service.js';
 import mongoose from 'mongoose';
 import PaymentProof from './paymentProof.model.js';
 import Order from '../order/order.model.js';
@@ -8,6 +11,7 @@ import { ORDER_STATUS } from '../../constants/orderStatus.js';
 import { getBankTransferDetails } from '../../config/payment.config.js';
 import { sendNotification } from '../notification/notification.service.js';
 import { logger } from '../../config/logger.js';
+import { emitToSocketAudience } from '../../config/realtime.js';
 import { publishSuperAdminEvent } from '../notification/businessNotification.service.js';
 
 function resolveScreenshotUrl(file) {
@@ -37,7 +41,7 @@ async function ensureBankTransferOrder(order) {
     return order;
   }
 
-  if (!isAwaitingPayment(order)) {
+  if (!isAwaitingPayment(order) || !['ONLINE', 'RAZORPAY', 'UPI', 'CARD'].includes(method)) {
     throw new AppError('This order is not a bank transfer order', 400);
   }
 
@@ -88,8 +92,10 @@ export async function uploadPaymentProof(userId, { orderId, utrNumber, file, tra
     throw new AppError('Payment screenshot is required', 400);
   }
 
-  const order = await Order.findById(orderId);
-  if (!order) throw new AppError('Order not found', 404);
+  return withPaymentOperation(orderId, (order) => submitProof(order, { userId, orderId, utrNumber, screenshot, transferredAmount }));
+}
+
+async function submitProof(order, { userId, orderId, utrNumber, screenshot, transferredAmount }) {
   if (order.userId.toString() !== userId.toString()) {
     throw new AppError('You can only submit payment proof for your own orders', 403);
   }
@@ -114,6 +120,7 @@ export async function uploadPaymentProof(userId, { orderId, utrNumber, file, tra
   }
 
   const proofAmount = resolveProofAmount(order, transferredAmount);
+  const submittedAmount = transferredAmount == null || transferredAmount === '' ? null : proofAmount;
 
   let proof;
 
@@ -125,12 +132,14 @@ export async function uploadPaymentProof(userId, { orderId, utrNumber, file, tra
     existingProof.verifiedBy = null;
     existingProof.verifiedAt = null;
     existingProof.amount = proofAmount;
+    existingProof.submittedAmount = submittedAmount;
     proof = await existingProof.save();
   } else {
     proof = await PaymentProof.create({
       orderId,
       userId,
       amount: proofAmount,
+      submittedAmount,
       paymentMethod: 'BANK_TRANSFER',
       utrNumber: utrNumber.trim(),
       screenshot,
@@ -165,7 +174,7 @@ export async function getPaymentProofByOrderId(orderId, userId, userRole) {
   if (!order) throw new AppError('Order not found', 404);
 
   const isAdmin = userRole === 'ADMIN' || userRole === 'SUPER_ADMIN';
-  if (!isAdmin && order.userId.toString() !== userId.toString()) {
+  if (!isAdmin && (!userId || String(order.userId) !== String(userId))) {
     throw new AppError('Forbidden', 403);
   }
 
@@ -187,54 +196,62 @@ export async function getPaymentProofByOrderId(orderId, userId, userRole) {
   };
 }
 
-export async function approvePaymentProof(proofId, adminUserId) {
-  if (!mongoose.Types.ObjectId.isValid(proofId)) {
-    throw new AppError('Invalid payment proof ID', 400);
-  }
+export async function approvePaymentProof(proofId, adminUserId, verifiedAmount) {
+  if (!mongoose.Types.ObjectId.isValid(proofId)) throw new AppError('Invalid payment proof ID', 400);
+  const target = await PaymentProof.findById(proofId);
+  if (!target) throw new AppError('Payment proof not found', 404);
 
-  const proof = await PaymentProof.findById(proofId);
-  if (!proof) throw new AppError('Payment proof not found', 404);
+  return withPaymentOperation(target.orderId, async (order, protectSideEffects) => {
+    const proof = await PaymentProof.findById(proofId);
+    if (proof.status === PAYMENT_PROOF_STATUS.APPROVED && order.paymentStatus === PAYMENT_STATUS.PAID) return proof;
+    if (!isPendingProof(proof) || order.paymentMethod !== 'BANK_TRANSFER' || !isAwaitingPayment(order)) {
+      throw new AppError('Payment proof is not eligible for approval', 409);
+    }
+    const payableMinor = Math.round(order.totalAmount * 100);
+    const verifiedMinor = Math.round(Number(verifiedAmount) * 100);
+    if (verifiedMinor !== payableMinor || (proof.submittedAmount != null && Math.round(proof.submittedAmount * 100) !== payableMinor)) {
+      throw new AppError('Settlement amounts differ and require accounting review', 409, 'BANK_AMOUNT_REVIEW_REQUIRED');
+    }
+    if (await Payment.exists({ orderId: order._id, status: 'SUCCESS' })) {
+      throw new AppError('A successful payment already exists for this order', 409);
+    }
 
-  const currentStatus = normalizeProofStatus(proof.status);
-  if (currentStatus === PAYMENT_PROOF_STATUS.APPROVED) {
-    return proof;
-  }
-  if (currentStatus !== PAYMENT_PROOF_STATUS.PENDING) {
-    throw new AppError(
-      `Only pending payment proofs can be approved (current status: ${proof.status || 'unknown'})`,
-      400
-    );
-  }
-
-  const order = await Order.findById(proof.orderId);
-  if (!order) throw new AppError('Associated order not found', 404);
-  await ensureBankTransferOrder(order);
-
-  // Bank transfer: admin verifies UTR/screenshot manually — no amount validation.
-
-  proof.status = PAYMENT_PROOF_STATUS.APPROVED;
-  proof.verifiedBy = adminUserId;
-  proof.verifiedAt = new Date();
-  proof.rejectionReason = null;
-  await proof.save();
-
-  order.paymentStatus = PAYMENT_STATUS.PAID;
-  order.status = ORDER_STATUS.PROCESSING;
-  await order.save();
-
-  try {
-    const { finalizeReservation } = await import('../inventory/inventory.service.js');
-    await finalizeReservation(order._id.toString());
-  } catch (err) {
-    logger.error('Failed to finalize inventory after bank transfer approval', {
+    try {
+      await finalizeReservation(String(order._id));
+      protectSideEffects();
+    } catch (error) {
+      if (error.code === 'INVENTORY_COMPENSATION_FAILED') protectSideEffects();
+      if (order.metadata?.inventoryReservationRequired || error.code !== 'RESERVATION_UNAVAILABLE') throw error;
+      order.metadata = { ...order.metadata, inventoryNeedsReview: true };
+    }
+    protectSideEffects();
+    const payment = await Payment.create({
+      _id: proof._id,
       orderId: order._id,
-      error: err.message,
+      userId: order.userId,
+      amount: payableMinor / 100,
+      paymentMethod: 'BANK_TRANSFER',
+      status: 'SUCCESS',
     });
-  }
+    order.paymentStatus = PAYMENT_STATUS.PAID;
+    if (!order.metadata?.inventoryNeedsReview) order.status = ORDER_STATUS.PROCESSING;
+    await order.save();
+    proof.status = PAYMENT_PROOF_STATUS.APPROVED;
+    proof.verifiedBy = adminUserId;
+    proof.verifiedAt = new Date();
+    proof.rejectionReason = null;
+    proof.settledAmount = payment.amount;
+    proof.paymentId = payment._id;
+    await proof.save();
+    await notifyBankApproval(order, proof, adminUserId);
+    return proof;
+  });
+}
 
+async function notifyBankApproval(order, proof, adminUserId) {
   try {
     const { queuePostPaymentJobs } = await import('../../services/queueManager.service.js');
-    await queuePostPaymentJobs({
+    if (!order.metadata?.inventoryNeedsReview) await queuePostPaymentJobs({
       orderId: order._id.toString(),
       userId: order.userId.toString(),
       amount: order.totalAmount,
@@ -271,25 +288,13 @@ export async function approvePaymentProof(proofId, adminUserId) {
     });
   }
 
-  try {
-    if (global.io) {
-      global.io.emit('payment:bank-transfer:approved', {
-        orderId: order._id,
-        userId: order.userId,
-        proofId: proof._id,
-      });
-    }
-  } catch (err) {
-    logger.error('Failed to emit payment approval socket event', {
-      orderId: order._id,
-      proofId: proof._id,
-      error: err.message,
-    });
-  }
+  emitToSocketAudience('payment:bank-transfer:approved', {
+    orderId: order._id,
+    userId: order.userId,
+    proofId: proof._id,
+  }, [order.userId], { superAdmins: true });
 
-  await publishSuperAdminEvent('BANK_TRANSFER_APPROVED', { entityType: 'PAYMENT_PROOF', entityId: proof._id, actorId: adminUserId, businessKey: `approved:${proof.verifiedAt?.getTime?.() || Date.now()}`, status: 'APPROVED', reference: String(order._id), message: `Bank transfer was approved for order #${order._id}.` });
-
-  return proof;
+  await publishSuperAdminEvent('BANK_TRANSFER_APPROVED', { entityType: 'PAYMENT_PROOF', entityId: proof._id, actorId: adminUserId, businessKey: `approved:${proof.verifiedAt?.getTime?.() || Date.now()}`, status: 'APPROVED', reference: String(order._id), message: `Bank transfer was approved for order #${order._id}.` }).catch(() => {});
 }
 
 export async function rejectPaymentProof(proofId, adminUserId, reason) {
@@ -297,17 +302,19 @@ export async function rejectPaymentProof(proofId, adminUserId, reason) {
     throw new AppError('Invalid payment proof ID', 400);
   }
 
+  const target = await PaymentProof.findById(proofId);
+  if (!target) throw new AppError('Payment proof not found', 404);
+  return withPaymentOperation(target.orderId, (order) => rejectLocked(order, proofId, adminUserId, reason));
+}
+
+async function rejectLocked(order, proofId, adminUserId, reason) {
   const proof = await PaymentProof.findById(proofId);
-  if (!proof) throw new AppError('Payment proof not found', 404);
-  if (!isPendingProof(proof)) {
+  if (!isPendingProof(proof) || order.paymentStatus === PAYMENT_STATUS.PAID) {
     throw new AppError(
       `Only pending payment proofs can be rejected (current status: ${proof.status || 'unknown'})`,
       400
     );
   }
-
-  const order = await Order.findById(proof.orderId);
-  if (!order) throw new AppError('Associated order not found', 404);
 
   proof.status = PAYMENT_PROOF_STATUS.REJECTED;
   proof.rejectionReason = reason.trim();
@@ -332,22 +339,12 @@ export async function rejectPaymentProof(proofId, adminUserId, reason) {
     });
   }
 
-  try {
-    if (global.io) {
-      global.io.emit('payment:bank-transfer:rejected', {
-        orderId: order._id,
-        userId: order.userId,
-        proofId: proof._id,
-        reason: reason.trim(),
-      });
-    }
-  } catch (err) {
-    logger.error('Failed to emit payment rejection socket event', {
-      orderId: order._id,
-      proofId: proof._id,
-      error: err.message,
-    });
-  }
+  emitToSocketAudience('payment:bank-transfer:rejected', {
+    orderId: order._id,
+    userId: order.userId,
+    proofId: proof._id,
+    reason: reason.trim(),
+  }, [order.userId], { superAdmins: true });
 
   await publishSuperAdminEvent('BANK_TRANSFER_REJECTED', { entityType: 'PAYMENT_PROOF', entityId: proof._id, actorId: adminUserId, businessKey: `rejected:${proof.verifiedAt?.getTime?.() || Date.now()}`, status: 'REJECTED', reference: String(order._id), message: `Bank transfer was rejected for order #${order._id}.` });
 

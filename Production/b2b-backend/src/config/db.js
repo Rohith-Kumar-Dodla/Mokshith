@@ -4,7 +4,6 @@ import { logger } from './logger.js';
 import { resolveMongoUri, maskMongoUri } from './env.js';
 import { getAppDatabaseName, isDatabaseAllowed, getAllowedDatabases, getNodeEnv } from './environmentResolver.js';
 import { getDatabaseConnectionState } from '../utils/databaseHealth.js';
-import { APPLICATION_DATABASE_NAME } from '../utils/destructiveGuard.js';
 import { bootstrapSuperAdmin } from '../bootstrap/superAdminBootstrap.js';
 
 // Helps MongoDB Atlas connections on Windows when IPv6/SRV resolution is flaky
@@ -134,7 +133,7 @@ const connectDB = async () => {
     try {
       const status = await mongoose.connection.db.admin().serverStatus();
       isReplicaSet = !!status.repl;
-    } catch (err) {
+    } catch {
       logger.warn('Could not detect replica set status, defaulting to standalone mode');
       isReplicaSet = false;
     }

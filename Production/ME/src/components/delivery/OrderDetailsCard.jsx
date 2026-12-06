@@ -1,5 +1,5 @@
 import React from 'react';
-import { FiPackage, FiMapPin, FiUser, FiPhone, FiDollarSign, FiClock } from 'react-icons/fi';
+import { FiPackage, FiMapPin, FiUser, FiPhone, FiClock } from 'react-icons/fi';
 
 const OrderDetailsCard = ({ order }) => {
   return (

@@ -1,3 +1,5 @@
-export const sendEmail = async ({ to, subject, message }) => {
-  console.log('Sending Email:', { to, subject, message });
+import { logger } from '../config/logger.js';
+
+export const sendEmail = async () => {
+  logger.warn('Email delivery provider is not configured');
 };

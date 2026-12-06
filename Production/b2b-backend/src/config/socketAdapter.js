@@ -13,10 +13,12 @@ export const configureSocketAdapter = async (io) => {
     return;
   }
 
+  let pubClient;
+  let subClient;
   try {
     // Use centralized ioredis client and duplicate for pub/sub
-    const pubClient = redis.duplicate();
-    const subClient = redis.duplicate();
+    pubClient = redis.duplicate();
+    subClient = redis.duplicate();
 
     // Error handlers
     pubClient.on('error', (err) => logger.error('Socket.IO Redis Pub Client Error:', err));
@@ -33,6 +35,8 @@ export const configureSocketAdapter = async (io) => {
     // Store clients for cleanup
     io.socketRedisClients = { pubClient, subClient };
   } catch (error) {
+    pubClient?.disconnect();
+    subClient?.disconnect();
     logger.error('❌ Failed to configure Socket.IO Redis adapter:', error);
     logger.warn('⚠️ Falling back to default in-memory adapter');
   }
@@ -52,6 +56,10 @@ export const cleanupSocketAdapter = async (io) => {
       logger.info('✅ Socket.IO Redis adapter connections closed');
     } catch (error) {
       logger.error('Error closing Socket.IO Redis adapter:', error);
+    } finally {
+      pubClient.disconnect();
+      subClient.disconnect();
+      delete io.socketRedisClients;
     }
   }
 };

@@ -1,6 +1,10 @@
 import Payment from './payment.model.js';
 
-export const createPayment = (data) => Payment.create(data);
+export const createPayment = async (data, { session } = {}) => {
+  if (!session) return Payment.create(data);
+  const [payment] = await Payment.create([data], { session });
+  return payment;
+};
 
 export const updatePayment = (id, data) =>
   Payment.findByIdAndUpdate(id, data, { new: true });

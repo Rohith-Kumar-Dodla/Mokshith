@@ -1,5 +1,6 @@
 import * as repo from './notification.repository.js';
-import { notificationQueue } from '../../queues/notification.queue.js';
+import { enqueueNotification } from '../../queues/notification.queue.js';
+import { emitToSocketAudience } from '../../config/realtime.js';
 import { fetchSetting } from '../settings/settings.service.js';
 import { logger } from '../../config/logger.js';
 
@@ -25,7 +26,7 @@ export const sendNotification = async (data) => {
 
   const realtimePayload = created.toObject ? created.toObject() : created;
   try {
-    global.io?.to(String(data.userId)).emit('notification', realtimePayload);
+    emitToSocketAudience('notification', realtimePayload, [data.userId]);
   } catch (err) {
     logger.warn('Realtime notification delivery failed', { userId: data?.userId, error: err?.message || String(err) });
   }
@@ -33,7 +34,7 @@ export const sendNotification = async (data) => {
   try {
     const queueData = { ...data };
     delete queueData.force;
-    await notificationQueue.add({ ...queueData, notificationId: created._id, skipRealtime: true });
+    await enqueueNotification({ ...queueData, notificationId: created._id, skipRealtime: true });
   } catch (err) {
     logger.warn('Notification queue enqueue failed; in-app notification persisted', {
       userId: data?.userId,

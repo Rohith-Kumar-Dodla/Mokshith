@@ -13,6 +13,8 @@ yarn-error.log*
 pnpm-debug.log*
 package-lock.json
 **/package-lock.json
+!Production/ME/package-lock.json
+!Production/b2b-backend/package-lock.json
 
 # =================================================================
 # Environment Variables (CRITICAL - DO NOT COMMIT)
@@ -59,6 +61,7 @@ out/
 # =================================================================
 uploads/
 **/uploads/
+private-uploads/
 temp/
 **/temp/
 *.tmp
@@ -85,6 +88,8 @@ desktop.ini
 # Docker
 # =================================================================
 .dockerignore
+!Production/ME/.dockerignore
+!Production/b2b-backend/.dockerignore
 
 # =================================================================
 # Misc

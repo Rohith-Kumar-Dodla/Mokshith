@@ -1,9 +1,9 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from './helpers/localBrowser';
 
 test.describe('Authentication Flow E2E', () => {
   test('should show validation errors on login', async ({ page }) => {
     await page.goto('/login');
-    const mobileInput = page.locator('input[name="mobile"]');
+    const mobileInput = page.getByLabel('Mobile Number', { exact: true });
     await expect(mobileInput).toHaveAttribute('required', '');
     await page.click('button[type="submit"]');
     await expect(mobileInput).toBeFocused();

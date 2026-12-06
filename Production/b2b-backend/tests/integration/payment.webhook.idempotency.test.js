@@ -61,6 +61,9 @@ describe('Payment Webhook — idempotency and signature handling', () => {
             id: 'pay_test_1',
             order_id: transactionId,
             amount: 100 * 100, // paise
+            currency: 'INR',
+            status: 'captured',
+            captured: true,
           }
         }
       }

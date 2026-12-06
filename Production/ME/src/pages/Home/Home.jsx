@@ -1,10 +1,6 @@
-import React, { useState, useEffect, lazy, Suspense, memo } from 'react';
-import { Link, useNavigate, useLocation } from 'react-router-dom';
-import {
-  ArrowRight, CheckCircle2, TrendingUp, ShieldCheck, Zap,
-  Sparkles, Truck, ShoppingCart, CheckCircle, Clock, Package,
-  Menu, X, Globe, Mail, Phone, MapPin
-} from 'lucide-react';
+import React, { lazy, Suspense, memo } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
+import { ArrowRight, CheckCircle2, TrendingUp, ShieldCheck, Zap, Sparkles, Truck, ShoppingCart, CheckCircle, Clock, Package, Globe, Mail, Phone, MapPin } from 'lucide-react';
 import Navbar from '../../components/Navbar';
 const BusinessFeatures = lazy(() => import('../../components/sections/BusinessFeatures'));
 const MobileAppPromotion = lazy(() => import('../../components/sections/MobileAppPromotion'));
@@ -26,7 +22,7 @@ const routes = {
 // ==================== HERO SECTION ====================
 const HeroSection = memo(() => {
   const navigate = useNavigate();
-  const { user, role, isAuthenticated } = useAuth();
+  const { role, isAuthenticated } = useAuth();
 
   const handleGetStarted = () => {
     if (isAuthenticated && role) {
@@ -280,7 +276,7 @@ const PlatformShowcase = memo(() => {
 // ==================== CTA SECTION ====================
 const CTASection = memo(() => {
   const navigate = useNavigate();
-  const { user, role, isAuthenticated } = useAuth();
+  const { role, isAuthenticated } = useAuth();
 
   const handleGetStarted = () => {
     if (isAuthenticated && role) {

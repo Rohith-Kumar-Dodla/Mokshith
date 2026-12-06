@@ -1,5 +1,4 @@
 import { render, screen, act, fireEvent, within } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import SearchBar from './SearchBar';
 
@@ -15,7 +14,7 @@ describe('SearchBar', () => {
   it('debounces search callbacks by 300ms', async () => {
     const onSearch = vi.fn();
 
-    const { container } = render(<SearchBar onSearch={onSearch} />);
+    render(<SearchBar onSearch={onSearch} />);
 
     const input = screen.getByPlaceholderText('Search products...');
     // Use fireEvent to trigger React change handlers.

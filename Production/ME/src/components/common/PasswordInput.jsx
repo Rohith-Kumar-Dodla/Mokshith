@@ -38,7 +38,7 @@ export default function PasswordInput({
         onClick={toggle}
         aria-label={visible ? 'Hide password' : 'Show password'}
         title={visible ? 'Hide password' : 'Show password'}
-        className="absolute right-3 top-1/2 transform -translate-y-1/2 text-gray-500 hover:text-gray-700 focus:outline-none"
+        className="absolute right-2 top-1/2 grid min-h-8 min-w-8 -translate-y-1/2 place-items-center rounded text-gray-500 hover:text-gray-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-600"
       >
         {visible ? <EyeOff size={18} /> : <Eye size={18} />}
       </button>

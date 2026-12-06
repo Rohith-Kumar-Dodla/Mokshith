@@ -1,3 +1,4 @@
+import { findPrivateMedia, sendPrivateFile } from '../../utils/privateMedia.js';
 import { asyncHandler } from '../../utils/asyncHandler.js';
 import { successResponse } from '../../utils/responseHandler.js';
 import * as service from './paymentProof.service.js';
@@ -33,7 +34,7 @@ export const getPaymentProofByOrderId = asyncHandler(async (req, res) => {
 });
 
 export const approvePaymentProof = asyncHandler(async (req, res) => {
-  const proof = await service.approvePaymentProof(req.params.id, req.user.id);
+  const proof = await service.approvePaymentProof(req.params.id, req.user.id, req.body.verifiedAmount);
   successResponse(res, proof, 'Payment proof approved');
 });
 
@@ -44,4 +45,9 @@ export const rejectPaymentProof = asyncHandler(async (req, res) => {
     req.body.reason
   );
   successResponse(res, proof, 'Payment proof rejected');
+});
+
+export const downloadProof = asyncHandler(async (req, res) => {
+  const { proof } = await service.getPaymentProofByOrderId(req.params.orderId, req.user.id, req.user.role);
+  return sendPrivateFile(res, findPrivateMedia(proof?.screenshot, 'payment-proofs'));
 });

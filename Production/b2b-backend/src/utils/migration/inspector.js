@@ -26,7 +26,7 @@ export async function inspectDatabase(uri) {
       let count = 0;
       try {
         count = await collection.countDocuments({});
-      } catch (err) {
+      } catch {
         // fallback
         try {
           count = await collection.estimatedDocumentCount();

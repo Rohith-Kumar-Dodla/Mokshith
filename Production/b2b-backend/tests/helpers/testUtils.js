@@ -4,73 +4,35 @@ import Redis from 'ioredis-mock';
 
 let mongoServer;
 let redisClient;
-let activeDbConnections = 0;
+let connecting;
 
-// Setup test database (idempotent — safe across parallel unit / serial integration runs)
 export const setupTestDB = async () => {
-  activeDbConnections += 1;
-
+  if (mongoose.connection.readyState === 1) return;
+  connecting ??= (async () => {
+    mongoServer ??= await MongoMemoryServer.create();
+    await mongoose.connect(mongoServer.getUri(), {
+      maxPoolSize: 5,
+      serverSelectionTimeoutMS: 5000,
+      socketTimeoutMS: 10000,
+    });
+  })();
   try {
-    if (!mongoServer) {
-      mongoServer = await MongoMemoryServer.create();
-    }
-
-    const mongoUri = mongoServer.getUri();
-
-    if (mongoose.connection.readyState === 0) {
-      await mongoose.connect(mongoUri, {
-        maxPoolSize: 10,
-        serverSelectionTimeoutMS: 5000,
-        socketTimeoutMS: 10000,
-      });
-    }
-  } catch (error) {
-    console.error('Failed to setup test database:', error);
-    throw error;
-  }
-};
-
-/**
- * Tear down the in-memory database.
- * Default: no-op (global setup owns lifecycle). Pass { destroy: true } from tests/setup.js only.
- */
-export const teardownTestDB = async ({ destroy = false } = {}) => {
-  if (!destroy) {
-    activeDbConnections = Math.max(0, activeDbConnections - 1);
-    return;
-  }
-
-  try {
-    if (mongoose.connection.readyState !== 0) {
-      try {
-        await mongoose.connection.dropDatabase();
-      } catch (error) {
-        console.error('Failed to drop database (non-fatal):', error.message);
-      }
-
-      await mongoose.connection.close(false);
-      await new Promise((resolve) => setTimeout(resolve, 100));
-    }
-
-    if (mongoServer) {
-      await mongoServer.stop({ doCleanup: true });
-      mongoServer = null;
-    }
-  } catch (error) {
-    console.error('Failed to teardown test database:', error);
-    if (mongoServer) {
-      try {
-        await mongoServer.stop({ doCleanup: true });
-      } catch (stopError) {
-        console.error('Failed to stop mongoServer:', stopError.message);
-      }
-      mongoServer = null;
-    }
+    await connecting;
   } finally {
-    activeDbConnections = 0;
+    connecting = undefined;
   }
 };
 
+export const teardownTestDB = async () => {
+  try {
+    await mongoose.disconnect();
+  } finally {
+    if (mongoServer) {
+      await mongoServer.stop();
+      mongoServer = undefined;
+    }
+  }
+};
 // Clear all collections with connection state validation
 export const ensureTestDbConnected = async () => {
   if (mongoose.connection.readyState === 1) {
@@ -82,29 +44,14 @@ export const ensureTestDbConnected = async () => {
 
 export const clearDatabase = async () => {
   await ensureTestDbConnected();
-  // Defensive check: only clear if connected
   if (mongoose.connection.readyState !== 1) {
-    console.warn('Skipping clearDatabase - MongoDB not connected (readyState:', mongoose.connection.readyState, ')');
-    return;
+    throw new Error('Fixture MongoDB is not connected');
   }
-  
-  try {
-    const collections = mongoose.connection.collections;
-    
-    // Use Promise.allSettled to ensure all cleanups attempt to run
-    const clearPromises = Object.keys(collections).map(async (key) => {
-      try {
-        await collections[key].deleteMany({});
-      } catch (error) {
-        console.error(`Failed to clear collection ${key}:`, error.message);
-        throw error;
-      }
-    });
-    
-    await Promise.allSettled(clearPromises);
-  } catch (error) {
-    console.error('Error during clearDatabase:', error);
-    throw error;
+  const failures = (await Promise.allSettled(
+    Object.values(mongoose.connection.collections).map(collection => collection.deleteMany({}))
+  )).filter(result => result.status === 'rejected');
+  if (failures.length) {
+    throw new AggregateError(failures.map(result => result.reason), 'Fixture collection cleanup failed');
   }
 };
 

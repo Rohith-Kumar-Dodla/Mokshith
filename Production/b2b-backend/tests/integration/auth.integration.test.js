@@ -2,7 +2,7 @@ import { describe, it, expect, jest, beforeEach, afterEach } from '@jest/globals
 import supertest from 'supertest';
 import app from '../../src/app.js';
 import User from '../../src/modules/user/user.model.js';
-import RefreshToken from '../../src/models/RefreshToken.model.js';
+import RefreshToken, { digestRefreshToken } from '../../src/models/RefreshToken.model.js';
 import {
   clearDatabase,
   generateTestUser,
@@ -566,10 +566,10 @@ describe('Authentication Module - Comprehensive Tests', () => {
         .send({ refreshToken: response1.body.data.refreshToken })
         .expect(200);
 
-      const newToken = await RefreshToken.findOne({
-        token: response2.body.data.refreshToken,
-      });
+      const rawToken = response2.body.data.refreshToken;
+      const newToken = await RefreshToken.findOne({ token: digestRefreshToken(rawToken) });
       expect(newToken.family).toBe(originalFamily);
+      expect(await RefreshToken.exists({ token: rawToken })).toBeNull();
     });
 
     it('should reject invalid refresh token format', async () => {

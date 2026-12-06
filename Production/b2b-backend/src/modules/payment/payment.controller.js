@@ -37,7 +37,6 @@ export const initiatePayment = asyncHandler(async (req, res) => {
 });
 
 export const verifyPayment = asyncHandler(async (req, res) => {
-  logger.debug('Payment.verifyPayment - incoming', { bodyKeys: Object.keys(req.body || {}), ip: req.ip, origin: req.headers.origin, hasAuthHeader: !!req.headers.authorization, cookies: Object.keys(req.cookies || {}) });
   const payment = await service.verifyPayment(req.body, req.user);
 
   successResponse(res, payment, 'Payment successful');

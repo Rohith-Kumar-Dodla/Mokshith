@@ -50,12 +50,14 @@ export const updateWarehouse = async (id, data) => {
   return warehouse;
 };
 
-export const deleteWarehouse = async (id) => {
+export const deleteWarehouse = async (id, version) => {
   const warehouse = await repo.findById(id);
   if (!warehouse) throw new AppError('Warehouse not found', 404);
   const inventoryCount = await Inventory.countDocuments({ warehouseId: id });
   if (inventoryCount > 0) throw new AppError('Warehouse cannot be deleted while inventory references it. Deactivate it instead.', 409);
-  return repo.deleteWarehouse(id);
+  const deleted = await repo.deleteWarehouse(id, version);
+  if (!deleted && version) throw new AppError('Warehouse changed before deletion', 409, 'DELETE_TARGET_STALE');
+  return deleted;
 };
 
 export const getDeliveryOrigin = async () => {

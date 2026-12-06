@@ -2,6 +2,21 @@ import cron from 'node-cron';
 import { logger } from '../config/logger.js';
 import { reconcilePayments } from './paymentReconcile.job.js';
 
+let tasks = [];
+const running = new Set();
+
+function trackRun(run) {
+  return async () => {
+    const work = run();
+    running.add(work);
+    try {
+      await work;
+    } finally {
+      running.delete(work);
+    }
+  };
+}
+
 /**
  * 🔥 CRITICAL: Payment Timeout Reconciliation
  * Runs every 5 minutes to mark stuck payments as FAILED
@@ -9,6 +24,7 @@ import { reconcilePayments } from './paymentReconcile.job.js';
  * 🔥 PHASE 2.5: Enhanced environment checks
  */
 export const startCronJobs = () => {
+  if (tasks.length) return;
   // 🔥 CRITICAL: Multiple layers of protection
   if (process.env.NODE_ENV === 'test') {
     logger.info('🧪 Test environment detected - cron jobs disabled');
@@ -29,17 +45,17 @@ export const startCronJobs = () => {
   logger.info('⏰ Starting cron jobs...');
 
   // Payment reconciliation - Every 5 minutes
-  cron.schedule('*/5 * * * *', async () => {
+  const paymentTask = cron.schedule('*/5 * * * *', trackRun(async () => {
     logger.info('⏰ Running payment reconciliation job');
     try {
       await reconcilePayments();
     } catch (error) {
       logger.error('❌ Payment reconciliation job failed:', error);
     }
-  });
+  }));
   
   // 🔒 Database lock cleanup - Every 10 minutes (when Redis is down)
-  cron.schedule('*/10 * * * *', async () => {
+  const lockCleanupTask = cron.schedule('*/10 * * * *', trackRun(async () => {
     logger.debug('⏰ Running database lock cleanup job');
     try {
       const { redisClient } = await import('../config/redis.js');
@@ -50,14 +66,15 @@ export const startCronJobs = () => {
     } catch (error) {
       logger.error('❌ Database lock cleanup job failed:', error);
     }
-  });
+  }));
 
+  tasks = [paymentTask, lockCleanupTask];
   logger.info('✅ Cron jobs started successfully');
 };
 
 // Graceful shutdown
-export const stopCronJobs = () => {
-  logger.info('⏰ Stopping cron jobs...');
-  // node-cron doesn't have a global stop, but individual tasks can be stopped
-  // Tasks are stopped when the process exits
+export const stopCronJobs = async () => {
+  for (const task of tasks) task.destroy();
+  await Promise.allSettled(running);
+  tasks = [];
 };

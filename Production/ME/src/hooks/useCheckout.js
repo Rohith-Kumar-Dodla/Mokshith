@@ -258,21 +258,11 @@ export function useCheckout({ onSuccess } = {}) {
         let paymentPending = mappedOrder?.backendStatus === 'PENDING_PAYMENT';
 
         if (HYBRID_PAYMENT_METHODS.has(paymentMethodId)) {
-          try {
-            mappedOrder = await processHybridPayment(orderId, mappedOrder, formData, totalAmount);
-            paymentPending = false;
-          } catch (paymentError) {
-            await paymentService.failPayment(orderId, paymentError.message || 'Hybrid payment failed');
-            throw paymentError;
-          }
+          mappedOrder = await processHybridPayment(orderId, mappedOrder, formData, totalAmount);
+          paymentPending = false;
         } else if (ONLINE_PAYMENT_METHODS.has(paymentMethodId)) {
-          try {
-            mappedOrder = await processOnlinePayment(orderId, mappedOrder, formData);
-            paymentPending = false;
-          } catch (paymentError) {
-            await paymentService.failPayment(orderId, paymentError.message || 'Payment failed');
-            throw paymentError;
-          }
+          mappedOrder = await processOnlinePayment(orderId, mappedOrder, formData);
+          paymentPending = false;
         } else if (BANK_TRANSFER_METHODS.has(paymentMethodId)) {
           if (onSuccess) {
             await onSuccess(mappedOrder);

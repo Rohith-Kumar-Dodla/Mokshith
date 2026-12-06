@@ -1,6 +1,5 @@
 import helmet from 'helmet';
 import { apiLimiter } from './rateLimiter.js';
-import { mongoSanitizeMiddleware } from '../middlewares/mongoSanitize.middleware.js';
 import { xssSanitizeMiddleware } from '../middlewares/xssSanitize.middleware.js';
 
 export const securityMiddleware = (app) => {
@@ -38,7 +37,6 @@ export const securityMiddleware = (app) => {
   }));
 
   // 🔥 Prevent NoSQL injection (Custom middleware for Express 5 compatibility)
-  app.use((req, res, next) => mongoSanitizeMiddleware(req, res, next));
 
   // 🔥 Prevent XSS attacks (Custom middleware for Express 5 compatibility)
   app.use((req, res, next) => xssSanitizeMiddleware(req, res, next));

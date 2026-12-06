@@ -13,7 +13,6 @@ const MAX_SIZE_MB = 10;
  */
 const ImageUpload = ({
   label = 'Image',
-  value = null,
   previewUrl = '',
   onChange,
   onClear,

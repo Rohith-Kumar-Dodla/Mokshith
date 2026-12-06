@@ -1,3 +1,4 @@
+import PaymentProofDownload from '../../components/common/PaymentProofDownload';
 import React, { useState } from 'react';
 import { getUserFacingErrorMessage } from '../../utils/apiResponse';
 import { useParams, Link } from 'react-router-dom';
@@ -22,6 +23,7 @@ const OrderDetails = () => {
     bankDetails,
     orderInfo,
     loading: proofLoading,
+    error: proofError,
     reload: reloadProof,
   } = useBankTransferProof(isBankTransfer ? id : null);
   const [invoiceError, setInvoiceError] = useState('');
@@ -66,7 +68,7 @@ const OrderDetails = () => {
   };
 
   const canSubmitProof =
-    isBankTransfer &&
+    isBankTransfer && !proofLoading && !proofError &&
     order?.backendStatus === 'PENDING_PAYMENT' &&
     (!proof || proof.rawStatus === 'REJECTED');
   const canRequestReturn = ['DELIVERED', 'COMPLETED'].includes(String(order?.backendStatus || order?.status || '').toUpperCase()) && String(order?.paymentStatus || '').toUpperCase() === 'PAID';
@@ -172,6 +174,8 @@ const OrderDetails = () => {
 
               {proofLoading ? (
                 <p className="text-sm text-gray-600">Loading payment proof...</p>
+              ) : proofError ? (
+                <p role="alert" className="text-sm text-red-700">{proofError}</p>
               ) : (
                 <div className="space-y-4">
                   <BankTransferDetails bankDetails={bankDetails} amount={orderInfo?.amount ?? order.amount} />
@@ -220,14 +224,7 @@ const OrderDetails = () => {
                   {proof?.screenshot && (
                     <div>
                       <p className="text-sm text-gray-500 mb-1">Payment Screenshot</p>
-                      <a
-                        href={proof.screenshot}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="text-sm text-blue-600 hover:text-blue-700"
-                      >
-                        View uploaded proof
-                      </a>
+                      <PaymentProofDownload orderId={proof.orderId || id} className="text-sm text-blue-600 hover:text-blue-700" />
                     </div>
                   )}
                 </div>
@@ -357,8 +354,7 @@ const OrderDetails = () => {
             <h2 className="text-base sm:text-lg font-semibold text-gray-900 mb-3 sm:mb-4">Invoice Information</h2>
             <div className="space-y-2 sm:space-y-3">
               <div>
-                <p className="text-xs sm:text-sm text-gray-500">Invoice ID</p>
-                <p className="text-xs sm:text-sm font-medium text-gray-900">{order.invoiceId}</p>
+                <Link to={`/vendor/invoices/${order.id}`} className="text-sm font-medium text-blue-700">View invoice details</Link>
               </div>
               <div>
                 <p className="text-xs sm:text-sm text-gray-500">Order Date</p>

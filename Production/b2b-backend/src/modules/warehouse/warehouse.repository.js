@@ -13,5 +13,5 @@ export const findById = (id) => Warehouse.findById(id);
 export const updateWarehouse = (id, data) =>
   Warehouse.findByIdAndUpdate(id, data, { new: true });
 
-export const deleteWarehouse = (id) =>
-  Warehouse.findByIdAndDelete(id);
+export const deleteWarehouse = (id, version = {}) =>
+  Warehouse.findOneAndDelete({ _id: id, ...version });

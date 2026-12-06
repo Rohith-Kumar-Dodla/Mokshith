@@ -1,23 +1,6 @@
 import React, { useState } from 'react';
 import { Outlet, useLocation } from 'react-router-dom';
-import {
-  FiGrid,
-  FiMonitor,
-  FiPackage,
-  FiBarChart2,
-  FiSettings,
-  FiMenu,
-  FiX,
-  FiBell,
-  FiUserCheck,
-  FiUserPlus,
-  FiTool,
-  FiClipboard,
-  FiShare2,
-  FiCreditCard,
-  FiFileText,
-  FiRotateCcw,
-} from 'react-icons/fi';
+import { FiGrid, FiMonitor, FiPackage, FiBarChart2, FiSettings, FiMenu, FiX, FiBell, FiUserCheck, FiUserPlus, FiTool, FiShare2, FiCreditCard, FiFileText, FiRotateCcw, FiTrash2 } from 'react-icons/fi';
 import NotificationDrawer from '../components/superadmin/NotificationDrawer';
 import PortalSidebar from '../components/common/PortalSidebar';
 import { useAuth } from '../context/AuthContext';
@@ -45,6 +28,7 @@ const SuperAdminLayout = () => {
     { path: '/super-admin/supplier-allocation', icon: FiShare2, label: 'Supplier Allocation' },
     { path: '/super-admin/payments', icon: FiCreditCard, label: 'Payments' },
     { path: '/super-admin/company-documents', icon: FiFileText, label: 'Company Documents' },
+    { path: '/super-admin/delete-requests', icon: FiTrash2, label: 'Delete Requests' },
     { path: '/super-admin/notifications', icon: FiBell, label: 'Notifications' },
     { path: '/super-admin/analytics', icon: FiBarChart2, label: 'Report Analysis' },
     { path: '/super-admin/system-settings', icon: FiTool, label: 'System Settings' },
@@ -84,7 +68,9 @@ const SuperAdminLayout = () => {
                 type="button"
                 onClick={toggleMobileMenu}
                 className="lg:hidden flex-shrink-0 p-2 hover:bg-gray-100 rounded-lg transition-colors min-h-[44px] min-w-[44px] flex items-center justify-center"
-                aria-label={mobileMenuOpen ? 'Close menu' : 'Open menu'}
+                aria-label="Open menu"
+                aria-hidden={mobileMenuOpen || undefined}
+                tabIndex={mobileMenuOpen ? -1 : undefined}
                 aria-expanded={mobileMenuOpen}
                 aria-controls="super-admin-sidebar"
               >

@@ -1,6 +1,7 @@
+import { withPaymentOperation } from './paymentOperation.js';
+import { findPrivateMedia } from '../../utils/privateMedia.js';
 import * as cartRepo from '../cart/cart.repository.js';
 import * as orderRepo from './order.repository.js';
-import * as creditRepo from '../credit/credit.repository.js';
 import Product from '../product/product.model.js';
 import Order from './order.model.js';
 import User from '../user/user.model.js';
@@ -15,11 +16,8 @@ import { sendNotification } from '../notification/notification.service.js';
 import { onOrderCreated } from './order.events.js';
 import { trackOrder } from '../analytics/analytics.events.js';
 
-import { checkStock, reduceStock, reserveInventory } from '../inventory/inventory.service.js';
+import { checkStock, reduceStock, reserveInventory, releaseReservation } from '../inventory/inventory.service.js';
 import { deductCredit } from '../credit/credit.service.js';
-import { createShipment } from '../logistics/logistics.service.js';
-import { assignDelivery } from '../../services/deliveryAssignment.service.js';
-import Warehouse from '../warehouse/warehouse.model.js';
 import { fetchSetting } from '../settings/settings.service.js';
 import { vendorAddressToShippingAddress } from '../../utils/vendorAddress.utils.js';
 
@@ -29,14 +27,12 @@ import { logger } from '../../config/logger.js';
 import { calculateLinePricing } from '../../utils/bulkPricing.utils.js';
 import { applyBestProductPromotion } from '../../utils/bulkPricing.utils.js';
 import { getEligiblePromotions } from '../promotion/promotion.service.js';
-import { geocodeAddress, hasValidCoordinates } from '../../services/geocoding.service.js';
 import { publishSuperAdminEvent } from '../notification/businessNotification.service.js';
 import { calculateLineTax, money, normalizeGstRate } from '../../utils/tax.utils.js';
 
 import mongoose from 'mongoose';
 import { getTransactionSupport } from '../../config/db.js';
 import path from 'path';
-import fs from 'fs';
 import { fileURLToPath } from 'url';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -226,7 +222,8 @@ export const createOrder = async (userId, data) => {
     status: ORDER_STATUS.CREATED,
     paymentStatus: PAYMENT_STATUS.PENDING,
     requiresHeavyVehicle: totalWeight > 100,
-    idempotencyKey
+    idempotencyKey,
+    metadata: { inventoryReservationRequired: !['COD', 'CREDIT'].includes(paymentMethod.toUpperCase()) },
   };
 
   // 🔥 4. Status Mapping based on Payment Method
@@ -593,7 +590,7 @@ export const getOrderByIdWithUser = async (id, user) => {
   const orderUserId = order.userId?._id ?? order.userId;
   const userId = typeof user === 'string' ? user : (user?.id || user?._id);
   const role = user?.role || null;
-  if (!(role === 'ADMIN' || role === 'SUPER_ADMIN') && userId && orderUserId.toString() !== userId.toString()) {
+  if (!(role === 'ADMIN' || role === 'SUPER_ADMIN') && (!userId || String(orderUserId) !== String(userId))) {
     throw new AppError('Access denied', 403);
   }
 
@@ -610,7 +607,7 @@ export const downloadInvoice = async (orderId, user) => {
   const orderUserId = order.userId?._id ?? order.userId;
   const userId = typeof user === 'string' ? user : (user?.id || user?._id);
   const role = user?.role || null;
-  if (!(role === 'ADMIN' || role === 'SUPER_ADMIN') && userId && orderUserId.toString() !== userId.toString()) {
+  if (!(role === 'ADMIN' || role === 'SUPER_ADMIN') && (!userId || String(orderUserId) !== String(userId))) {
     throw new AppError('Access denied', 403);
   }
 
@@ -627,43 +624,11 @@ export const downloadInvoice = async (orderId, user) => {
     }
   }
 
-  // Robust path construction
-  const rawUrl = invoice.fileUrl;
-  const relativeUrl = rawUrl.startsWith('/') ? rawUrl.substring(1) : rawUrl;
-  
-  // Try multiple potential base directories for the uploads
-  const potentialBases = [
-    path.resolve(process.cwd(), 'src'), // src/ from root (Most likely)
-    path.resolve(process.cwd()), // root/
-    path.join(__dirname, '../../') // src/ relative to this file
-  ];
-
-  let filePath = null;
-  for (const base of potentialBases) {
-    const testPath = path.join(base, relativeUrl);
-    logger.debug('Checking invoice path', { testPath, orderId });
-    if (fs.existsSync(testPath)) {
-      filePath = testPath;
-      break;
-    }
-  }
-
+  let filePath = findPrivateMedia(invoice.fileUrl, 'invoices');
   if (!filePath) {
-    logger.error('Invoice file not found on disk', { orderId, fileUrl: rawUrl });
-    // Try one last thing: re-generate if file is missing from disk
-    logger.info('Attempting invoice re-generation', { orderId });
-    const newInvoice = await generateInvoice(orderId, true); // Force re-generation
-    if (newInvoice && newInvoice.fileUrl) {
-      const newRelative = newInvoice.fileUrl.startsWith('/') ? newInvoice.fileUrl.substring(1) : newInvoice.fileUrl;
-      // Re-check paths for the new file
-      for (const base of potentialBases) {
-        const testPath = path.join(base, newRelative);
-        if (fs.existsSync(testPath)) {
-          filePath = testPath;
-          break;
-        }
-      }
-    }
+    const regenerated = await generateInvoice(orderId, true);
+    filePath = findPrivateMedia(regenerated?.fileUrl, 'invoices');
+    if (filePath) invoice = regenerated;
   }
 
   if (!filePath) {
@@ -687,69 +652,36 @@ export const markOrderAsFailedWithUser = async (id, user) => {
     throw new AppError('Invalid order ID', 400);
   }
 
-  const order = await Order.findById(id);
-  if (!order) throw new AppError('Order not found', 404);
-  
-  const userId = typeof user === 'string' ? user : (user?.id || user?._id);
-  const role = user?.role || null;
-  // Only owner or admin can mark as failed
-  if (!(role === 'ADMIN' || role === 'SUPER_ADMIN') && userId && order.userId.toString() !== userId.toString()) {
-    throw new AppError('Access denied', 403);
-  }
-
-  // Only process if not already failed
-  if (order.status === ORDER_STATUS.FAILED) return order;
-
-  const supportsTransactions = getTransactionSupport();
-  let session = null;
-
-  try {
-    if (supportsTransactions) {
-      session = await mongoose.startSession();
-      session.startTransaction({
-        readPreference: 'primary',
-        readConcern: { level: 'snapshot' },
-        writeConcern: { w: 'majority' }
-      });
+  return withPaymentOperation(id, async (order) => {
+    const userId = typeof user === 'string' ? user : user?.id || user?._id;
+    if (!['ADMIN', 'SUPER_ADMIN'].includes(user?.role) && (!userId || String(order.userId) !== String(userId))) {
+      throw new AppError('Access denied', 403);
     }
-
+    if (order.status === ORDER_STATUS.FAILED) return order;
+    if (order.paymentStatus !== PAYMENT_STATUS.PENDING || ['COD', 'CREDIT'].includes(order.paymentMethod)
+      || await mongoose.model('Payment').exists({ orderId: id, status: 'SUCCESS' })) {
+      throw new AppError('Order cannot be marked as an unpaid payment failure', 409);
+    }
     order.status = ORDER_STATUS.FAILED;
     order.paymentStatus = PAYMENT_STATUS.FAILED;
     order.metadata = { ...order.metadata, markedFailedAt: new Date() };
-    await order.save({ session });
-
-    // Restore stock
-    const { restoreStock } = await import('../inventory/inventory.service.js');
-    for (const item of order.items) {
-      try {
-        await restoreStock(item.productId, item.quantity, { session });
-      } catch (err) {
-        logger.error('Failed to restore stock for order', { orderId: id, productId: item.productId, error: err.message });
-      }
-    }
-
-    if (supportsTransactions) {
-      await session.commitTransaction();
-      session.endSession();
-    }
-
-    await publishSuperAdminEvent('ORDER_FAILED', { entityType: 'ORDER', entityId: order._id, actorId: userId, businessKey: String(order.updatedAt?.getTime?.() || 'failed'), status: ORDER_STATUS.FAILED, message: `Order #${order._id} was marked failed.` });
-
+    await order.save();
+    await releaseReservation(id);
+    await publishSuperAdminEvent('ORDER_FAILED', { entityType: 'ORDER', entityId: order._id, actorId: userId, businessKey: 'failed', status: 'FAILED' }).catch(() => {});
     return order;
-  } catch (error) {
-    if (supportsTransactions && session) {
-      await session.abortTransaction();
-      session.endSession();
-    }
-    throw error;
-  }
+  });
 };
 
 export const updateOrderStatus = async (orderId, newStatus, actor = {}, note = '') => {
-  const order = await applyOrderStatusUpdate(orderId, newStatus, actor, {
-    source: 'admin',
-    note: note || undefined,
-  });
+  const applyStatus = () => applyOrderStatusUpdate(orderId, newStatus, actor, { source: 'admin', note });
+  const isTerminal = [ORDER_STATUS.CANCELLED, ORDER_STATUS.FAILED].includes(newStatus);
+  const order = isTerminal ? await withPaymentOperation(orderId, async (current) => {
+    const updated = await applyStatus();
+    if (current.paymentStatus === PAYMENT_STATUS.PENDING && current.metadata?.inventoryReservationRequired) {
+      await releaseReservation(orderId);
+    }
+    return updated;
+  }) : await applyStatus();
 
   const eventType = newStatus === ORDER_STATUS.CANCELLED ? 'ORDER_CANCELLED' : newStatus === ORDER_STATUS.FAILED ? 'ORDER_FAILED' : 'ORDER_STATUS_CHANGED';
   await publishSuperAdminEvent(eventType, { entityType: 'ORDER', entityId: order._id, actorId: actor?._id || actor?.id, businessKey: `${newStatus}:${order.updatedAt?.getTime?.() || Date.now()}`, status: newStatus, message: `Order #${order._id} changed to ${newStatus}.` });

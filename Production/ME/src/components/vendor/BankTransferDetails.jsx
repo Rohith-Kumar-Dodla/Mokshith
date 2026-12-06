@@ -39,7 +39,7 @@ const BankTransferDetails = ({ bankDetails, amount, loading }) => {
         </div>
       )}
       <p className="text-xs text-blue-700">
-        Transfer via bank transfer (any amount from ₹1 to ₹1,00,000+ is accepted). Upload your UTR number and payment screenshot for admin verification.
+        Enter the amount actually transferred. Upload your UTR and proof for review. Differences from the payable amount require accounting review.
       </p>
     </div>
   );

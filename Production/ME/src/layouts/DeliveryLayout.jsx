@@ -63,7 +63,9 @@ const DeliveryLayout = () => {
                 type="button"
                 onClick={toggleMobileMenu}
                 className="lg:hidden flex-shrink-0 p-2 hover:bg-gray-100 rounded-lg transition-colors min-h-[44px] min-w-[44px] flex items-center justify-center"
-                aria-label={mobileMenuOpen ? 'Close menu' : 'Open menu'}
+                aria-label="Open menu"
+                aria-hidden={mobileMenuOpen || undefined}
+                tabIndex={mobileMenuOpen ? -1 : undefined}
                 aria-expanded={mobileMenuOpen}
                 aria-controls="delivery-sidebar"
               >

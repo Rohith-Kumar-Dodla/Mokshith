@@ -123,7 +123,7 @@ export const AuthProvider = ({ children }) => {
       const payload = response.data;
 
       if (payload.requires2FA) {
-        return { requires2FA: true, userId: payload.userId, message: payload.message };
+        return { requires2FA: true, userId: payload.userId, challengeToken: payload.challengeToken, message: payload.message };
       }
 
       const { user: sessionUser, accessToken, refreshToken, csrfToken } = payload;
@@ -133,9 +133,9 @@ export const AuthProvider = ({ children }) => {
     }
   };
 
-  const verify2FALogin = async (userId, code) => {
+  const verify2FALogin = async (userId, code, challengeToken) => {
     try {
-      const response = await authService.verify2FALogin({ userId, code });
+      const response = await authService.verify2FALogin({ userId, code, challengeToken });
       const payload = response.data;
       const { user: sessionUser, accessToken, refreshToken, csrfToken } = payload;
       return applyUserSession(sessionUser, { accessToken, refreshToken, csrfToken });
