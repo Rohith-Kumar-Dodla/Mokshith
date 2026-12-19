@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { FiLogOut, FiX } from 'react-icons/fi';
 import { useFocusTrap } from '../../hooks/useFocusTrap';
+import brand from '../../brand.json';
 
 const PortalSidebar = ({
   id = 'portal-sidebar',
@@ -12,6 +13,7 @@ const PortalSidebar = ({
   onMobileClose,
   onLogoutClick,
   isActive,
+  renderNavigation,
 }) => {
   const [isDesktop, setIsDesktop] = useState(() =>
     typeof window !== 'undefined' ? window.matchMedia('(min-width: 1024px)').matches : true
@@ -58,12 +60,13 @@ const PortalSidebar = ({
       >
         <div className="flex-shrink-0 p-4 sm:p-6 border-b border-gray-700">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 bg-blue-600 rounded-lg flex items-center justify-center font-bold text-xl flex-shrink-0">
-              M
-            </div>
+            <img className="w-10 h-10 flex-shrink-0" src={brand.logo} alt={showLabels ? '' : brand.logoAlt}
+              width="40" height="40" />
             {showLabels && (
               <div className="min-w-0">
-                <h1 className="font-bold text-lg truncate">Mokshith B2B</h1>
+                {renderNavigation
+                  ? <p className="font-bold text-lg truncate">{brand.name}</p>
+                  : <h1 className="font-bold text-lg truncate">{brand.name}</h1>}
                 <p className="text-xs text-gray-400">{brandSubtitle}</p>
               </div>
             )}
@@ -80,8 +83,8 @@ const PortalSidebar = ({
           </div>
         </div>
 
-        <nav aria-label="Portal sections" className="flex-1 min-h-0 p-4 space-y-2 overflow-y-auto overscroll-contain">
-          {menuItems.map((item) => (
+        <nav aria-label="Portal sections" className={`flex-1 min-h-0 overflow-y-auto overscroll-contain ${renderNavigation ? 'px-3 py-3' : 'p-4 space-y-2'}`}>
+          {renderNavigation ? renderNavigation(showLabels) : menuItems.map((item) => (
             <Link
               key={item.path}
               to={item.path}

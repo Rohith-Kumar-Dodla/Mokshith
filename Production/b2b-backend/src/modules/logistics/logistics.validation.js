@@ -69,6 +69,7 @@ export const createDeliveryOfferSchema = Joi.object({
     deliveryPartnerId: objectId,
     deliveryAmount: Joi.number().positive().max(1000000).precision(2).required(),
     forceReassign: Joi.boolean().optional(),
+    reassignmentReason: Joi.string().trim().min(1).max(500).optional(),
     idempotencyKey: Joi.string().pattern(/^[a-zA-Z0-9_-]{1,255}$/).optional(),
   }).required(),
   params: Joi.object({ id: objectId }),

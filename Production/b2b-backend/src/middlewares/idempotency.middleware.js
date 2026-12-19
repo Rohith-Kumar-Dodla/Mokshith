@@ -22,6 +22,9 @@ function toIdempotencyPart(value) {
  * Prevents duplicate processing of state-changing operations
  */
 export const idempotencyMiddleware = async (req, res, next) => {
+  // These authenticated mutations apply their own ownership or state checks.
+  if (!['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)
+    || /^\/api\/v1\/(?:orders|payments|payment-proofs|returns|auth|users|settings|notifications|support|admin|admin-approvals|delete-requests)(?:\/|$)/i.test(req.path)) return next();
   const key = req.headers['idempotency-key'];
 
   // Skip if no idempotency key provided
@@ -142,7 +145,7 @@ export const operationIdempotency = (operationType) => {
       });
     }
 
-    const redisKey = `idempotency:${key}`;
+    const redisKey = `idempotency:operation:${operationType}:${req.user?._id ?? req.user?.id ?? 'anonymous'}:${req.params?.id ?? req.params?.orderId ?? '-'}:${key}`;
 
     try {
     // Check for in-progress operation (concurrent request detection)

@@ -1,138 +1,101 @@
-import React, { useState } from 'react';
-import { Outlet, useLocation } from 'react-router-dom';
-import { FiGrid, FiMonitor, FiPackage, FiBarChart2, FiSettings, FiMenu, FiX, FiBell, FiUserCheck, FiUserPlus, FiTool, FiShare2, FiCreditCard, FiFileText, FiRotateCcw, FiTrash2 } from 'react-icons/fi';
-import NotificationDrawer from '../components/superadmin/NotificationDrawer';
-import PortalSidebar from '../components/common/PortalSidebar';
+import { useEffect, useState } from 'react';
+import { useLocation } from 'react-router-dom';
+import {
+  FiBarChart2, FiBriefcase, FiChevronDown, FiCreditCard, FiFileText, FiGrid,
+  FiMonitor, FiPackage, FiRotateCcw, FiShare2, FiTool, FiTrash2, FiUserCheck,
+} from 'react-icons/fi';
 import { useAuth } from '../context/AuthContext';
-import { useLogoutConfirm } from '../hooks/useLogoutConfirm';
-import { useMobileSidebar } from '../hooks/useMobileSidebar';
 import useNotifications from '../hooks/useNotifications';
+import OperationalLayout, { OperationalNavLink } from './OperationalLayout';
 
-const SuperAdminLayout = () => {
-  const [sidebarOpen, setSidebarOpen] = useState(true);
-  const [notificationOpen, setNotificationOpen] = useState(false);
-  const location = useLocation();
-  const { user } = useAuth();
-  const { requestLogout, LogoutConfirmDialog } = useLogoutConfirm();
-  const { mobileMenuOpen, toggleMobileMenu, closeMobileMenu } = useMobileSidebar();
-  const { notifications, unreadCount, loading: notificationsLoading, error: notificationsError, refreshNotifications, markAsRead, markAllAsRead } = useNotifications();
+const root = '/super-admin/';
+const groups = [
+  { label: 'Overview', items: [['dashboard', 'Dashboard', FiGrid]] },
+  { label: 'Management', items: [
+    ['user-management', 'User Management', FiUserCheck],
+    ['orders', 'Orders', FiPackage, [['returns', 'Returns', FiRotateCcw]]],
+    ['supplier-allocation', 'Supplier Allocation', FiShare2],
+    ['payments', 'Payments', FiCreditCard],
+  ] },
+  { label: 'Business', items: [
+    ['analytics', 'Reports & Analytics', FiBarChart2],
+    ['company-documents', 'Company Documents', FiFileText],
+  ] },
+];
+const administration = [
+  ['platform', 'Platform Monitoring', FiMonitor],
+  ['delete-requests', 'Delete Requests', FiTrash2],
+  ['system-settings', 'System Settings', FiTool],
+];
 
-  const menuItems = [
-    { path: '/super-admin/dashboard', icon: FiGrid, label: 'Dashboard' },
-    { path: '/super-admin/platform', icon: FiMonitor, label: 'Platform Monitoring' },
-    { path: '/super-admin/user-management', icon: FiUserCheck, label: 'User Management' },
-    { path: '/super-admin/staff-onboarding', icon: FiUserPlus, label: 'Staff Onboarding' },
-    { path: '/super-admin/other-roles', icon: FiUserPlus, label: 'Other Roles' },
-    { path: '/super-admin/orders', icon: FiPackage, label: 'Orders' },
-    { path: '/super-admin/returns', icon: FiRotateCcw, label: 'Returns' },
-    { path: '/super-admin/supplier-allocation', icon: FiShare2, label: 'Supplier Allocation' },
-    { path: '/super-admin/payments', icon: FiCreditCard, label: 'Payments' },
-    { path: '/super-admin/company-documents', icon: FiFileText, label: 'Company Documents' },
-    { path: '/super-admin/delete-requests', icon: FiTrash2, label: 'Delete Requests' },
-    { path: '/super-admin/notifications', icon: FiBell, label: 'Notifications' },
-    { path: '/super-admin/analytics', icon: FiBarChart2, label: 'Report Analysis' },
-    { path: '/super-admin/system-settings', icon: FiTool, label: 'System Settings' },
-    { path: '/super-admin/settings', icon: FiSettings, label: 'Settings' },
-  ];
+function WorkspaceNavigation({ pathname, showLabels, close, canOpenSuppliers }) {
+  const matches = (route) => pathname === root + route || pathname.startsWith(root + route + '/');
+  const adminActive = administration.some(([route]) => matches(route));
+  const ordersActive = matches('orders') || matches('returns');
+  const [adminOpen, setAdminOpen] = useState(adminActive);
+  const [ordersOpen, setOrdersOpen] = useState(ordersActive);
 
-  const isActive = (path) => {
-    return location.pathname === path;
-  };
-  const displayName = user?.name || 'Super Admin';
-  const displayEmail = user?.email || 'superadmin@mokshith.com';
-  const initials = displayName
-    .split(' ')
-    .map((part) => part[0])
-    .join('')
-    .slice(0, 2)
-    .toUpperCase();
+  useEffect(() => {
+    if (adminActive) setAdminOpen(true);
+    if (ordersActive) setOrdersOpen(true);
+  }, [adminActive, ordersActive]);
+
+  function item([route, label, Icon, children]) {
+    const active = matches(route) || (route === 'user-management' && matches('staff-onboarding'));
+    return (
+      <div key={route}>
+        <div className="op-nav-line">
+          <OperationalNavLink to={root + route} label={label} icon={Icon} showLabels={showLabels} close={close} active={active} />
+          {children && showLabels && <button type="button" title="Order sections" className="op-nav-toggle"
+            aria-label="Order sections" aria-expanded={ordersOpen} aria-controls={ordersOpen ? 'sa-order-sections' : undefined}
+            onClick={() => setOrdersOpen(!ordersOpen)}><FiChevronDown aria-hidden="true" /></button>}
+        </div>
+        {children && (ordersOpen || !showLabels) && <div id="sa-order-sections" className={showLabels ? 'op-nav-subgroup' : ''}>
+          {children.map(item)}
+        </div>}
+      </div>
+    );
+  }
 
   return (
-    <div className="min-h-screen bg-gray-50 overflow-x-hidden">
-      <PortalSidebar
-        id="super-admin-sidebar"
-        menuItems={menuItems}
-        brandSubtitle="Platform"
-        sidebarOpen={sidebarOpen}
-        mobileMenuOpen={mobileMenuOpen}
-        onMobileClose={closeMobileMenu}
-        onLogoutClick={requestLogout}
-        isActive={isActive}
-      />
-
-      <div className={`transition-all duration-300 ${sidebarOpen ? 'lg:ml-64' : 'lg:ml-20'}`}>
-        <header className="bg-white border-b border-gray-200 sticky top-0 z-30 pt-[env(safe-area-inset-top,0px)]">
-          <div className="flex items-center justify-between px-4 sm:px-6 py-3 sm:py-4 gap-2 sm:gap-4">
-            <div className="flex items-center gap-2 sm:gap-4 min-w-0">
-              <button
-                type="button"
-                onClick={toggleMobileMenu}
-                className="lg:hidden flex-shrink-0 p-2 hover:bg-gray-100 rounded-lg transition-colors min-h-[44px] min-w-[44px] flex items-center justify-center"
-                aria-label="Open menu"
-                aria-hidden={mobileMenuOpen || undefined}
-                tabIndex={mobileMenuOpen ? -1 : undefined}
-                aria-expanded={mobileMenuOpen}
-                aria-controls="super-admin-sidebar"
-              >
-                {mobileMenuOpen ? <FiX size={20} className="text-gray-600" /> : <FiMenu size={20} className="text-gray-600" />}
-              </button>
-              <button
-                type="button"
-                onClick={() => setSidebarOpen(!sidebarOpen)}
-                className="hidden lg:flex p-2 hover:bg-gray-100 rounded-lg transition-colors min-h-[44px] min-w-[44px] items-center justify-center"
-                aria-label="Toggle sidebar"
-              >
-                <FiMenu size={20} className="text-gray-600" />
-              </button>
-            </div>
-
-            <div className="flex items-center gap-2 sm:gap-4 flex-shrink-0">
-              <button
-                type="button"
-                onClick={() => setNotificationOpen(true)}
-                className="relative p-2 sm:p-2 hover:bg-gray-100 rounded-lg transition-colors min-h-[44px] min-w-[44px]"
-                aria-label="Notifications"
-              >
-                <FiBell size={20} className="text-gray-600" />
-                {unreadCount > 0 && (
-                  <span className="absolute top-1 right-1 min-w-[18px] h-[18px] px-1 bg-red-500 text-white text-[10px] rounded-full flex items-center justify-center">
-                    {unreadCount > 9 ? '9+' : unreadCount}
-                  </span>
-                )}
-              </button>
-
-              <div className="flex items-center gap-3 p-2 min-h-[44px]" aria-label="Signed in user">
-                <div className="w-10 h-10 bg-blue-500 rounded-full flex items-center justify-center text-white font-semibold flex-shrink-0">
-                  {initials}
-                </div>
-                <div className="hidden md:block text-left min-w-0">
-                  <p className="text-sm font-medium text-gray-900 truncate">{displayName}</p>
-                  <p className="text-xs text-gray-500 truncate">{displayEmail}</p>
-                </div>
-              </div>
-            </div>
-          </div>
-        </header>
-
-        <main className="p-4 sm:p-6 min-w-0 overflow-x-hidden">
-          <Outlet />
-        </main>
+    <>
+      {groups.map(({ label, items }) => (
+        <div className="op-nav-group" key={label}>
+          {showLabels && <p className="op-nav-caption">{label}</p>}
+          {items.map(item)}
+        </div>
+      ))}
+      <div className="op-nav-group">
+        {showLabels && <button className="op-nav-caption op-nav-caption-button" type="button"
+          aria-expanded={adminOpen} aria-controls={adminOpen ? 'sa-administration' : undefined} onClick={() => setAdminOpen(!adminOpen)}>
+          Administration <FiChevronDown aria-hidden="true" />
+        </button>}
+        {(adminOpen || !showLabels) && <div id="sa-administration">{administration.map(item)}</div>}
       </div>
-
-      <NotificationDrawer
-        isOpen={notificationOpen}
-        onClose={() => setNotificationOpen(false)}
-        notifications={notifications}
-        loading={notificationsLoading}
-        error={notificationsError}
-        onRetry={refreshNotifications}
-        onMarkRead={markAsRead}
-        onMarkAllRead={markAllAsRead}
-      />
-
-      <LogoutConfirmDialog />
-    </div>
+      {canOpenSuppliers && (
+        <OperationalNavLink to="/supplier-dashboard" label="Open Supplier Dashboard" icon={FiBriefcase}
+          showLabels={showLabels} close={close} className="op-nav-workspace" />
+      )}
+    </>
   );
-};
+}
 
-export default SuperAdminLayout;
+export default function SuperAdminLayout() {
+  const { pathname, search } = useLocation();
+  const { user, isAuthenticated, role } = useAuth();
+  const { unreadCount } = useNotifications({ limit: 1 });
+  const [route, subroute] = pathname.slice(root.length).split('/');
+  const navItems = groups.flatMap(({ items }) => items).concat(administration);
+  const page = route === 'settings' && new URLSearchParams(search).get('tab') === 'profile' ? 'Profile'
+    : navItems.find(([key]) => key === route)?.[1] || ({
+      returns: 'Returns', notifications: 'Notifications', settings: 'Settings', suppliers: 'Suppliers',
+      catalog: ({ products: 'Products', categories: 'Categories', discounts: 'Discounts' })[subroute],
+      procurement: 'Procurement', 'delivery-assignment': 'Delivery Partners',
+    })[route] || 'Dashboard';
+
+  return <OperationalLayout workspace="Super Admin" sidebarId="super-admin-sidebar" home={root + 'dashboard'} page={page}
+    user={user} profileTo={root + 'settings?tab=profile'} profileLabel="My Profile"
+    settingsTo={root + 'settings'} settingsLabel="Personal Settings" notificationsTo={root + 'notifications'} unreadCount={unreadCount}
+    renderNavigation={(showLabels, close) => <WorkspaceNavigation pathname={pathname} showLabels={showLabels} close={close}
+      canOpenSuppliers={isAuthenticated && role === 'super-admin'} />} />;
+}

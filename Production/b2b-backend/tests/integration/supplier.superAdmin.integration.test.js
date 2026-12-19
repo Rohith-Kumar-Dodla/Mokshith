@@ -11,7 +11,7 @@ import {
   seedVendorUser,
   seedDeliveryPartner,
 } from '../helpers/integrationFixtures.js';
-import { sessionHeaders } from '../helpers/httpTestHelpers.js';
+import { loginUser, sessionHeaders } from '../helpers/httpTestHelpers.js';
 import { ROLES } from '../../src/constants/roles.js';
 import { SUPPLIER_STATUS } from '../../src/constants/supplierStatus.js';
 import { hasPermission, PERMISSIONS } from '../../src/constants/permissions.js';
@@ -50,6 +50,38 @@ describe('Super Admin Supplier onboarding - Phase 1.1', () => {
   });
 
   const asSuperAdmin = (builder) => builder.set(sessionHeaders(superAdmin));
+
+  it('onboards one linked supplier account and reserves the workspace for Super Admin', async () => {
+    const password = 'Fixture-Orders-271!Test';
+    const payload = {
+      name: 'Fixture Account Holder',
+      email: 'fixture-link@example.com',
+      mobile: '9876501234',
+      password,
+      supplierName: 'Fixture Supply',
+      companyName: 'Fixture Supply Company',
+      gstNumber: '27AAPFU0939F1Z5',
+    };
+    const onboarding = '/api/v1/super-admin/suppliers/onboard';
+    const catalog = '/api/v1/super-admin/supplier-network/dashboard';
+    await request.get(catalog).expect(401);
+    await request.post(onboarding).send(payload).expect(401);
+    for (const session of [admin, vendor, delivery]) {
+      await request.get(catalog).set(sessionHeaders(session)).expect(403);
+      await request.post(onboarding).set(sessionHeaders(session)).send(payload).expect(403);
+    }
+
+    const response = await asSuperAdmin(request.post(onboarding)).send(payload).expect(201);
+    const stored = await Supplier.findById(response.body.data._id);
+    expect(stored.userId.toString()).toBe(response.body.data.userId);
+    await asSuperAdmin(request.post(onboarding)).send(payload).expect(400);
+    expect(await Supplier.countDocuments({ email: payload.email })).toBe(1);
+
+    const supplier = await loginUser(request, { identifier: payload.mobile, password });
+    expect(supplier.user.role).toBe(ROLES.SUPPLIER);
+    await request.get(catalog).set(sessionHeaders(supplier)).expect(403);
+    await asSuperAdmin(request.get(catalog)).expect(200);
+  });
 
   it('allows Super Admin to create a supplier', async () => {
     const response = await asSuperAdmin(request.post('/api/v1/super-admin/suppliers'))

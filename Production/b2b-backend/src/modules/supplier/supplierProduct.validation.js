@@ -68,6 +68,7 @@ export const createSupplierProductSchema = Joi.object({
     Joi.object({
       productId: Joi.string().required(),
       supplierCategoryId: Joi.string().optional(),
+      linkCategory: Joi.boolean().optional(),
       minimumOrderQuantity: moqField(true),
       quantity: quantityField().default(0),
       supplierPrice: supplierPriceField().optional(),

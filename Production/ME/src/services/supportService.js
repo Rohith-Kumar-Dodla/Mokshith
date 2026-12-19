@@ -36,6 +36,8 @@ const supportService = {
     return unwrap(response);
   },
 
+  markTicketRead: async (id, through) => unwrap(await api.patch('/support/' + id + '/read', { through })),
+
   replyToTicket: async (id, payload) => {
     const response = await api.post(`/support/${id}/reply`, payload);
     return unwrap(response);

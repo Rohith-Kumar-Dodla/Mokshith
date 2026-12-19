@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import AdminApprovals from './AdminApprovals';
 import adminApprovalService from '../../services/adminApprovalService';
@@ -37,8 +37,11 @@ describe('AdminApprovals page', () => {
     });
 
     expect(screen.getByText('pending@example.com')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Approve/i })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Reject/i })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Review Request for Pending Admin/i }));
+    const dialog = screen.getByRole('dialog', { name: 'Review Request' });
+    expect(within(dialog).getByRole('button', { name: 'Approve' })).toBeInTheDocument();
+    expect(within(dialog).getByRole('button', { name: 'Reject' })).toBeInTheDocument();
   });
 
   it('shows empty state when no pending admins exist', async () => {
@@ -47,7 +50,7 @@ describe('AdminApprovals page', () => {
     render(<AdminApprovals />);
 
     await waitFor(() => {
-      expect(screen.getByText(/No pending registration requests/i)).toBeInTheDocument();
+      expect(screen.getByText('No pending approval requests.')).toBeInTheDocument();
     });
   });
 });

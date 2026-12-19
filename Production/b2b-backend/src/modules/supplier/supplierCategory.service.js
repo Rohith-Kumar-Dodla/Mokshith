@@ -301,9 +301,9 @@ export const listNetworkCategories = async ({ page = 1, limit = 20, search = '' 
   const ids = categories.map((row) => row._id);
   const [supplierCounts, productCounts] = await Promise.all([
     SupplierCategory.aggregate([{ $match: { categoryId: { $in: ids } } }, { $group: { _id: '$categoryId', supplierCount: { $sum: 1 } } }]),
-    SupplierProduct.aggregate([{ $lookup: { from: 'products', localField: 'productId', foreignField: '_id', as: 'product' } }, { $unwind: '$product' }, { $match: { 'product.categoryId': { $in: ids } } }, { $group: { _id: '$product.categoryId', productCount: { $sum: 1 } } }]),
+    SupplierProduct.aggregate([{ $lookup: { from: 'products', localField: 'productId', foreignField: '_id', as: 'product' } }, { $unwind: '$product' }, { $match: { 'product.categoryId': { $in: ids } } }, { $group: { _id: '$product.categoryId', products: { $addToSet: '$productId' } } }]),
   ]);
   const suppliers = new Map(supplierCounts.map((r) => [String(r._id), r.supplierCount]));
-  const products = new Map(productCounts.map((r) => [String(r._id), r.productCount]));
-  return { categories: categories.map((c) => ({ _id: c._id, name: c.name, isActive: c.isActive, supplierCount: suppliers.get(String(c._id)) || 0, productCount: products.get(String(c._id)) || 0 })), total, page: Number(page), pages: Math.ceil(total / Number(limit)) || 1 };
+  const products = new Map(productCounts.map((r) => [String(r._id), r.products.length]));
+  return { categories: categories.map((c) => ({ _id: c._id, name: c.name, isActive: c.isActive, procurementOnly: c.procurementOnly === true, supplierCount: suppliers.get(String(c._id)) || 0, productCount: products.get(String(c._id)) || 0 })), total, page: Number(page), pages: Math.ceil(total / Number(limit)) || 1 };
 };

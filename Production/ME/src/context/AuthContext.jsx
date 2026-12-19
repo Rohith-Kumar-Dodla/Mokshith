@@ -3,7 +3,7 @@ import authService from '../services/authService';
 import api from '../services/api';
 import { mapLoginError } from '../utils/loginErrorMapper';
 import { getUserFacingErrorMessage } from '../utils/apiResponse';
-import { clearAuthStorage, getCsrfToken, getRefreshToken, persistSession } from '../utils/authStorage';
+import { AUTH_SESSION_CLEARED, clearAuthStorage, getCsrfToken, getRefreshToken, persistSession } from '../utils/authStorage';
 import { fetchCsrfToken } from '../utils/csrf';
 import { mapBackendRoleToFrontend } from '../utils/roleMap';
 
@@ -43,17 +43,26 @@ export const AuthProvider = ({ children }) => {
     return { user: sessionUser, role: frontendRole };
   }, []);
 
-  const clearSession = useCallback(() => {
-    clearAuthStorage();
+  const clearSessionState = useCallback(() => {
     setUser(null);
     setRole(null);
     setIsAuthenticated(false);
   }, []);
 
+  const clearSession = useCallback(() => {
+    clearAuthStorage();
+    clearSessionState();
+  }, [clearSessionState]);
+
   const fetchCurrentUser = useCallback(async () => {
     const response = await authService.getCurrentUser();
     return response.data;
   }, []);
+
+  const refreshCurrentUser = useCallback(async () => {
+    const current = await fetchCurrentUser();
+    if (current?._id && current._id === user?._id) applyUserSession(current);
+  }, [applyUserSession, fetchCurrentUser, user?._id]);
 
   /** Single-flight CSRF via shared csrf.js (never a parallel authService fetch). */
   const ensureCsrfToken = useCallback(async (force = false) => {
@@ -89,6 +98,11 @@ export const AuthProvider = ({ children }) => {
   }, [applyUserSession, clearSession, ensureCsrfToken, fetchCurrentUser]);
 
   useEffect(() => {
+    window.addEventListener(AUTH_SESSION_CLEARED, clearSessionState);
+    return () => window.removeEventListener(AUTH_SESSION_CLEARED, clearSessionState);
+  }, [clearSessionState]);
+
+  useEffect(() => {
     const initializeAuth = async () => {
       await restoreSession();
       setLoading(false);
@@ -117,9 +131,9 @@ export const AuthProvider = ({ children }) => {
     return () => window.removeEventListener('storage', onStorage);
   }, [clearSession]);
 
-  const login = async (mobile, password) => {
+  const login = async (identifier, password) => {
     try {
-      const response = await authService.login({ mobile, password });
+      const response = await authService.login(identifier.includes('@') ? { identifier, password } : { mobile: identifier, password });
       const payload = response.data;
 
       if (payload.requires2FA) {
@@ -129,7 +143,10 @@ export const AuthProvider = ({ children }) => {
       const { user: sessionUser, accessToken, refreshToken, csrfToken } = payload;
       return applyUserSession(sessionUser, { accessToken, refreshToken, csrfToken });
     } catch (error) {
-      throw new Error(mapLoginError(error));
+      const failure = new Error(mapLoginError(error));
+      const application = error?.response?.data?.data?.application;
+      if (application) failure.application = application;
+      throw failure;
     }
   };
 
@@ -165,6 +182,7 @@ export const AuthProvider = ({ children }) => {
       return {
         success: true,
         user: registeredUser,
+        application: payload.application,
         status: registeredUser?.status,
         role: 'vendor',
       };
@@ -202,6 +220,7 @@ export const AuthProvider = ({ children }) => {
     verify2FALogin,
     logout,
     register,
+    refreshCurrentUser,
   };
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

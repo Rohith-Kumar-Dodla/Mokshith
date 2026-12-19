@@ -6,7 +6,8 @@ export function getActiveBulkTierIndex(tiers = [], quantity = 0) {
 
   let activeIndex = -1;
   tiers.forEach((tier, index) => {
-    if (Number(quantity) >= Number(tier.minQty ?? tier.minQuantity ?? 0)) {
+    if (Number(quantity) >= Number(tier.minQty ?? tier.minQuantity ?? 0)
+      && (tier.maxQty == null || Number(quantity) <= Number(tier.maxQty))) {
       activeIndex = index;
     }
   });

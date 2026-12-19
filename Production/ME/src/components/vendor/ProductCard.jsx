@@ -1,220 +1,67 @@
-import React, { useMemo, useState } from 'react';
+import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { FiShoppingCart, FiHeart, FiEye, FiStar, FiPlus, FiMinus } from 'react-icons/fi';
+import { FiHeart, FiMinus, FiPlus, FiShoppingCart } from 'react-icons/fi';
+import CatalogImage from '../../pages/Home/CatalogImage';
 import { getProductImageKey } from '../../utils/productMapper';
 import { resolveEffectiveUnitPrice } from '../../utils/pricingCalculator';
+import { clampCartQuantity, getDefaultCartQuantity, getProductId, isProductSelectable } from '../../utils/bulkAddToCartUtils';
+import { getAvailableBulkTier } from '../../utils/vendorDiscovery';
+import VendorCard from './VendorCard';
 
-const ProductCard = ({
-  product,
-  onAddToCart,
-  onAddToWishlist,
-  onViewDetails,
-  selectable = false,
-  selected = false,
-  onToggleSelect,
-  hideAddToCart = false,
-}) => {
-  const productId = product.id || product._id;
-  const imageSrc = product.imageUrl || product.image || '';
-  const imageKey = getProductImageKey(product);
-  const rating = product.rating ?? 4;
-  const reviews = product.reviews ?? 0;
-  const brand = product.brand || null;
-  const [quantity, setQuantity] = useState(product.minimumOrderQuantity ?? product.moq ?? 1);
-  const pricing = useMemo(
-    () => resolveEffectiveUnitPrice({ apiPricing: null, product, quantity }),
-    [product, quantity]
-  );
-  const unitPrice = pricing.unitPrice;
-  const canSelect = selectable && product.status !== 'out_of_stock';
+export default function ProductCard({
+  product, onAddToCart, onAddToWishlist, onViewDetails, onToggleSelect, onOpenProduct,
+  selectable = false, selected = false, saved = false, hideAddToCart = false, busy = false,
+  list = false, linkState, showBulkSavings = false,
+}) {
+  const id = getProductId(product);
+  const minimum = getDefaultCartQuantity(product);
+  const available = isProductSelectable(product) && (product.stock == null || product.stock >= minimum);
+  const [requested, setRequested] = useState(minimum);
+  const quantity = available ? clampCartQuantity(product, requested) : minimum;
+  const { unitPrice } = resolveEffectiveUnitPrice({ product, quantity });
+  const firstTier = getAvailableBulkTier(product);
+  const detail = '/vendor/products/' + id;
 
-  const calculateDiscount = () => {
-    if (product.mrp && product.price) {
-      return Math.round(((product.mrp - product.price) / product.mrp) * 100);
-    }
-    return 0;
-  };
+  const media = <>
+      {onViewDetails ? <button type="button" className="vc-card-image w-full" onClick={() => onViewDetails(product)} aria-label={'View ' + product.name}>
+        <CatalogImage key={getProductImageKey(product)} src={product.imageUrl || product.image} alt="" />
+      </button> : <Link className="vc-card-image" to={detail} state={linkState} onClick={onOpenProduct} aria-label={'View ' + product.name}>
+        <CatalogImage key={getProductImageKey(product)} src={product.imageUrl || product.image} alt="" />
+      </Link>}
+      {selectable && <label className="vc-card-select">
+        <input type="checkbox" aria-label={'Select ' + product.name} checked={selected} disabled={!available} onChange={() => onToggleSelect?.(product)} />
+      </label>}
+      {onAddToWishlist && <button className="vc-card-save vc-icon" type="button" aria-pressed={saved} disabled={busy}
+        aria-label={(saved ? 'Remove from wishlist: ' : 'Add to wishlist: ') + product.name}
+        onClick={() => onAddToWishlist(product)}><FiHeart fill={saved ? 'currentColor' : 'none'} aria-hidden="true" /></button>}
+  </>;
 
-  const handleQuantityChange = (delta) => {
-    const newQuantity = quantity + delta;
-    const minQty = product.minimumOrderQuantity ?? product.moq ?? 1;
-    const maxStock = product.stock ?? 999;
+  const title = <Link to={detail} state={linkState} onClick={onOpenProduct}>{product.name}</Link>;
 
-    if (newQuantity >= minQty && newQuantity <= maxStock) {
-      setQuantity(newQuantity);
-    }
-  };
-
-  const handleAddToCartClick = () => {
-    if (onAddToCart) {
-      onAddToCart({ ...product, selectedQuantity: quantity });
-    }
-  };
-
-
-  return (
-    <div
-      className={`bg-white rounded-xl shadow-sm border overflow-hidden hover:shadow-md transition-shadow duration-300 ${
-        selected ? 'border-blue-400 ring-2 ring-blue-100' : 'border-gray-100'
-      }`}
-    >
-      <div className="relative h-36 sm:h-48 bg-gray-100">
-        <img
-          key={imageKey}
-          src={imageSrc}
-          alt={product.name}
-          loading="lazy"
-          decoding="async"
-          className="w-full h-full img-responsive object-cover"
-        />
-        {selectable && (
-          <div className="absolute top-2 sm:top-3 left-2 sm:left-3 z-10">
-            <label className="inline-flex items-center min-h-[36px] min-w-[36px] bg-white/95 rounded-md shadow px-2 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={selected}
-                disabled={!canSelect}
-                onChange={() => onToggleSelect?.(product)}
-                aria-label={`Select ${product.name}`}
-                className="w-4 h-4 text-blue-600 rounded border-gray-300 focus:ring-blue-500"
-              />
-            </label>
-          </div>
-        )}
-        {calculateDiscount() > 0 && (
-          <div className="absolute top-2 sm:top-3 right-2 sm:right-3">
-            <span className="px-2 py-1 text-xs font-semibold rounded-full bg-red-500 text-white">
-              {calculateDiscount()}% OFF
-            </span>
-          </div>
-        )}
-        <div className="absolute bottom-2 sm:bottom-3 right-2 sm:right-3 flex gap-1.5 sm:gap-2">
-          <button
-            onClick={() => onAddToWishlist && onAddToWishlist(product)}
-            className="p-2 bg-white rounded-full shadow-md hover:bg-gray-50 transition-colors min-h-[36px] min-w-[36px] flex items-center justify-center"
-            title="Add to Wishlist"
-            type="button"
-          >
-            <FiHeart className="w-4 h-4 text-gray-600" />
-          </button>
-          {onViewDetails ? (
-            <button
-              onClick={() => onViewDetails(product)}
-              className="p-2 bg-white rounded-full shadow-md hover:bg-gray-50 transition-colors min-h-[36px] min-w-[36px] flex items-center justify-center"
-              title="View Details"
-              type="button"
-            >
-              <FiEye className="w-4 h-4 text-gray-600" />
-            </button>
-          ) : (
-            <Link
-              to={`/vendor/products/${productId}`}
-              className="p-2 bg-white rounded-full shadow-md hover:bg-gray-50 transition-colors min-h-[36px] min-w-[36px] flex items-center justify-center"
-              title="View Details"
-            >
-              <FiEye className="w-4 h-4 text-gray-600" />
-            </Link>
-          )}
-        </div>
+  return <VendorCard media={media} title={title} data-product-card data-product-id={id} data-selected={selected} data-list={list}>
+      <p className="vc-card-meta">{[product.category, product.brand, product.packSize || product.unit].filter(Boolean).join(' · ')}</p>
+      <div className="vc-price"><strong>{'₹' + unitPrice.toFixed(2)}</strong><small>/{product.unit || 'unit'}</small>
+        {Number(product.mrp) > unitPrice && <s aria-label="MRP">{'₹' + Number(product.mrp).toFixed(2)}</s>}
       </div>
-
-      <div className="p-3 sm:p-4">
-        <p className="text-xs text-blue-600 font-medium mb-1">{product.category}</p>
-
-        <h3 className="font-semibold text-sm sm:text-base text-gray-900 mb-2 line-clamp-2 min-h-[36px] sm:min-h-[40px]">
-          {product.name}
-        </h3>
-
-        <div className="mb-2 flex flex-wrap gap-1.5" aria-label="Available offers">
-          {product.promotionEligibility?.special && <span className="rounded-full bg-green-100 px-2 py-1 text-xs font-semibold text-green-700">Special Discount</span>}
-          {product.promotionEligibility?.bulk && <span className="rounded-full bg-orange-100 px-2 py-1 text-xs font-semibold text-orange-700">Bulk Discount</span>}
-        </div>
-
-        {brand && (
-          <p className="text-xs text-gray-500 mb-2">{brand}</p>
-        )}
-
-        <div className="flex items-center gap-1 mb-2 sm:mb-3">
-          <div className="flex items-center">
-            {[...Array(5)].map((_, i) => (
-              <FiStar
-                key={i}
-                className={`w-3.5 h-3.5 sm:w-4 sm:h-4 ${
-                  i < Math.floor(rating) ? 'text-yellow-400 fill-current' : 'text-gray-300'
-                }`}
-              />
-            ))}
-          </div>
-          <span className="text-xs text-gray-500">({reviews})</span>
-        </div>
-
-        <div className="mb-2 sm:mb-3">
-          <div className="flex items-baseline gap-2">
-            <span className="text-lg sm:text-xl font-bold text-gray-900">
-              ₹{unitPrice.toFixed(2)}
-            </span>
-            <span className="text-xs text-gray-500">/ unit</span>
-            {product.mrp && product.mrp > product.price && (
-              <span className="text-xs sm:text-sm text-gray-400 line-through">₹{product.mrp.toFixed(2)}</span>
-            )}
-          </div>
-          <p className="text-xs text-gray-500 mt-1">MOQ: {product.minimumOrderQuantity ?? product.moq ?? 1}</p>
-        </div>
-
-        <div className="flex items-center gap-2 mb-2 sm:mb-3">
-          <button
-            type="button"
-            onClick={() => handleQuantityChange(-1)}
-            disabled={quantity <= (product.minimumOrderQuantity ?? product.moq ?? 1)}
-            className="w-8 h-8 sm:w-10 sm:h-10 flex items-center justify-center border border-gray-300 rounded-lg hover:bg-gray-50 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-          >
-            <FiMinus className="w-4 h-4" />
-          </button>
-          <span className="w-12 sm:w-16 text-center font-medium text-gray-900">{quantity}</span>
-          <button
-            type="button"
-            onClick={() => handleQuantityChange(1)}
-            disabled={quantity >= (product.stock ?? 999)}
-            className="w-8 h-8 sm:w-10 sm:h-10 flex items-center justify-center border border-gray-300 rounded-lg hover:bg-gray-50 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-          >
-            <FiPlus className="w-4 h-4" />
-          </button>
-        </div>
-
-        {!hideAddToCart && (
-          <button
-            type="button"
-            onClick={handleAddToCartClick}
-            disabled={product.status === 'out_of_stock'}
-            className={`w-full py-2.5 h-10 sm:h-12 px-4 rounded-lg text-xs sm:text-sm font-medium flex items-center justify-center gap-2 transition-colors ${
-              product.status === 'out_of_stock'
-                ? 'bg-gray-100 text-gray-400 cursor-not-allowed'
-                : 'bg-blue-600 text-white hover:bg-blue-700'
-            }`}
-          >
-            <FiShoppingCart className="w-4 h-4" />
-            {product.status === 'out_of_stock' ? 'Out of Stock' : 'Add to Cart'}
-          </button>
-        )}
+      <p className="vc-card-meta">MOQ: {minimum} · {available ? 'Available' : 'Unavailable'}</p>
+      <div className="vc-card-offers">
+        {firstTier ? <p className="vc-bulk-note">Bulk discount · {firstTier.minQty}+ at {'₹' + Number(firstTier.price).toFixed(2)}</p>
+          : product.promotionEligibility?.bulk && <p className="vc-bulk-note">Bulk discount available</p>}
+        {showBulkSavings && firstTier && <small className="vc-bulk-saving">Save {'₹' + (Number(product.price) - Number(firstTier.price)).toFixed(2)} per {product.unit || 'unit'}</small>}
+        {product.promotionEligibility?.special && <p className="vc-bulk-note">Eligible for a special offer</p>}
       </div>
-    </div>
-  );
-};
-
-export default React.memo(ProductCard, (prev, next) => {
-  const prevProduct = prev.product;
-  const nextProduct = next.product;
-
-  return (
-    prevProduct?.id === nextProduct?.id &&
-    getProductImageKey(prevProduct) === getProductImageKey(nextProduct) &&
-    prevProduct?.name === nextProduct?.name &&
-    prevProduct?.price === nextProduct?.price &&
-    prevProduct?.status === nextProduct?.status &&
-    JSON.stringify(prevProduct?.bulkPricing) === JSON.stringify(nextProduct?.bulkPricing) &&
-    prev.selected === next.selected &&
-    prev.selectable === next.selectable &&
-    prev.hideAddToCart === next.hideAddToCart &&
-    prev.hideStock === next.hideStock
-  );
-});
+      {!hideAddToCart && <div className="vc-card-controls">
+        <div className="vc-stepper" role="group" aria-label={'Quantity for ' + product.name}>
+          <button type="button" aria-label="Decrease quantity" disabled={!available || quantity <= minimum}
+            onClick={() => setRequested(quantity - 1)}><FiMinus /></button>
+          <span aria-live="polite">{quantity}</span>
+          <button type="button" aria-label="Increase quantity" disabled={!available || (product.stock != null && quantity >= product.stock)}
+            onClick={() => setRequested(quantity + 1)}><FiPlus /></button>
+        </div>
+        <button className="vc-button" type="button" disabled={!available || busy}
+          onClick={() => onAddToCart?.({ ...product, selectedQuantity: quantity })}>
+          <FiShoppingCart aria-hidden="true" />{available ? 'Add to Cart' : 'Out of Stock'}
+        </button>
+      </div>}
+  </VendorCard>;
+}

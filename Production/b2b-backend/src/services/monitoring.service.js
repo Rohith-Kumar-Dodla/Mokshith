@@ -1,6 +1,7 @@
 import mongoose from 'mongoose';
 import { redisClient } from '../config/redis.js';
 import { logger } from '../config/logger.js';
+import { memoryMonitor } from './memoryHealth.service.js';
 
 /**
  * System Monitoring Service
@@ -26,7 +27,7 @@ class MonitoringService {
    */
   async getSystemMetrics() {
     const uptime = process.uptime();
-    const memoryUsage = process.memoryUsage();
+    const { metrics: memoryUsage } = memoryMonitor.read();
     
     return {
       timestamp: new Date().toISOString(),
@@ -35,11 +36,12 @@ class MonitoringService {
       
       // Memory metrics
       memory: {
-        heapUsed: `${(memoryUsage.heapUsed / 1024 / 1024).toFixed(2)} MB`,
-        heapTotal: `${(memoryUsage.heapTotal / 1024 / 1024).toFixed(2)} MB`,
-        rss: `${(memoryUsage.rss / 1024 / 1024).toFixed(2)} MB`,
-        external: `${(memoryUsage.external / 1024 / 1024).toFixed(2)} MB`,
-        heapUsagePercent: ((memoryUsage.heapUsed / memoryUsage.heapTotal) * 100).toFixed(2)
+        heapUsed: `${(memoryUsage.heapUsedBytes / 1024 / 1024).toFixed(2)} MB`,
+        heapTotal: `${(memoryUsage.heapAllocatedBytes / 1024 / 1024).toFixed(2)} MB`,
+        rss: `${(memoryUsage.rssBytes / 1024 / 1024).toFixed(2)} MB`,
+        external: `${(memoryUsage.externalBytes / 1024 / 1024).toFixed(2)} MB`,
+        heapUsagePercent: memoryUsage.heapAllocatedPercent,
+        heapLimitPercent: memoryUsage.heapLimitPercent,
       },
       
       // Database metrics
@@ -80,9 +82,11 @@ class MonitoringService {
       if (!alerts || alerts.length === 0) return;
       const webhook = process.env.MONITORING_ALERT_WEBHOOK;
       if (!webhook) {
-        logger.warn('Monitoring alerts:', { alerts });
         return;
       }
+      const now = Date.now();
+      if (this.lastWebhookAt && now - this.lastWebhookAt < 300000) return;
+      this.lastWebhookAt = now;
 
       // Send a concise payload
       const payload = {
@@ -97,9 +101,9 @@ class MonitoringService {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(payload),
-          // short timeout via AbortSignal if available
+          signal: AbortSignal.timeout(2500),
         });
-        logger.info('Monitoring alerts posted to webhook', { webhook, count: alerts.length });
+        logger.info('Monitoring alerts posted to webhook', { count: alerts.length });
       } catch (err) {
         logger.warn('Failed to send monitoring alerts to webhook', { error: err.message });
       }
@@ -271,25 +275,8 @@ class MonitoringService {
    */
   getAlerts() {
     const alerts = [];
-    const memoryUsage = process.memoryUsage();
-    const heapUsagePercent = (memoryUsage.heapUsed / memoryUsage.heapTotal) * 100;
-
-    // High memory usage
-    if (heapUsagePercent > 90) {
-      alerts.push({
-        level: 'critical',
-        type: 'memory',
-        message: `Heap usage at ${heapUsagePercent.toFixed(2)}%`,
-        threshold: '90%'
-      });
-    } else if (heapUsagePercent > 75) {
-      alerts.push({
-        level: 'warning',
-        type: 'memory',
-        message: `Heap usage at ${heapUsagePercent.toFixed(2)}%`,
-        threshold: '75%'
-      });
-    }
+    const memory = memoryMonitor.read();
+    if (memory.status === 'degraded') alerts.push({ level: 'warning', type: 'memory', message: memory.message });
 
     // High error rate
     if (this.metrics.requests > 100) {

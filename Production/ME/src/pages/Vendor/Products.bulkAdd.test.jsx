@@ -174,8 +174,7 @@ describe('Vendor Products bulk add to cart', () => {
     expect(addToCart).toHaveBeenCalledWith('p2', 1);
     expect(screen.getByText(/2 products added to your cart/i)).toBeInTheDocument();
     const toast = screen.getByRole('status');
-    expect(toast).toHaveClass('fixed');
-    expect(toast).toHaveClass('z-50');
+    expect(toast).toHaveClass('vc-toast');
     expect(screen.getAllByText(/2 products added to your cart/i)).toHaveLength(1);
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Add Selected to Cart/i })).not.toBeInTheDocument();

@@ -6,8 +6,8 @@ export const createPayment = async (data, { session } = {}) => {
   return payment;
 };
 
-export const updatePayment = (id, data) =>
-  Payment.findByIdAndUpdate(id, data, { new: true });
+export const updatePayment = (id, data, { session } = {}) =>
+  Payment.findByIdAndUpdate(id, data, { returnDocument: 'after', session });
 
 export const findByOrderId = (orderId) =>
   Payment.findOne({ orderId }).sort({ createdAt: -1 });

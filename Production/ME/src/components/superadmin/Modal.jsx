@@ -1,8 +1,13 @@
-import React, { useEffect, useId } from 'react';
+import React, { useEffect, useId, useRef } from 'react';
 import { FiX } from 'react-icons/fi';
+import { useFocusTrap } from '../../hooks/useFocusTrap';
 
-const Modal = ({ isOpen, onClose, title, children, size = 'md' }) => {
+const Modal = ({ isOpen, onClose, title, children, size = 'md', variant, presentation }) => {
   const titleId = useId();
+  const management = variant === 'management';
+  const dialogRef = useFocusTrap(isOpen && management);
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
   const sizeClasses = {
     sm: 'max-w-md',
     md: 'max-w-lg',
@@ -11,24 +16,26 @@ const Modal = ({ isOpen, onClose, title, children, size = 'md' }) => {
   };
 
   useEffect(() => {
-    if (isOpen) {
-      document.body.style.overflow = 'hidden';
-    } else {
-      document.body.style.overflow = 'unset';
-    }
-
-    return () => {
-      document.body.style.overflow = 'unset';
+    if (!isOpen) return;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const onKey = (event) => {
+      if (event.key === 'Escape') closeRef.current();
     };
-  }, [isOpen]);
+    if (management) document.addEventListener('keydown', onKey);
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [isOpen, management]);
 
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 sm:flex items-center justify-center p-4">
-      <div className="absolute inset-0 bg-black/50 backdrop-blur-sm" onClick={onClose}></div>
-      <div role="dialog" aria-modal="true" aria-labelledby={titleId} className={`relative bg-white sm:rounded-2xl rounded-none shadow-2xl w-full ${sizeClasses[size]} sm:max-h-[90vh] max-h-[100vh] overflow-y-auto`}>
-        <div className="flex items-center justify-between p-4 sm:p-6 border-b border-gray-100">
+    <div className={`dd-dialog-wrap fixed inset-0 items-center justify-center ${management ? 'z-[60] flex p-3 sm:p-4' : 'z-50 sm:flex p-4'}`}>
+      <div className={`absolute inset-0 bg-black/50 ${management ? '' : 'backdrop-blur-sm'}`} onClick={onClose} aria-hidden="true" />
+      <div ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby={titleId} data-size={size} data-presentation={presentation} className={`dd-dialog relative bg-white shadow-2xl w-full ${sizeClasses[size]} overflow-y-auto ${management ? 'rounded-xl max-h-[calc(100dvh-1.5rem)] sm:max-h-[90dvh] overscroll-contain' : 'sm:rounded-2xl rounded-none sm:max-h-[90vh] max-h-[100vh]'}`}>
+        <div className="dd-dialog-top flex items-center justify-between p-4 sm:p-6 border-b border-gray-100">
           <h2 id={titleId} className="text-lg sm:text-xl font-semibold text-gray-900">{title}</h2>
           <button
             onClick={onClose}

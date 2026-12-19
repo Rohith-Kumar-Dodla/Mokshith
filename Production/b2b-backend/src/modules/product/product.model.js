@@ -73,6 +73,7 @@ const productSchema = new mongoose.Schema(
       type: String,
       default: 'unit',
     },
+    packSize: { type: String, trim: true, maxlength: 80, default: '' },
 
     minOrderQty: {
       type: Number,

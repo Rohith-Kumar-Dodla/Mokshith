@@ -5,9 +5,9 @@ import { logger } from '../../config/logger.js';
 import AppError from '../../errors/AppError.js';
 
 export const createRazorpayOrder = asyncHandler(async (req, res) => {
-  const { amount, orderId } = req.body;
-  logger.debug('Payment.createRazorpayOrder - incoming', { userId: req.user?.id, ip: req.ip, origin: req.headers.origin, hasAuthHeader: !!req.headers.authorization, cookies: Object.keys(req.cookies || {}) });
-  const data = await service.createRazorpayOrder(amount, req.user.id, orderId);
+  const { orderId } = req.body;
+  if (typeof orderId !== 'string' || !/^[a-f0-9]{24}$/i.test(orderId)) throw new AppError('An order reference is required', 400);
+  const data = await service.createRazorpayOrder(undefined, req.user.id, orderId);
   successResponse(res, data, 'Razorpay order created');
 });
 
@@ -42,6 +42,10 @@ export const verifyPayment = asyncHandler(async (req, res) => {
   successResponse(res, payment, 'Payment successful');
 });
 
+export const reconcileOrderPayment = asyncHandler(async (req, res) => {
+  successResponse(res, await service.reconcileOrderPayment(req.params.orderId, req.user), 'Payment status checked');
+});
+
 export const failPayment = asyncHandler(async (req, res) => {
   const { orderId, reason } = req.body;
   const result = await service.failPayment(orderId, reason, req.user);
@@ -63,7 +67,7 @@ export const razorpayWebhook = asyncHandler(async (req, res) => {
     throw new AppError('Webhook processing error - invalid request format', 400);
   }
   
-  const result = await service.handleWebhook(rawBody, signature);
+  const result = await service.handleWebhook(rawBody, signature, req.get('x-razorpay-event-id'));
   successResponse(res, result, 'Webhook processed');
 });
 

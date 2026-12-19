@@ -1,11 +1,11 @@
 import * as repo from './cart.repository.js';
 import Product from '../product/product.model.js';
 import AppError from '../../errors/AppError.js';
-import { checkStock } from '../inventory/inventory.service.js';
+import { checkStock, getAvailableStockByProduct } from '../inventory/inventory.service.js';
 import mongoose from 'mongoose';
 import { logger } from '../../config/logger.js';
 import { isSupplierOnlyProduct } from '../product/productCatalog.utils.js';
-import { calculateLinePricing, applyBestProductPromotion } from '../../utils/bulkPricing.utils.js';
+import { calculateLinePricing, applyBestProductPromotion, getNextBulkPrice } from '../../utils/bulkPricing.utils.js';
 import { getEligiblePromotions } from '../promotion/promotion.service.js';
 import {
   normalizeProductRef,
@@ -33,6 +33,11 @@ async function loadUserCart(userId) {
   return cart;
 }
 
+function canPriceCartProduct(product) {
+  return product && product.isActive !== false && !isSupplierOnlyProduct(product)
+    && product.categoryId?.isActive !== false && product.categoryId?.procurementOnly !== true;
+}
+
 /**
  * Cart pricing is deliberately resolved from current Product/Promotion state on
  * every read. Cart documents contain intent (product + quantity), never prices.
@@ -40,15 +45,21 @@ async function loadUserCart(userId) {
 async function withAuthoritativePricing(cart) {
   if (!cart) return cart;
   const plain = cart.toObject ? cart.toObject() : cart;
-  const validItems = (plain.items || []).filter((item) => item.productId?.isActive !== false);
-  const products = validItems.map((item) => item.productId).filter(Boolean);
-  const promotions = await getEligiblePromotions(products.map((product) => product._id));
+  const cartItems = plain.items || [];
+  const products = cartItems.map(item => item.productId).filter(canPriceCartProduct);
+  const productIds = products.map(product => product._id);
+  const [promotions, availability] = await Promise.all([
+    getEligiblePromotions(productIds), getAvailableStockByProduct(productIds),
+  ]);
   let subtotal = 0;
   let discount = 0;
   let specialDiscountAmount = 0;
   let bulkDiscountAmount = 0;
   let tax = 0;
-  const items = validItems.map((item) => {
+  const items = cartItems.map((item) => {
+    if (!canPriceCartProduct(item.productId)) {
+      return { ...item, productId: { _id: item.productId?._id, name: 'Unavailable product', isActive: false, stock: 0 } };
+    }
     const pricing = applyBestProductPromotion(
       item.productId,
       item.quantity,
@@ -64,6 +75,7 @@ async function withAuthoritativePricing(cart) {
     tax = money(tax + gstAmount);
     return {
       ...item,
+      productId: { ...item.productId, stock: availability.get(String(item.productId._id)) ?? 0 },
       pricing: {
         originalUnitPrice: pricing.basePrice,
         finalUnitPrice: pricing.unitPrice,
@@ -75,6 +87,7 @@ async function withAuthoritativePricing(cart) {
         gstRate,
         gstAmount,
         pricingSource: pricing.pricingSource,
+        nextBulkPrice: getNextBulkPrice(item.productId, item.quantity, pricing.unitPrice, promotions),
         promotionId: pricing.promotion?._id || null,
         promotionName: pricing.promotion?.name || null,
         promotionCode: pricing.promotion?.code || null,

@@ -43,9 +43,11 @@ export function mapBackendCartItem(item) {
     bulkDiscountAmount: Number(item.pricing?.bulkDiscountAmount ?? 0),
     pricingSource: item.pricing?.pricingSource || pricing.source,
     promotionName: item.pricing?.promotionName || null,
+    nextBulkPrice: item.pricing?.nextBulkPrice || null,
     minimumOrderQuantity: moq,
     availableStock,
-    status: deriveProductStatus(availableStock, moq),
+    status: deriveProductStatus(availableStock, moq, product.isActive !== false && rawProduct.catalogScope !== 'SUPPLIER_ONLY'
+      && rawProduct.categoryId?.isActive !== false && rawProduct.categoryId?.procurementOnly !== true),
     product,
   };
 }

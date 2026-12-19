@@ -1,5 +1,6 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
+import { MemoryRouter } from 'react-router-dom';
 import DeleteRequests from './DeleteRequests';
 import superAdminService from '../../services/superAdminService';
 
@@ -21,15 +22,15 @@ it('pages through the review queue, preserves claimed states and resets when fil
       pagination: { pages: status === 'STALE' ? 0 : 2 },
     },
   }));
-  render(<DeleteRequests />);
-  await screen.findByText('First target');
+  render(<MemoryRouter><DeleteRequests /></MemoryRouter>);
+  await screen.findByRole('button', { name: 'Review First target' });
   fireEvent.click(screen.getByRole('button', { name: 'Next' }));
-  await screen.findByText('Second target');
+  await screen.findByRole('button', { name: 'Review Second target' });
   expect(screen.getByText('Page 2 of 2')).toBeInTheDocument();
   expect(screen.getByText('Needs reconciliation')).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Approve' })).toBeNull();
   fireEvent.change(screen.getByRole('combobox', { name: 'Request status' }), { target: { value: 'STALE' } });
   await screen.findByText('No delete requests found.');
   expect(superAdminService.getDeleteRequests).toHaveBeenLastCalledWith({ status: 'STALE', page: 1, limit: 20, entityType: undefined });
-  expect(screen.getByText('Page 1 of 1')).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Next' })).toBeNull();
 });

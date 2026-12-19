@@ -122,6 +122,25 @@ ENABLE_PUSH_NOTIFICATIONS=true
 LOG_LEVEL=info
 ```
 
+### Checkout inventory rollout
+
+Checkout and stock-backed replacements require MongoDB transactions. Use a replica set or sharded cluster and verify `db.hello()` returns a `setName` or `msg: "isdbgrid"` in the target environment. The local Compose stack initializes a single-node development replica set. In-memory development and integration tests use single-node wiredTiger replica sets.
+
+Pause new checkout and payment initiation across old application instances before switching reservation implementations. Keep the signed webhook endpoint and reconciliation available during the cutover. Use this read-only count against the authorized target database to identify checkout orders without the durable hold:
+
+```javascript
+db.orders.countDocuments({
+  status: "PENDING_PAYMENT",
+  paymentStatus: "PENDING",
+  "metadata.inventoryReservationRequired": true,
+  inventoryReservation: { $exists: false }
+})
+```
+
+Reconcile each affected online order with its recorded provider order and each bank transfer with its existing proof before reopening checkout. Old Redis checkout keys represent overlapping intents, so copying them would establish holds without verifying stock. Leave historical records intact. New payment initiation requires a durable active hold. A verified capture without stock is recorded as paid and held for inventory review. Validate checkout, replay, refund and expiry in staging before reopening traffic. Keep the old application versions out of the checkout path after the switch.
+
+In an approved staging environment, configure Razorpay Test Mode to send `payment.captured`, `refund.created`, `refund.processed` and `refund.failed` to `https://<staging-api>/api/v1/payments/webhook`. Set the corresponding secret in `RAZORPAY_WEBHOOK_SECRET` on the backend and the Test Mode public key in `VITE_RAZORPAY_KEY_ID` for the staging frontend. Verify the provider delivery attempt, event replay, database records and notifications.
+
 ### Secure Environment Variables
 
 ```bash

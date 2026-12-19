@@ -3,15 +3,22 @@ import * as service from './user.service.js';
 import { successResponse } from '../../utils/responseHandler.js';
 import { uploadFile } from '../../services/fileUpload.service.js';
 import { logger } from '../../config/logger.js';
+import { vendorApplicationDetails } from '../auth/vendorApplication.js';
 
 export const getProfile = asyncHandler(async (req, res) => {
   logger.debug('User.getProfile - incoming', { userId: req.user?.id, ip: req.ip, path: req.path, origin: req.headers.origin });
   const user = await service.getProfile(req.user.id);
-  successResponse(res, user);
+  res.set('Cache-Control', 'private, no-store');
+  successResponse(res, user.role === 'VENDOR' ? {
+    ...user.toJSON(), vendorReference: vendorApplicationDetails(user).reference,
+  } : user);
 });
 
 export const updateProfile = asyncHandler(async (req, res) => {
-  const user = await service.updateProfile(req.user.id, req.body);
+  const profile = { ...req.body };
+  delete profile.profileImage;
+  delete profile.profileImagePublicId;
+  const user = await service.updateProfile(req.user.id, profile);
   successResponse(res, user, 'Profile updated');
 });
 
@@ -31,19 +38,9 @@ export const deleteUser = asyncHandler(async (req, res) => {
   successResponse(res, user, 'User deleted');
 });
 
-export const changePassword = asyncHandler(async (req, res) => {
-  await service.changePassword(req.user.id, req.body.newPassword);
-  successResponse(res, null, 'Password changed successfully');
-});
-
 export const getActiveSessions = asyncHandler(async (req, res) => {
   const sessions = await service.getActiveSessions(req.user.id);
   successResponse(res, sessions);
-});
-
-export const logoutFromAllDevices = asyncHandler(async (req, res) => {
-  await service.logoutFromAllDevices(req.user.id);
-  successResponse(res, null, 'Logged out from all devices successfully');
 });
 
 export const updateProfileImage = asyncHandler(async (req, res) => {

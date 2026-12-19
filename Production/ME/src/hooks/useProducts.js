@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import productService from '../services/productService';
 import searchService from '../services/searchService';
@@ -11,15 +11,19 @@ import { unwrapApiData, getUserFacingErrorMessage } from '../utils/apiResponse';
 
 const DEFAULT_LIMIT = 100;
 
-export function useProducts() {
+export function useProducts({ vendor = false, limit = DEFAULT_LIMIT } = {}) {
   const [searchParams] = useSearchParams();
   const categoryIdFromUrl = searchParams.get('categoryId');
+  const queryFromUrl = vendor ? (searchParams.get('q') || '').trim().slice(0, 100) : '';
+  const page = vendor ? Math.max(1, parseInt(searchParams.get('page'), 10) || 1) : 1;
 
   const [products, setProducts] = useState([]);
   const [pagination, setPagination] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
-  const [searchTerm, setSearchTerm] = useState('');
+  const [localSearch, setSearchTerm] = useState('');
+  const searchTerm = vendor ? queryFromUrl : localSearch;
+  const request = useRef(0);
   const [clientFilters, setClientFilters] = useState({
     categoryIds: categoryIdFromUrl ? [categoryIdFromUrl] : [],
     categories: [],
@@ -29,7 +33,9 @@ export function useProducts() {
     sortBy: 'relevance',
   });
 
-  const fetchProducts = useCallback(async ({ bustCache = false, preserveOnError = false, initial = false } = {}) => {
+  const fetchProducts = useCallback(async ({ bustCache = false, preserveOnError = false, initial = false, signal } = {}) => {
+    const requestId = ++request.current;
+    const isCurrent = () => request.current === requestId && !signal?.aborted;
     if (initial) {
       setLoading(true);
     }
@@ -37,7 +43,7 @@ export function useProducts() {
 
     try {
       const params = {
-        limit: DEFAULT_LIMIT,
+        limit,
       };
 
       if (categoryIdFromUrl) {
@@ -46,40 +52,48 @@ export function useProducts() {
 
       const trimmedSearch = searchTerm.trim();
 
-      if (trimmedSearch) {
+      if (trimmedSearch && !vendor) {
         const searchResult = await searchService.searchProducts(trimmedSearch);
+        if (!isCurrent()) return;
         setProducts(searchResult.products);
         setPagination(searchResult.pagination);
         return;
       }
 
-      const response = await productService.getAllProducts(params, { bustCache });
+      if (vendor && trimmedSearch) params.search = trimmedSearch;
+      if (vendor && page > 1) params.page = page;
+      const response = await productService.getAllProducts(params, signal ? { bustCache, signal } : { bustCache });
+      if (!isCurrent()) return;
       const payload = unwrapApiData(response);
       const mappedProducts = mapBackendProducts(payload?.products ?? payload);
 
       setProducts(mappedProducts);
       setPagination(payload?.pagination ?? null);
     } catch (fetchError) {
+      if (!isCurrent()) return;
       if (!preserveOnError) {
         setProducts([]);
         setPagination(null);
       }
       setError(getUserFacingErrorMessage(fetchError, 'Failed to load products'));
     } finally {
-      setLoading(false);
+      if (isCurrent()) setLoading(false);
     }
-  }, [categoryIdFromUrl, searchTerm]);
+  }, [categoryIdFromUrl, searchTerm, vendor, limit, page]);
 
   useEffect(() => {
+    if (vendor) return;
     setClientFilters((current) => ({
       ...current,
       categoryIds: categoryIdFromUrl ? [categoryIdFromUrl] : current.categoryIds,
     }));
-  }, [categoryIdFromUrl]);
+  }, [categoryIdFromUrl, vendor]);
 
   useEffect(() => {
-    fetchProducts({ initial: true });
-  }, [fetchProducts]);
+    const controller = vendor ? new AbortController() : null;
+    fetchProducts({ initial: true, signal: controller?.signal });
+    return () => { controller?.abort(); };
+  }, [fetchProducts, vendor]);
 
   const handleSearch = useCallback((term) => {
     setSearchTerm(term);
@@ -199,6 +213,7 @@ export function useProducts() {
     products,
     filteredProducts,
     pagination,
+    page,
     loading,
     saving,
     error,

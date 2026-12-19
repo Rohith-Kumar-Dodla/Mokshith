@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { FiRefreshCw } from 'react-icons/fi';
 import PageHeader from '../../components/superadmin/PageHeader';
 import SearchBar from '../../components/superadmin/SearchBar';
@@ -18,8 +18,9 @@ const statusOptions = [
 ];
 
 export default function SupplierNetwork() {
+  const [params] = useSearchParams();
   const [search, setSearch] = useState('');
-  const [status, setStatus] = useState('all');
+  const [status, setStatus] = useState(params.get('status') || 'all');
   const [page, setPage] = useState(1);
   const [result, setResult] = useState({ suppliers: [], page: 1, pages: 1, total: 0 });
   const [loading, setLoading] = useState(true);
@@ -48,7 +49,8 @@ export default function SupplierNetwork() {
 
   return (
     <div className="min-w-0 space-y-6">
-      <PageHeader title="Suppliers" subtitle="View and manage all suppliers associated with the platform." />
+      <PageHeader title="Suppliers" subtitle="View and manage suppliers across the network."
+        actions={<Link className="sa-button" to="/super-admin/user-management?tab=suppliers">Add Supplier</Link>} />
 
       <div className="flex flex-col gap-3 lg:flex-row lg:items-center">
         <div className="min-w-0 flex-1"><SearchBar placeholder="Search suppliers..." value={search} onSearch={setSearch} /></div>
@@ -72,11 +74,11 @@ export default function SupplierNetwork() {
           {[1, 2, 3, 4].map((key) => <div key={key} className="h-56 animate-pulse rounded-xl border border-gray-100 bg-white" />)}
         </div>
       ) : !error && result.suppliers.length === 0 ? (
-        <div className="rounded-xl border border-gray-200 bg-white p-8 text-center"><h2 className="font-semibold text-gray-900">No suppliers found</h2><p className="mt-2 text-sm text-gray-500">Suppliers associated with the platform will appear here.</p></div>
+        <div className="op-panel p-8 text-center"><h2 className="font-semibold text-gray-900">No suppliers found</h2><p className="mt-2 text-sm text-gray-500">Suppliers associated with the platform will appear here.</p></div>
       ) : !error && (
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
           {result.suppliers.map((supplier) => (
-            <article key={supplier.id} className="flex min-w-0 flex-col rounded-xl border border-gray-100 bg-white p-5 shadow-sm">
+            <article key={supplier.id} className="op-panel flex min-w-0 flex-col p-5">
               <div className="min-w-0"><h2 className="truncate text-lg font-semibold text-gray-900">{supplier.supplierName}</h2><p className="mt-1 truncate text-sm text-gray-500">{supplier.companyName}</p></div>
               <div className="mt-4"><StatusBadge status={supplier.status.toLowerCase()} /></div>
               <dl className="mt-5 grid grid-cols-2 gap-3 rounded-lg bg-gray-50 p-3">

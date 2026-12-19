@@ -1,0 +1,23 @@
+.vc-auth-wrap { width: min(100%, 1080px); margin-inline: auto; padding-inline: clamp(16px, 4vw, 44px); }
+.vc-auth-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 64px; }
+.vc-auth-layout { display: grid; align-items: start; gap: 18px; padding-block: clamp(20px, 5vw, 64px); }
+.vc-auth-card, .vc-auth-aside { display: grid; align-content: start; gap: 20px; padding: clamp(16px, 3vw, 30px); min-width: 0; overflow-wrap: anywhere; }
+.vc-auth-card h1 { font-size: clamp(1.7rem, 3.6vw, 2.5rem); }
+.vc-auth-card h2, .vc-auth-aside h2 { font-weight: 780; font-size: 1.14rem; }
+.vc-auth-aside { border: 1px solid var(--vc-line); border-radius: var(--vc-radius); background: var(--vc-soft); }
+.vc-auth-aside p, .vc-auth-meta { font-size: .88rem; color: var(--vc-muted); line-height: 1.55; }
+.vc-auth-progress { display: flex; flex-wrap: wrap; gap: 7px 14px; font-size: .82rem; color: var(--vc-muted); border-bottom: 1px solid var(--vc-line); padding-bottom: 12px; }
+.vc-auth-progress [aria-current] { font-weight: 750; color: var(--vc-blue-hover); }
+.vc-auth-form { display: grid; gap: 14px; min-width: 0; }
+.vc-auth-field { display: grid; gap: 5px; }
+.vc-auth-field label { font-size: .875rem; font-weight: 680; }
+.vc-auth-field input { width: 100%; }
+.vc-auth-error { color: var(--vc-danger); font-size: .85rem; }
+.vc-auth-actions { display: flex; align-items: center; gap: 9px 14px; flex-wrap: wrap; }
+.vc-auth-card :is(.input-field, .vc-input) { color: var(--vc-ink); background: var(--vc-white); }
+.vc-auth-review { display: grid; gap: 10px; }
+.vc-auth-review div { border-bottom: 1px solid var(--vc-line); padding-bottom: 8px; }
+.vc-auth-review dt { font-size: .8rem; color: var(--vc-muted); }
+@media (min-width: 800px) {
+  .vc-auth-layout:has(.vc-auth-aside) { grid-template-columns: minmax(0, 1.6fr) minmax(240px, 1fr); }
+}

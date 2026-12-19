@@ -3,7 +3,7 @@ import { FiPackage, FiMapPin, FiUser, FiPhone, FiClock } from 'react-icons/fi';
 
 const OrderDetailsCard = ({ order }) => {
   return (
-    <div className="bg-white rounded-xl border border-gray-200 p-4 sm:p-6 space-y-4 sm:space-y-6">
+    <div className="op-panel p-4 sm:p-6 space-y-4 sm:space-y-6">
       {/* Order Information */}
       <div>
         <h3 className="text-xs sm:text-sm font-semibold text-gray-900 mb-3 sm:mb-4 flex items-center gap-2">

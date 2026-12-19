@@ -3,6 +3,9 @@ import * as controller from './user.controller.js';
 import { authenticate } from '../../middlewares/auth.middleware.js';
 import { requirePermission, requireRole } from '../../middlewares/permission.middleware.js';
 import { validate } from '../../middlewares/validate.middleware.js';
+import { changePasswordSchema } from '../auth/auth.validation.js';
+import { changePassword, logoutAll } from '../auth/auth.controller.js';
+import { authLimiter } from '../../config/rateLimiter.js';
 import { updateProfileSchema } from './user.validation.js';
 import { uploadImageToCloud } from '../../middlewares/upload.middleware.js';
 import { csrfProtection } from '../../middlewares/csrf.middleware.js';
@@ -32,8 +35,8 @@ router.post(
   controller.updateProfileImage
 );
 
-router.put('/change-password', authenticate, csrfProtection, controller.changePassword);
-router.post('/logout-all', authenticate, csrfProtection, controller.logoutFromAllDevices);
+router.put('/change-password', authenticate, csrfProtection, authLimiter, validate(changePasswordSchema), changePassword);
+router.post('/logout-all', authenticate, csrfProtection, logoutAll);
 
 // ADMIN
 router.get(

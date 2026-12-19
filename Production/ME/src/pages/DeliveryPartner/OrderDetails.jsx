@@ -236,7 +236,7 @@ const OrderDetails = () => {
 
   if (loading) {
     return (
-      <div className="space-y-4 sm:space-y-6">
+      <div className="op-page op-fields">
         <p className="text-sm text-gray-600">Loading order details...</p>
       </div>
     );
@@ -244,7 +244,7 @@ const OrderDetails = () => {
 
   if (!order) {
     return (
-      <div className="space-y-4 sm:space-y-6">
+      <div className="op-page op-fields">
         <p className="text-sm text-red-600">{actionError || error || 'Order not found'}</p>
         <Link to="/delivery/assigned-orders" className="text-blue-600 text-sm">Back to assigned orders</Link>
       </div>
@@ -252,10 +252,10 @@ const OrderDetails = () => {
   }
 
   return (
-    <div className="space-y-4 sm:space-y-6">
+    <div className="op-page op-fields">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div className="flex items-center gap-2 sm:gap-4">
-          <Link to="/delivery/assigned-orders" className="p-2 hover:bg-gray-100 rounded-lg transition-colors">
+          <Link to="/delivery/assigned-orders" className="op-icon-button" aria-label="Back to assigned orders">
             <FiArrowLeft size={20} className="text-gray-600" />
           </Link>
           <div>
@@ -280,7 +280,7 @@ const OrderDetails = () => {
         </div>
       )}
 
-      <section className="grid grid-cols-1 gap-3 rounded-xl border border-gray-200 bg-white p-4 sm:grid-cols-3 sm:p-5" aria-label="Delivery financial summary">
+      <section className="op-panel grid grid-cols-1 gap-3 p-4 sm:grid-cols-3 sm:p-5" aria-label="Delivery financial summary">
         <div><p className="text-xs font-medium uppercase tracking-wide text-gray-500">Order total</p><p className="mt-1 text-lg font-bold text-gray-900">₹{Number(order.orderAmount || 0).toLocaleString('en-IN')}</p></div>
         <div><p className="text-xs font-medium uppercase tracking-wide text-gray-500">Delivery partner earnings</p><p className="mt-1 text-lg font-bold text-green-700">{order.deliveryAmount == null ? 'Unavailable' : `₹${Number(order.deliveryAmount).toLocaleString('en-IN')}`}</p></div>
         <div><p className="text-xs font-medium uppercase tracking-wide text-gray-500">Distance</p><p className="mt-1 text-lg font-bold text-gray-900">{order.distanceKm == null ? 'Unavailable' : `${order.distanceKm} ${order.distanceUnit || 'km'}`}</p></div>
@@ -288,7 +288,7 @@ const OrderDetails = () => {
       </section>
 
       {needsCodCollection && (
-        <div className="bg-white rounded-xl border border-gray-200 p-4 sm:p-6 space-y-4">
+        <div className="op-panel p-4 sm:p-6 space-y-4">
           <h3 className="text-sm sm:text-base font-semibold text-gray-900 flex items-center gap-2">
             <FiCreditCard className="text-blue-600" /> Collect Payment
           </h3>
@@ -297,7 +297,7 @@ const OrderDetails = () => {
           </p>
 
           <div className="flex flex-wrap gap-4 text-sm">
-            <label className="inline-flex items-center gap-2 cursor-pointer">
+            <label className="inline-flex min-h-[44px] items-center gap-2 cursor-pointer">
               <input
                 type="radio"
                 name="collection-mode"
@@ -306,7 +306,7 @@ const OrderDetails = () => {
               />
               QR Payment
             </label>
-            <label className="inline-flex items-center gap-2 cursor-pointer">
+            <label className="inline-flex min-h-[44px] items-center gap-2 cursor-pointer">
               <input
                 type="radio"
                 name="collection-mode"
@@ -343,7 +343,7 @@ const OrderDetails = () => {
                 type="button"
                 onClick={handleCollectPayment}
                 disabled={actionLoading || (!order.vendorQrImage && !generatedQr)}
-                className="inline-flex items-center gap-2 px-4 py-2.5 bg-blue-600 text-white rounded-lg text-sm font-medium hover:bg-blue-700 disabled:opacity-50 min-h-[44px]"
+                className="sa-button inline-flex items-center gap-2 px-4 py-2.5 text-sm font-medium disabled:opacity-50 min-h-[44px]"
               >
                 <FiCheck /> Payment Received
               </button>
@@ -369,7 +369,7 @@ const OrderDetails = () => {
                     </button>
                   </div>
                 ) : (
-                  <label className="cursor-pointer inline-flex items-center gap-2 px-4 py-2.5 bg-blue-600 text-white rounded-lg text-sm font-medium hover:bg-blue-700 min-h-[44px]">
+                  <label className="sa-button cursor-pointer inline-flex items-center gap-2 px-4 py-2.5 text-sm font-medium min-h-[44px]">
                     <FiCamera /> Capture / Upload Proof
                     <input
                       type="file"
@@ -395,7 +395,7 @@ const OrderDetails = () => {
       )}
 
       {nextAction && (
-        <div className="bg-white rounded-xl border border-gray-200 p-4 sm:p-6">
+        <div className="op-panel p-4 sm:p-6">
           <h3 className="text-sm sm:text-base font-semibold text-gray-900 mb-3">Next Step</h3>
           <p className="text-sm text-gray-600 mb-4">
             Complete each delivery step in order. Current status:{' '}
@@ -482,7 +482,7 @@ const OrderDetails = () => {
       </div>
 
       {status === 'delivered' && (
-        <div className="bg-white rounded-xl border border-gray-200 p-4 sm:p-6">
+        <div className="op-panel p-4 sm:p-6">
           <h3 className="text-sm sm:text-base font-semibold text-gray-900 mb-4 sm:mb-6 flex items-center gap-2">
             <FiCheck size={16} className="text-green-500" />
             Proof of Delivery

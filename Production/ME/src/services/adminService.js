@@ -1,6 +1,7 @@
 import api from './api';
 
 const adminService = {
+  getOperationsDashboard: async (params, signal) => (await api.get('/admin/operations-dashboard', { params, signal })).data.data,
   getStats: async () => {
     const response = await api.get('/admin/stats');
     return response.data;

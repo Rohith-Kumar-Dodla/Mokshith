@@ -17,6 +17,7 @@ const ImageUpload = ({
   onChange,
   onClear,
   onUploaded,
+  onUploadingChange,
   uploadFolder = 'mokshith/products',
   autoUpload = true,
   disabled = false,
@@ -30,6 +31,7 @@ const ImageUpload = ({
   const [removedExisting, setRemovedExisting] = useState(false);
   const [validationError, setValidationError] = useState('');
   const [uploading, setUploading] = useState(false);
+  const [progress, setProgress] = useState(null);
   const [uploadError, setUploadError] = useState('');
 
   useEffect(() => {
@@ -98,9 +100,11 @@ const ImageUpload = ({
       return;
     }
 
+    setProgress(null);
     setUploading(true);
+    onUploadingChange?.(true);
     try {
-      const result = await uploadService.uploadImage(file, uploadFolder);
+      const result = await uploadService.uploadImage(file, uploadFolder, setProgress);
       const url = resolveUploadUrl(result?.url || result?.secure_url || '') || result?.url || result?.secure_url;
       if (!url) {
         throw new Error('Upload succeeded but no image URL was returned');
@@ -119,6 +123,7 @@ const ImageUpload = ({
       // Keep local preview + file so user can still save via multipart fallback
     } finally {
       setUploading(false);
+      onUploadingChange?.(false);
     }
   };
 
@@ -168,7 +173,7 @@ const ImageUpload = ({
               </button>
             )}
             <p className="mt-1 text-xs text-gray-500">
-              {uploading ? 'Uploading…' : hasPersistedImage ? 'Uploaded image' : 'Selected (pending upload)'}
+              {uploading ? (progress == null ? 'Uploading…' : 'Uploading ' + progress + '%') : hasPersistedImage ? 'Uploaded image' : 'Selected (pending upload)'}
             </p>
           </div>
         ) : (

@@ -1,220 +1,86 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { getUserFacingErrorMessage } from '../../utils/apiResponse';
+﻿import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { FiDownload, FiEye, FiPrinter } from 'react-icons/fi';
-import PageHeader from '../../components/vendor/PageHeader';
-import StatusBadge from '../../components/vendor/StatusBadge';
+import { FiArrowLeft, FiDownload, FiFileText } from 'react-icons/fi';
 import invoiceService from '../../services/invoiceService';
 import orderService from '../../services/orderService';
-import { invoicePaymentStatus } from '../../utils/invoiceDisplay';
+import { getUserFacingErrorMessage, unwrapApiData } from '../../utils/apiResponse';
+import { invoicePaymentStatus, invoiceStatusLabel } from '../../utils/invoiceDisplay';
+import { orderMoney, purchaseDate } from '../../utils/postPurchase';
 
-function mapInvoice(invoice) {
-  const order = invoice.orderId;
-  const orderId = order?._id || order?.id || (typeof order === 'string' ? order : null);
+const statuses = [['all', 'All invoices'], ['paid', 'Paid'], ['pending', 'Pending'], ['failed', 'Failed'], ['refunded', 'Refunded']];
 
-  return {
-    id: invoice.invoiceNumber || invoice._id || invoice.id,
-    orderId,
-    invoiceDate: invoice.createdAt
-      ? new Date(invoice.createdAt).toLocaleDateString('en-IN')
-      : '—',
-    grandTotal: Number(invoice.totalAmount ?? invoice.amount ?? 0),
-    status: invoicePaymentStatus(invoice),
-    fileUrl: invoice.fileUrl,
-    raw: invoice,
-  };
-}
-
-const Invoices = () => {
+export default function Invoices() {
   const [invoices, setInvoices] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
-  const [filterStatus, setFilterStatus] = useState('all');
-  const [searchTerm, setSearchTerm] = useState('');
-  const [downloadingId, setDownloadingId] = useState(null);
+  const [loadError, setLoadError] = useState('');
+  const [downloadError, setDownloadError] = useState('');
+  const [status, setStatus] = useState('all');
+  const [search, setSearch] = useState('');
+  const [downloading, setDownloading] = useState('');
 
-  const loadInvoices = useCallback(async () => {
+  const load = useCallback(async () => {
     setLoading(true);
-    setError('');
+    setLoadError('');
     try {
-      const payload = await invoiceService.getInvoices();
-      const list = payload?.data ?? payload;
-      setInvoices((Array.isArray(list) ? list : []).map(mapInvoice));
-    } catch (err) {
-      setError(getUserFacingErrorMessage(err, 'Failed to load invoices'));
-      setInvoices([]);
+      const result = unwrapApiData(await invoiceService.getInvoices());
+      setInvoices(Array.isArray(result) ? result : []);
+    } catch (failure) {
+      setLoadError(getUserFacingErrorMessage(failure, 'Unable to load invoices.'));
     } finally {
       setLoading(false);
     }
   }, []);
+  useEffect(() => { load(); }, [load]);
 
-  useEffect(() => {
-    loadInvoices();
-  }, [loadInvoices]);
-
-  const filteredInvoices = useMemo(() => invoices.filter((invoice) => {
-    const matchesStatus = filterStatus === 'all' || invoice.status === filterStatus;
-    const term = searchTerm.toLowerCase();
-    const matchesSearch = !term ||
-      String(invoice.id).toLowerCase().includes(term) ||
-      String(invoice.orderId).toLowerCase().includes(term);
-    return matchesStatus && matchesSearch;
-  }), [invoices, filterStatus, searchTerm]);
-
-  const statusCounts = useMemo(() => ({
-    all: invoices.length,
-    paid: invoices.filter((i) => i.status === 'paid').length,
-    pending: invoices.filter((i) => i.status === 'pending').length,
-    failed: invoices.filter((i) => i.status === 'failed').length,
-    refunded: invoices.filter((i) => i.status === 'refunded').length,
-  }), [invoices]);
-
-  const handleDownload = async (invoice) => {
-    if (!invoice.orderId) return;
-    setDownloadingId(invoice.id);
+  async function download(orderId, reference) {
+    if (downloading) return;
+    setDownloading(reference);
+    setDownloadError('');
     try {
-      const response = await orderService.downloadInvoice(invoice.orderId);
-      const blob = new Blob([response.data], { type: 'application/pdf' });
-      const url = window.URL.createObjectURL(blob);
+      const { data } = await orderService.downloadInvoice(orderId);
+      const url = URL.createObjectURL(new Blob([data], { type: 'application/pdf' }));
       const link = document.createElement('a');
       link.href = url;
-      link.download = `invoice-${invoice.id}.pdf`;
-      document.body.appendChild(link);
+      link.download = 'invoice-' + reference + '.pdf';
       link.click();
-      link.remove();
-      window.URL.revokeObjectURL(url);
-    } catch (err) {
-      setError(getUserFacingErrorMessage(err, 'Failed to download invoice'));
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (failure) {
+      setDownloadError(getUserFacingErrorMessage(failure, 'Unable to download this invoice.'));
     } finally {
-      setDownloadingId(null);
+      setDownloading('');
     }
-  };
+  }
 
-  const handlePrint = async (invoice) => {
-    await handleDownload(invoice);
-  };
+  const term = search.trim().toLowerCase();
+  const visible = invoices.filter(invoice => (status === 'all' || status === invoicePaymentStatus(invoice))
+    && (!term || [invoice.invoiceNumber, invoice.orderId?.orderNumber, invoice.orderId?._id ?? invoice.orderId]
+      .some(value => value && String(value).toLowerCase().includes(term))));
 
-  return (
-    <div className="space-y-4 sm:space-y-6">
-      <PageHeader
-        title="Invoices & Billing"
-        subtitle="View and download your invoices."
-      />
-
-      {error && (
-        <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
-          {error}
-        </div>
-      )}
-
-      <div className="bg-white rounded-lg border border-gray-200 p-3 sm:p-4 space-y-3">
-        <input
-          type="text"
-          value={searchTerm}
-          onChange={(e) => setSearchTerm(e.target.value)}
-          placeholder="Search by invoice or order ID..."
-          className="w-full px-4 py-2.5 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
-        />
-        <div className="flex flex-wrap gap-2">
-          {Object.keys(statusCounts).map((status) => (
-            <button
-              key={status}
-              type="button"
-              onClick={() => setFilterStatus(status)}
-              className={`px-3 sm:px-4 py-2 h-10 rounded-lg text-xs sm:text-sm font-medium transition-colors ${
-                filterStatus === status
-                  ? 'bg-blue-600 text-white'
-                  : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
-              }`}
-            >
-              {status.charAt(0).toUpperCase() + status.slice(1)} ({statusCounts[status]})
-            </button>
-          ))}
-        </div>
-      </div>
-
-      <div className="bg-white rounded-lg border border-gray-200 overflow-hidden">
-        {loading ? (
-          <div className="p-8 sm:p-12 text-center">
-            <p className="text-sm text-gray-600">Loading invoices...</p>
-          </div>
-        ) : !error || invoices.length > 0 ? (
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[600px]">
-              <thead>
-                <tr className="bg-gray-50 border-b border-gray-200">
-                  <th className="text-left py-3 sm:py-4 px-4 sm:px-6 text-xs sm:text-sm font-semibold text-gray-700 whitespace-nowrap">Invoice ID</th>
-                  <th className="text-left py-3 sm:py-4 px-4 sm:px-6 text-xs sm:text-sm font-semibold text-gray-700 whitespace-nowrap">Order ID</th>
-                  <th className="text-left py-3 sm:py-4 px-4 sm:px-6 text-xs sm:text-sm font-semibold text-gray-700 whitespace-nowrap">Date</th>
-                  <th className="text-right py-3 sm:py-4 px-4 sm:px-6 text-xs sm:text-sm font-semibold text-gray-700 whitespace-nowrap">Amount</th>
-                  <th className="text-center py-3 sm:py-4 px-4 sm:px-6 text-xs sm:text-sm font-semibold text-gray-700 whitespace-nowrap">Status</th>
-                  <th className="text-center py-3 sm:py-4 px-4 sm:px-6 text-xs sm:text-sm font-semibold text-gray-700 whitespace-nowrap">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-gray-100">
-                {filteredInvoices.map((invoice) => (
-                  <tr key={invoice.id} className="hover:bg-gray-50 transition-colors">
-                    <td className="py-3 sm:py-4 px-4 sm:px-6">
-                      <span className="font-medium text-blue-600 text-xs sm:text-sm">{invoice.id}</span>
-                    </td>
-                    <td className="py-3 sm:py-4 px-4 sm:px-6">
-                      <Link
-                        to={`/vendor/orders/${invoice.orderId}`}
-                        className="font-medium text-gray-900 hover:text-blue-600 text-xs sm:text-sm"
-                      >
-                        {String(invoice.orderId).slice(-8).toUpperCase()}
-                      </Link>
-                    </td>
-                    <td className="py-3 sm:py-4 px-4 sm:px-6 text-gray-600 text-xs sm:text-sm whitespace-nowrap">{invoice.invoiceDate}</td>
-                    <td className="py-3 sm:py-4 px-4 sm:px-6 text-right font-semibold text-gray-900 text-xs sm:text-sm whitespace-nowrap">
-                      ₹{invoice.grandTotal.toFixed(2)}
-                    </td>
-                    <td className="py-3 sm:py-4 px-4 sm:px-6 text-center whitespace-nowrap">
-                      <StatusBadge status={invoice.status} size="sm" />
-                    </td>
-                    <td className="py-3 sm:py-4 px-4 sm:px-6 whitespace-nowrap">
-                      <div className="flex items-center justify-center gap-1 sm:gap-2">
-                        <Link
-                          to={`/vendor/invoices/${invoice.orderId}`}
-                          className="p-2 text-blue-600 hover:bg-blue-50 rounded-lg transition-colors"
-                          title="View"
-                        >
-                          <FiEye className="w-4 h-4" />
-                        </Link>
-                        <button
-                          type="button"
-                          onClick={() => handleDownload(invoice)}
-                          disabled={downloadingId === invoice.id}
-                          className="p-2 text-green-600 hover:bg-green-50 rounded-lg transition-colors disabled:opacity-50"
-                          title="Download PDF"
-                        >
-                          <FiDownload className="w-4 h-4" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handlePrint(invoice)}
-                          className="p-2 text-gray-600 hover:bg-gray-100 rounded-lg transition-colors"
-                          title="Print"
-                        >
-                          <FiPrinter className="w-4 h-4" />
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        ) : null}
-
-        {!loading && !error && filteredInvoices.length === 0 && (
-          <div className="p-8 sm:p-12 text-center">
-            <p className="text-xs sm:text-sm text-gray-600">No invoices found for the selected filter.</p>
-          </div>
-        )}
-      </div>
+  return <div className="vc-purchase vc-post">
+    <header className="vc-heading vc-post-head">
+      <Link className="vc-link" to="/vendor/orders"><FiArrowLeft aria-hidden="true" /> My orders</Link>
+      <h1>Invoices &amp; billing</h1><p>Find and download invoices for your purchases.</p>
+    </header>
+    <div className="vc-panel vc-post-tools">
+      <input type="search" className="vc-input" aria-label="Search invoices" placeholder="Invoice number or order reference" value={search} onChange={event => setSearch(event.target.value)} />
+      <div className="vc-post-actions" role="group" aria-label="Invoice payment status">{statuses.map(([key, label]) =>
+        <button type="button" className="vc-outline" key={key} aria-pressed={status === key} onClick={() => setStatus(key)}>{label}</button>)}</div>
     </div>
-  );
-};
-
-export default Invoices;
+    {downloadError && <p className="vc-cart-alert" role="alert">{downloadError}</p>}
+    {loading ? <div className="vc-skeleton" aria-label="Loading invoices" aria-busy="true" />
+      : loadError ? <section className="vc-panel vc-status"><p role="alert">{loadError}</p><button className="vc-outline" onClick={load}>Try again</button></section>
+      : visible.length ? <div className="vc-post-grid">{visible.map(invoice => {
+        const id = invoice.orderId?._id ?? invoice.orderId?.id ?? (typeof invoice.orderId === 'string' ? invoice.orderId : null);
+        const reference = invoice.invoiceNumber || invoice._id;
+        return <article className="vc-panel vc-purchase-card" key={reference}>
+          <div className="vc-post-row"><div><p>{purchaseDate(invoice.createdAt)}</p><h2>{reference}</h2></div><span className="vc-purchase-tag">{invoiceStatusLabel(invoice)}</span></div>
+          <div className="vc-post-row">{id && <Link className="vc-link" to={'/vendor/orders/' + id}>{invoice.orderId?.orderNumber || id}</Link>}
+            <strong>{orderMoney(invoice.totalAmount ?? invoice.amount)}</strong></div>
+          {invoice.taxAmount != null && <p>Taxable value {orderMoney(invoice.amount)} · GST {orderMoney(invoice.taxAmount)}</p>}
+          {id && <div className="vc-post-actions"><Link className="vc-outline" to={'/vendor/invoices/' + id}>View invoice</Link>
+            <button type="button" className="vc-link" disabled={Boolean(downloading)} onClick={() => download(id, reference)}><FiDownload aria-hidden="true" /> {downloading === reference ? 'Downloading…' : 'Download PDF'}</button></div>}
+        </article>;
+      })}</div> : <section className="vc-panel vc-status"><FiFileText size={28} aria-hidden="true" /><h2>No matching invoices</h2>
+        {(search || status !== 'all') && <button className="vc-link" onClick={() => { setSearch(''); setStatus('all'); }}>Clear filters</button>}</section>}
+  </div>;
+}

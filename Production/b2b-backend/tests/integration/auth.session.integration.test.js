@@ -9,6 +9,7 @@ import {
 
 import User from '../../src/modules/user/user.model.js';
 import { hashPassword } from '../../src/utils/hashPassword.js';
+import { authenticatedHeaders } from '../helpers/httpTestHelpers.js';
 
 // App imported after env is configured in tests/env.setup.js
 
@@ -64,6 +65,23 @@ describe('Single Active Session - integration', () => {
 
     // New token should succeed
     await request.get('/api/v1/users/me').set('Authorization', `Bearer ${tokenB}`).expect(200);
+  });
+
+  it('keeps a newer session signed in when an old device logs out and revokes the active session when requested', async () => {
+    const password = 'Test@1234';
+    await User.create({ name: 'Vendor Session', email: 'vendor-session@example.com', mobile: '9000000014',
+      password: await hashPassword(password), role: 'VENDOR', status: 'ACTIVE' });
+    const login = async () => (await request.post('/api/v1/auth/login')
+      .send({ identifier: 'vendor-session@example.com', password }).expect(200)).body.data;
+    const old = await login();
+    const current = await login();
+    const currentHeaders = authenticatedHeaders(current);
+    await request.post('/api/v1/auth/logout').send({ refreshToken: old.refreshToken }).expect(200);
+    const sessions = (await request.get('/api/v1/auth/sessions').set(currentHeaders).expect(200)).body.data;
+    expect(sessions).toHaveLength(1);
+    await request.delete('/api/v1/auth/sessions/' + sessions[0]._id).set(currentHeaders).expect(200);
+    await request.get('/api/v1/users/me').set(currentHeaders).expect(401);
+    await request.post('/api/v1/auth/refresh-token').send({ refreshToken: current.refreshToken }).expect(401);
   });
 
   it('LOGOUT INVALIDATES SESSION', async () => {

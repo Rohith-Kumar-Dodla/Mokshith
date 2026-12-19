@@ -2,15 +2,17 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <link rel="icon" type="image/svg+xml" href="/vite.svg" />
+    <link rel="icon" type="image/svg+xml" href="{{brand.favicon}}" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>DailyDropp B2B Platform</title>
-    <meta name="description" content="DailyDropp B2B Platform – Smart wholesale commerce, inventory management, vendor operations, logistics and enterprise procurement." />
+    <title>{{brand.title}}</title>
+    <meta name="description" content="{{brand.description}}" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="{{brand.name}}" />
+    <meta property="og:title" content="{{brand.title}}" />
+    <meta property="og:description" content="{{brand.description}}" />
+    <meta property="og:url" content="https://dailydropp.com/" />
     <link rel="canonical" href="https://dailydropp.com/" />
-    <!-- Preconnect to backend for faster API handshake -->
     <link rel="preconnect" href="https://api.dailydropp.com" crossorigin />
-    <!-- Fallback favicon (kept existing) -->
-    <link rel="icon" href="/vite.svg" />
   </head>
   <body>
     <div id="root"></div>

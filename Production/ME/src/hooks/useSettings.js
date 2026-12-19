@@ -10,6 +10,10 @@ function mapProfileForm(user) {
   return {
     name: payload.name || '',
     email: payload.email || '',
+    role: payload.role || '',
+    createdAt: payload.createdAt,
+    status: payload.status || '',
+    isVerified: payload.isVerified,
     mobile: payload.mobile || payload.phone || '',
     companyName: payload.companyName || payload.businessName || '',
     businessName: payload.businessName || payload.companyName || '',
@@ -42,6 +46,7 @@ function mapSettingsForm(settings) {
       language: payload.preferences?.language || 'en',
       theme: payload.preferences?.theme || 'light',
       dashboardLayout: payload.preferences?.dashboardLayout || 'default',
+      dashboardRefreshSeconds: payload.preferences?.dashboardRefreshSeconds ?? 120,
     },
     businessDetails: payload.businessDetails || '',
   };
@@ -109,11 +114,11 @@ export function useSettings({ autoLoad = true } = {}) {
     if (autoLoad) loadAll();
   }, [autoLoad, loadAll]);
 
-  const saveProfile = useCallback(async (formData) => {
+  const saveProfile = useCallback(async (formData, { identityOnly = false, nameOnly = false } = {}) => {
     setSaving(true);
     clearMessages();
     try {
-      const response = await authService.updateProfile({
+      const response = await authService.updateProfile(nameOnly ? { name: formData.name } : identityOnly ? { name: formData.name, mobile: formData.mobile } : {
         name: formData.name || formData.ownerName,
         email: formData.email,
         mobile: formData.mobile,
@@ -143,11 +148,11 @@ export function useSettings({ autoLoad = true } = {}) {
     }
   }, [clearMessages]);
 
-  const uploadProfilePhoto = useCallback(async (file) => {
+  const uploadProfilePhoto = useCallback(async (file, onProgress) => {
     setSaving(true);
     clearMessages();
     try {
-      const response = await authService.uploadProfileImage(file);
+      const response = await authService.uploadProfileImage(file, onProgress);
       const updated = mapProfileForm(response?.data ?? response);
       setProfile(updated);
       setSuccess('Profile photo updated');
@@ -201,9 +206,11 @@ export function useSettings({ autoLoad = true } = {}) {
     try {
       await authService.logoutAllDevices();
       setSessions([]);
-      setSuccess('Logged out from all other devices');
+      setSuccess('Signed out of all devices.');
+      return true;
     } catch (logoutError) {
       setError(getUserFacingErrorMessage(logoutError, 'Failed to logout other devices'));
+      return false;
     } finally {
       setSaving(false);
     }
@@ -216,8 +223,10 @@ export function useSettings({ autoLoad = true } = {}) {
       await authService.revokeSession(tokenId);
       setSessions((prev) => prev.filter((s) => s.id !== tokenId));
       setSuccess('Session revoked');
+      return true;
     } catch (revokeError) {
       setError(getUserFacingErrorMessage(revokeError, 'Failed to revoke session'));
+      return false;
     } finally {
       setSaving(false);
     }

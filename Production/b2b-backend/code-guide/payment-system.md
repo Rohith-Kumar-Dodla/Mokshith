@@ -21,6 +21,15 @@
 
 ## Payment System Overview
 
+### Vendor web checkout
+
+- `POST /orders` accepts an optional `expectedTotalMinor` in paise. The order service compares it with the total it derives from current prices, promotions and GST, and returns `CHECKOUT_TOTAL_CHANGED` before order creation when they differ. The web client derives its idempotency key from the reviewed cart revision.
+- `POST /payments/create-order` requires an owned DailyDropp `orderId` and derives the amount from that order. The web checkout uses `POST /payments/initiate/:orderId`. The public key identifier sent with gateway details must match the frontend configuration.
+- The payment callback and raw-body webhook converge on the same captured-payment settlement path. `POST /payments/reconcile/:orderId` is an authenticated, CSRF-protected status check that looks at Razorpay payments for the stored provider order. A scheduled check uses the same settlement path. A timeout alone leaves payment pending.
+- When a verified capture cannot be fulfilled because its inventory reservation is unavailable, the order records an inventory review marker. Checkout recovery displays that review state and suppresses another payment action. Existing fulfilment and invoice triggers remain gated on settlement.
+- An order created from a cart stores its revision. COD clears that revision after confirmation. Online payment clears it after settlement. If the cart was edited during the attempt, the current cart is retained for review.
+- Before switching from Test to Live Mode, verify merchant activation, matching keys, webhook endpoint and secret, enabled methods and capture configuration. Validate HTTPS, an approved live transaction, refunds where authorized, and settlement reconciliation. Test Mode results cover only the configured test account.
+
 ### Architecture
 
 ```
@@ -44,7 +53,7 @@ Order Created → Payment Initiated → Razorpay Checkout → User Pays
 {
   orderId: ObjectId,              // Reference to order
   userId: ObjectId,               // User who paid
-  amount: Number,                 // Amount in paise (₹1 = 100 paise)
+  amount: Number,                 // Stored in INR; sent to Razorpay in paise
   currency: String,               // INR
   paymentStatus: String,          // PENDING | SUCCESS | FAILED
   razorpayOrderId: String,        // Razorpay order ID

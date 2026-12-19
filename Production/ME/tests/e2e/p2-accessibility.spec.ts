@@ -78,9 +78,9 @@ const widths = [320, 360, 390, 768, 1024, 1440, 1920];
 const routes = [
   { role: 'vendor', path: '/vendor/products', heading: 'Browse Products' },
   { role: 'vendor', path: '/vendor/cart', heading: 'Shopping Cart' },
-  { role: 'vendor', path: '/vendor/invoices', heading: 'Invoices & Billing' },
+  { role: 'vendor', path: '/vendor/invoices', heading: 'Invoices & billing' },
   { role: 'admin', path: '/admin/support', heading: 'Support' },
-  { role: 'super-admin', path: '/super-admin/dashboard', heading: 'Super Admin Dashboard' },
+  { role: 'super-admin', path: '/super-admin/dashboard', heading: 'Business Overview' },
   { role: 'super-admin', path: '/supplier-dashboard', heading: 'Supplier Dashboard' },
   { role: 'delivery', path: '/delivery/assigned-orders', heading: 'Assigned Deliveries' },
 ] as const;
@@ -94,7 +94,7 @@ for (const [index, width] of widths.entries()) {
   test(`public, sign-in and ${route.path} layout at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: width < 768 ? 844 : 960 });
     await page.goto('/');
-    await expect(page.getByRole('link', { name: 'Sign in on the web' })).toBeVisible();
+    await expect(page.getByRole('navigation', { name: 'Account and shopping' }).getByRole('link', { name: 'Sign in' })).toBeVisible();
     await assertDocumentWidth(page, width);
     await page.goto('/login');
     await expect(page.getByLabel('Mobile Number', { exact: true })).toBeVisible();
@@ -126,14 +126,16 @@ for (const [index, width] of widths.entries()) {
     expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(width);
     await assertDocumentWidth(page, width);
     if (route.path === '/vendor/invoices') {
-      const table = page.getByRole('table');
-      const row = table.getByRole('row').filter({ hasText: 'P2-LONG-INVOICE-REFERENCE-0001' });
-      await expect(row.getByRole('cell', { name: '₹1892.25', exact: true })).toBeVisible();
-      await expect(row.getByText('Paid', { exact: true })).toBeVisible();
-      const download = row.getByRole('button', { name: 'Download PDF', exact: true });
-      await download.focus();
+      const invoice = page.getByRole('article').filter({
+        has: page.getByRole('heading', { name: 'P2-LONG-INVOICE-REFERENCE-0001', exact: true }),
+      });
+      await expect(invoice.getByText('₹1,892.25', { exact: true })).toBeVisible();
+      await expect(invoice.getByText('Paid', { exact: true })).toBeVisible();
+      const download = invoice.getByRole('button', { name: 'Download PDF', exact: true });
+      await invoice.getByRole('link', { name: 'View invoice', exact: true }).focus();
+      await page.keyboard.press('Tab');
       await expect(download).toBeFocused();
-      await expect.poll(() => table.evaluate((element) => element.parentElement!.scrollLeft)).toBeGreaterThan(0);
+      await expect(download).toBeInViewport();
       await assertDocumentWidth(page, width);
     }
   });

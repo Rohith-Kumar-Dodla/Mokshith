@@ -1,71 +1,163 @@
-import { useCallback, useEffect, useState } from 'react';
-import { Bar, BarChart, CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
-import { FiRefreshCw } from 'react-icons/fi';
-import PageHeader from '../../components/superadmin/PageHeader';
+import { useCallback, useState } from 'react';
+import { Bar, BarChart, CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import DataTable from '../../components/superadmin/DataTable';
+import { readable } from '../../components/superadmin/ManagementView';
+import { inr, ListState, Summary, useOperationsResource } from '../../components/superadmin/OperationsView';
+import { FiRefreshCw } from 'react-icons/fi';
 import superAdminService from '../../services/superAdminService';
-import { getUserFacingErrorMessage } from '../../utils/apiResponse';
 
-const localDate = (date = new Date()) => date.toLocaleDateString('en-CA');
-const money = (value) => value == null ? 'Cost data unavailable' : new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' }).format(Number(value));
-const inputClass = 'min-h-[44px] rounded-lg border border-gray-300 px-3 py-2 text-sm';
+const presets = [[1, 'Today'], [7, 'Last 7 days'], [30, 'Last 30 days'], [90, 'Last 90 days'], [0, 'Custom range']];
+const tabs = ['Overview', 'Orders', 'Financials', 'Products', 'Vendors', 'Suppliers', 'Delivery', 'Returns'];
+const businessDate = (date) => date.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+const getPeriod = (days) => {
+  const now = Date.now();
+  return { startDate: businessDate(new Date(now - (days - 1) * 86400000)), endDate: businessDate(new Date(now)) };
+};
+const count = (rows = [], values, key = 'key') => rows.filter((row) => !values || values.includes(row[key])).reduce((sum, row) => sum + row.count, 0);
+const percent = (part, whole) => whole ? `${(100 * part / whole).toFixed(1)}%` : '—';
+const completedStatuses = ['DELIVERED', 'COMPLETED'];
+const pendingStatuses = ['CREATED', 'PENDING_PAYMENT', 'PENDING', 'CONFIRMED', 'PROCESSING', 'PACKED', 'READY_TO_DISPATCH'];
+const transitStatuses = ['SHIPPED', 'ASSIGNED', 'ACCEPTED', 'OUT_FOR_PICKUP', 'PICKED_UP', 'OUT_FOR_DELIVERY'];
+const statusColumns = [{ key: 'key', label: 'Status', render: readable }, { key: 'count', label: 'Records' }];
+const productColumns = [{ key: 'name', label: 'Product' }, { key: 'unitsSold', label: 'Units ordered' },
+  { key: 'orders', label: 'Orders' }, { key: 'revenue', label: 'Line value', render: inr }];
+const paymentColumns = [{ key: 'method', label: 'Method', render: readable }, { key: 'count', label: 'Records' }, { key: 'amount', label: 'Collected amount', render: inr }];
+
+function ReportTable({ title, rows, columns, empty = 'No records in this period.', description }) {
+  return <section className="sa-panel" aria-label={title}>
+    <div className="sa-section-heading p-4"><div><h2>{title}</h2>{description && <p className="text-sm text-slate-600">{description}</p>}</div></div>
+    {rows?.length ? <DataTable columns={columns} data={rows} variant="management" label={title} /> : <p className="sa-table-state">{empty}</p>}
+  </section>;
+}
+
+function ReportChart({ title, description, rows, value, category, columns, bar = false, monetary = false }) {
+  const format = monetary ? inr : (input) => Number(input).toLocaleString('en-IN');
+  const Chart = bar ? BarChart : LineChart;
+  return <section className="sa-panel" aria-label={title}>
+    <div className="p-4"><h2 className="font-semibold">{title}</h2><p className="text-sm text-slate-600">{description}</p></div>
+    {rows?.length ? <>
+      <div className="h-56 min-w-0 px-2 sm:px-4">
+        <ResponsiveContainer width="100%" height="100%">
+          <Chart data={rows} accessibilityLayer>
+            <CartesianGrid vertical={false} stroke="#e2e8f0" />
+            <XAxis dataKey={category} tick={{ fontSize: 10 }} minTickGap={20} tickFormatter={category === 'date' ? (date) => date.slice(5) : readable} />
+            <YAxis width={monetary ? 69 : 35} tick={{ fontSize: 10 }} allowDecimals={monetary} />
+            <Tooltip formatter={(input) => [format(input), title]} />
+            {bar ? <Bar dataKey={value} fill="#1d4ed8" radius={[4, 4, 0, 0]} />
+              : <Line dataKey={value} stroke="#1d4ed8" strokeWidth={2} dot={rows.length < 15} />}
+          </Chart>
+        </ResponsiveContainer>
+      </div>
+      <details className="border-t border-slate-200"><summary className="cursor-pointer p-4 text-sm font-semibold text-blue-800">View chart data</summary>
+        <DataTable columns={columns} data={rows} variant="management" label={title} />
+      </details>
+    </> : <p className="sa-table-state">No records in this period.</p>}
+  </section>;
+}
 
 export default function Analytics() {
-  const [startDate, setStartDate] = useState(localDate());
-  const [endDate, setEndDate] = useState(localDate());
-  const [data, setData] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
+  const [tab, setTab] = useState('Overview');
+  const [preset, setPreset] = useState(30);
+  const [period, setPeriod] = useState(() => getPeriod(30));
+  const [custom, setCustom] = useState(period);
+  const valid = Boolean(custom.startDate && custom.endDate && custom.startDate <= custom.endDate
+    && Date.parse(custom.endDate) - Date.parse(custom.startDate) <= 365 * 86400000);
   const load = useCallback(async () => {
-    setLoading(true); setError('');
-    try { const response = await superAdminService.getReportAnalysis({ startDate, endDate }); setData(response?.data ?? response); }
-    catch (loadError) { setError(getUserFacingErrorMessage(loadError, 'Failed to load report analysis')); }
-    finally { setLoading(false); }
-  }, [startDate, endDate]);
-  useEffect(() => { load(); }, [load]);
+    const response = await superAdminService.getReportAnalysis(period);
+    return { data: response?.data ?? response, updatedAt: new Date() };
+  }, [period]);
+  const resource = useOperationsResource(load, 'Unable to load reports.');
+  const { data, updatedAt } = resource.data || {};
+  const { sales = {}, facts = {}, salesTrend = [], orderStatuses = [], procurement = {} } = data || {};
+  const { collectionsByMethod, procurementStatuses, deliveryStatuses, returnsByStatus } = facts;
+  const completed = count(orderStatuses, completedStatuses, 'status');
+  const cancelled = count(orderStatuses, ['CANCELLED'], 'status');
+  const orderTrend = <ReportChart title="Order volume" description="Orders created per day in the selected period (IST)." rows={salesTrend}
+    category="date" value="orders" columns={[{ key: 'date', label: 'Date (IST)' }, { key: 'orders', label: 'Orders' }]} />;
 
-  const setPreset = (preset) => {
-    const now = new Date(), start = new Date(now);
-    if (preset === 'yesterday') { start.setDate(now.getDate() - 1); setStartDate(localDate(start)); setEndDate(localDate(start)); }
-    else if (preset === 'week') { start.setDate(now.getDate() - 6); setStartDate(localDate(start)); setEndDate(localDate(now)); }
-    else if (preset === 'month') { start.setDate(1); setStartDate(localDate(start)); setEndDate(localDate(now)); }
-    else { setStartDate(localDate(now)); setEndDate(localDate(now)); }
-  };
-
-  const sales = data?.sales || {}, payments = data?.payments || {}, procurement = data?.procurement || {}, financial = data?.financial || {};
-  const cards = [
-    ['Orders', sales.orders], ['Products Sold', sales.productsSold], ['Customers', sales.customersWithOrders], ['Customer Revenue', money(financial.revenue)],
-    ['Gross Sales', money(sales.grossSales)], ['Refunds', money(financial.refunds)], ['Discounts', money(sales.discounts)], ['Tax', money(sales.tax)],
-    ['Net Sales', money(sales.netSales)], ['Payments Received', money(payments.received)], ['Pending Payments', money(payments.pending)],
-    ['Supplier Procurement Spending', money(procurement.procurementCost)], ['Gross Margin', money(financial.grossMargin)], ['Cost Coverage', `${financial.costCoveragePercent ?? 0}%`],
-  ];
-  const productColumns = [
-    { key: 'name', label: 'Product' }, { key: 'unitsSold', label: 'Units Sold' }, { key: 'orders', label: 'Orders' },
-    { key: 'revenue', label: 'Revenue', render: money }, { key: 'discount', label: 'Discount', render: money },
-    { key: 'supplier', label: 'Supplier', render: (value) => value || 'Unallocated' },
-    { key: 'supplierCost', label: 'Supplier Cost', render: money }, { key: 'margin', label: 'Margin', render: money },
-  ];
-  const productTable = (title, rows) => <section className="overflow-x-auto rounded-xl border bg-white p-4"><h2 className="mb-4 font-semibold">{title}</h2>{rows?.length ? <DataTable columns={productColumns} data={rows} /> : <p className="text-sm text-gray-500">No product sales in this period.</p>}</section>;
-
-  return <div className="space-y-6">
-    <PageHeader title="Report Analysis" subtitle="Operational and financial analysis from authoritative records." actions={<button type="button" onClick={load} className="inline-flex min-h-[44px] items-center gap-2 rounded-lg border px-4"><FiRefreshCw /> Refresh</button>} />
-    {error && <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">{error}</div>}
-    <div className="flex flex-wrap items-end gap-3 rounded-xl border bg-white p-4">
-      <div className="flex flex-wrap gap-2">{[['today', 'Today'], ['yesterday', 'Yesterday'], ['week', 'This Week'], ['month', 'This Month']].map(([key, label]) => <button key={key} type="button" onClick={() => setPreset(key)} className="min-h-[44px] rounded-lg border px-3 text-sm">{label}</button>)}</div>
-      <label className="text-xs text-gray-500">From<input className={inputClass} type="date" value={startDate} onChange={(event) => setStartDate(event.target.value)} /></label>
-      <label className="text-xs text-gray-500">To<input className={inputClass} type="date" value={endDate} onChange={(event) => setEndDate(event.target.value)} /></label>
-      <p className="text-sm text-gray-600">Selected period: {startDate} to {endDate} (Asia/Kolkata)</p>
-    </div>
-    {loading ? <p className="text-sm text-gray-500">Loading report analysis…</p> : <>
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">{cards.map(([label, value]) => <div key={label} className="rounded-xl border bg-white p-4"><p className="text-xs text-gray-500">{label}</p><p className="mt-1 text-xl font-semibold">{value ?? 0}</p></div>)}</div>
-      {financial.isPartial && <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">Profit analysis is partial: authoritative supplier-cost coverage exists for {financial.ordersWithCost || 0} of {financial.totalOrders || 0} orders. Missing costs are not estimated.</div>}
-      <div className="grid gap-6 lg:grid-cols-2">
-        <section className="rounded-xl border bg-white p-4"><h2 className="mb-4 font-semibold">Daily revenue, supplier cost and profit/loss</h2>{data?.salesTrend?.length ? <ResponsiveContainer width="100%" height={280}><LineChart data={data.salesTrend}><CartesianGrid strokeDasharray="3 3" /><XAxis dataKey="date" /><YAxis /><Tooltip /><Legend /><Line dataKey="revenue" name="Revenue" stroke="#2563eb" /><Line dataKey="supplierCost" name="Supplier Cost" stroke="#f59e0b" /><Line dataKey="profitLoss" name="Profit/Loss" stroke="#10b981" /></LineChart></ResponsiveContainer> : <p className="text-sm text-gray-500">No sales in this period.</p>}</section>
-        <section className="rounded-xl border bg-white p-4"><h2 className="mb-4 font-semibold">Payment methods</h2>{data?.paymentMethods?.length ? <ResponsiveContainer width="100%" height={280}><BarChart data={data.paymentMethods}><CartesianGrid strokeDasharray="3 3" /><XAxis dataKey="method" /><YAxis /><Tooltip /><Bar dataKey="amount" fill="#2563eb" /><Bar dataKey="count" fill="#10b981" /></BarChart></ResponsiveContainer> : <p className="text-sm text-gray-500">No payments in this period.</p>}</section>
+  return <div className="sa-page">
+    <header className="sa-page-heading"><div><h1>Reports &amp; Analytics</h1><p>Understand your business performance and operational trends.</p></div>
+      <button className="sa-action" type="button" onClick={resource.refresh} disabled={resource.loading}><FiRefreshCw aria-hidden="true" /> Refresh</button></header>
+    <section className="sa-panel" aria-label="Reporting period">
+      <div className="sa-ops-toolbar">
+        <label>Reporting period<select value={preset} onChange={(event) => {
+          const days = Number(event.target.value);
+          setPreset(days);
+          if (days) { const next = getPeriod(days); setPeriod(next); setCustom(next); }
+        }}>{presets.map(([days, label]) => <option key={days} value={days}>{label}</option>)}</select></label>
+        {preset === 0 && <form className="flex flex-wrap items-end gap-2" onSubmit={(event) => { event.preventDefault(); if (valid) setPeriod(custom); }}>
+          <label>From<input type="date" required value={custom.startDate} onChange={(event) => setCustom({ ...custom, startDate: event.target.value })} /></label>
+          <label>To<input type="date" required value={custom.endDate} onChange={(event) => setCustom({ ...custom, endDate: event.target.value })} /></label>
+          <button className="sa-action" disabled={!valid} type="submit">Apply range</button>
+          {!valid && <p className="text-sm text-red-800">Select a valid range of up to 366 days.</p>}
+        </form>}
+        <div className="w-full text-xs text-slate-600">{period.startDate} to {period.endDate} (IST)
+          {updatedAt && <span> · Refreshed {updatedAt.toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit' })}</span>}</div>
       </div>
-      {productTable('Top selling products', data?.topSellingProducts)}
-      {productTable('Low selling products', data?.lowSellingProducts)}
-      <section className="rounded-xl border bg-white p-4"><h2 className="font-semibold">Supplier procurement</h2><p className="mt-3 text-sm">{procurement.allocations || 0} allocations · {procurement.quantitySourced || 0} units · {money(procurement.procurementCost)}</p><p className="mt-2 text-sm text-gray-500">Supplier payments: No authoritative supplier payment records exist. Payment execution remains deferred to V3.</p></section>
+    </section>
+    <nav className="sa-tabs" aria-label="Report sections">
+      {tabs.map((item) => <button type="button" key={item} aria-current={item === tab ? 'page' : undefined} onClick={() => setTab(item)}>{item}</button>)}
+    </nav>
+    {!data ? <div className="sa-panel"><ListState resource={resource} empty="No reports available." /></div> : <>
+      {tab === 'Overview' && <>
+        <Summary label="Business overview" items={[['Total orders', sales.orders], ['Customer collections', inr(facts.collections)],
+          ['Supplier payments', 'Unavailable', 'Supplier settlement ledger unavailable'], ['Active vendors', facts.activeVendors, 'Vendors with a delivered or completed order']]} />
+        {orderTrend}
+      </>}
+      {tab === 'Orders' && <>
+        <Summary label="Order metrics" items={[['Completed', completed], ['Cancelled', cancelled], ['Pending', count(orderStatuses, pendingStatuses, 'status')],
+          ['In delivery', count(orderStatuses, transitStatuses, 'status')], ['Completion rate', percent(completed, sales.orders), 'Completed or delivered ÷ orders created'],
+          ['Cancellation rate', percent(cancelled, sales.orders), 'Cancelled ÷ orders created'],
+          ['Average order value', sales.orders ? inr(sales.grossRevenue / sales.orders) : '—', 'Booked order totals ÷ orders created']]} />
+        {orderTrend}
+        <ReportTable title="Order status distribution" rows={orderStatuses.map((item) => ({ ...item, key: item.status }))} columns={statusColumns} />
+      </>}
+      {tab === 'Financials' && <>
+        <Summary label="Financial metrics" items={[['Customer collections', inr(facts.collections)], ['Pending payments', inr(facts.pending)],
+          ['Completed refunds', inr(facts.refunded)], ['Net collections after refunds', inr(facts.netCollections)],
+          ['Supplier payments', 'Unavailable'], ['Outstanding supplier obligations', 'Unavailable']]} />
+        <ReportChart title="Collections by payment method" description="INR from successful payment records and dated COD collections in the selected period."
+          rows={collectionsByMethod} value="amount" category="method" columns={paymentColumns} bar monetary />
+        <p className="text-sm text-slate-600">Payment and refund periods use record creation dates. COD uses the recorded collection date.</p>
+      </>}
+      {tab === 'Products' && <>
+        <ReportTable title="Top products by units ordered" description="Ranked by order-line quantity across orders placed in this period."
+          rows={data.topSellingProducts} columns={productColumns} />
+        <ReportTable title="Top products by order-line value" rows={data.products} columns={productColumns} />
+        <ReportTable title="Lowest ordered quantities" rows={data.lowSellingProducts} columns={productColumns} />
+      </>}
+      {tab === 'Vendors' && <>
+        <Summary label="Vendor metrics" items={[['New vendor registrations', facts.vendorRegistrations], ['Active vendors', facts.activeVendors],
+          ['Repeat purchasing vendors', facts.repeatVendors, 'Two or more delivered or completed orders placed in this period']]} />
+        <ReportTable title="Top purchasing vendors" rows={facts.topVendors}
+          columns={[{ key: 'name', label: 'Business' }, { key: 'orders', label: 'Completed orders' }, { key: 'amount', label: 'Order value', render: inr }]} />
+      </>}
+      {tab === 'Suppliers' && <>
+        <Summary label="Supplier metrics" items={[['Supplier requests', count(procurementStatuses)], ['Received at warehouse', count(procurementStatuses, ['RECEIVED_AT_WAREHOUSE'])],
+          ['Rejected requests', count(procurementStatuses, ['REJECTED'])], ['Outstanding requested units', facts.outstandingSupplierUnits, 'Open request quantities still to be received'],
+          ['Allocation cost snapshots', inr(procurement.procurementCost), 'Sourced quantities × allocation price']]} />
+        <ReportTable title="Supplier requests by current status" rows={procurementStatuses} columns={statusColumns} />
+        <p className="text-sm text-slate-600">Supplier payments and outstanding settlement balances require a supplier settlement ledger.</p>
+      </>}
+      {tab === 'Delivery' && <>
+        <Summary label="Delivery metrics" items={[['Completed shipments', count(deliveryStatuses, completedStatuses)],
+          ['Pending shipments', count(deliveryStatuses, ['PENDING', 'ASSIGNED', 'ACCEPTED', 'PICKED', 'OUT_FOR_PICKUP', 'PICKED_UP', 'OUT_FOR_DELIVERY'])],
+          ['Failed shipments', count(deliveryStatuses, ['FAILED', 'DELIVERY_FAILED'])],
+          ['Average time from shipment creation to delivery', facts.deliveryDuration ? `${Math.round(facts.deliveryDuration.minutes)} min` : '—',
+            facts.deliveryDuration ? `${facts.deliveryDuration.count} dated shipments` : 'Requires a delivery timestamp']]} />
+        <ReportTable title="Delivery status distribution" rows={deliveryStatuses} columns={statusColumns} />
+        <ReportTable title="Top delivery partners by completed shipments" rows={facts.partnerPerformance} columns={[
+          { key: 'name', label: 'Delivery partner' }, { key: 'delivered', label: 'Delivered or completed' }, { key: 'failed', label: 'Failed' },
+        ]} />
+      </>}
+      {tab === 'Returns' && <>
+        <Summary label="Return metrics" items={[['Return requests', count(returnsByStatus)], ['Approved requests', facts.approvedReturns],
+          ['Rejected requests', count(returnsByStatus, ['REJECTED'])],
+          ['Return request rate', percent(facts.returnCohort?.withReturn, facts.returnCohort?.delivered),
+            'Delivered orders placed in this period with at least one return request ÷ delivered orders placed in this period']]} />
+        <ReportTable title="Return reasons" rows={facts.returnReasons} columns={[{ key: 'key', label: 'Reason', render: readable }, { key: 'count', label: 'Requests' }]} />
+        <ReportTable title="Return resolutions and open requests" rows={returnsByStatus} columns={statusColumns} />
+      </>}
     </>}
   </div>;
 }

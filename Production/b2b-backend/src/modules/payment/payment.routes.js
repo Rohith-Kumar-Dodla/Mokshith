@@ -52,6 +52,9 @@ csrfProtected.post('/fail', paymentLimiter, protect, controller.failPayment);
 
 // 6. /initiate/:orderId
 csrfProtected.post('/initiate/:orderId', paymentLimiter, protect, controller.initiatePayment);
+csrfProtected.post('/reconcile/:orderId', paymentLimiter, protect,
+  validate(Joi.object({ params: Joi.object({ orderId: Joi.string().hex().length(24).required() }).required() })),
+  controller.reconcileOrderPayment);
 
 // 7. Refunds
 csrfProtected.post('/refund', paymentLimiter, protect, controller.createRefund);

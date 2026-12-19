@@ -1,13 +1,5 @@
-import PageHeader from '../../components/admin/PageHeader';
-import AdminOrderManagement from '../../components/admin/AdminOrderManagement';
+import Orders from '../SuperAdmin/Orders';
 
-const Orders = () => (
-  <AdminOrderManagement
-    PageHeader={PageHeader}
-    title="Orders"
-    subtitle="Monitor orders, payments and delivery operations"
-    deliveryAssignmentPath="/admin/delivery-assignment"
-  />
-);
-
-export default Orders;
+export default function AdminOrders() {
+  return <Orders workspace="/admin" />;
+}

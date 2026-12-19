@@ -7,6 +7,7 @@ export const getTransactions = asyncHandler(async (req, res) => successResponse(
 export const getReportAnalysis = asyncHandler(async (req, res) => successResponse(res, await operations.reportAnalysis(req.query)));
 export const getDocuments = asyncHandler(async (req, res) => successResponse(res, await operations.listDocuments(req.query)));
 export const uploadDocument = asyncHandler(async (req, res) => successResponse(res, await operations.createDocument(req.body, req.file, req.user?._id, req.ip), 'Document uploaded', 201));
+export const updateDocument = asyncHandler(async (req, res) => successResponse(res, await operations.updateDocument(req.params.id, req.body, req.file, req.user?._id, req.ip)));
 export const downloadDocument = asyncHandler(async (req, res) => {
   const result = await operations.getDocumentFile(req.params.id);
   if (!result.redirect) return sendPrivateFile(res, result.localPath, result.document.originalName);

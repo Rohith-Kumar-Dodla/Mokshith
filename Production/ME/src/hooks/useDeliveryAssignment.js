@@ -10,7 +10,7 @@ import {
 } from '../utils/adminDeliveryMapper';
 
 
-export function useDeliveryAssignment({ autoLoad = true } = {}) {
+export function useDeliveryAssignment({ autoLoad = true, receiving = false, orderId: directOrderId } = {}) {
   const [queue, setQueue] = useState([]);
   const [history, setHistory] = useState([]);
   const [partners, setPartners] = useState([]);
@@ -26,25 +26,28 @@ export function useDeliveryAssignment({ autoLoad = true } = {}) {
     setError(null);
 
     try {
-      const [queuePayload, historyPayload, partnersPayload, ordersPayload] = await Promise.all([
+      const [queuePayload, historyPayload, partnersPayload, ordersPayload, directOrderPayload] = await Promise.all([
         deliveryService.getDeliveryQueue(),
         deliveryService.getDeliveryHistory(),
         adminService.getUsers({ role: 'DELIVERY_PARTNER' }),
-        orderService.getAllOrders(),
+        receiving ? orderService.getAllOrders({ receiving: true }) : orderService.getAllOrders(),
+        directOrderId ? orderService.getOrderById(directOrderId).catch(() => null) : null,
       ]);
 
-      const mappedQueue = mapAdminDeliveryQueue(queuePayload);
-      const mappedHistory = mapAdminDeliveryHistory(historyPayload);
+      const mappedQueue = mapAdminDeliveryQueue(queuePayload).filter((item) => item.contextType !== 'RETURN_PICKUP');
+      const mappedHistory = mapAdminDeliveryHistory(historyPayload).filter((item) => item.contextType !== 'RETURN_PICKUP');
       const partnerUsers = partnersPayload?.data ?? partnersPayload;
       const users = Array.isArray(partnerUsers) ? partnerUsers : partnerUsers?.users || [];
       const mappedPartners = mapAdminDeliveryPartners(users, mappedQueue);
 
-      setQueue(mappedQueue);
+      const orderList = ordersPayload?.data ?? ordersPayload;
+      const listed = Array.isArray(orderList) ? orderList : orderList?.orders || [];
+      const directOrder = directOrderPayload?.data ?? directOrderPayload;
+      const orders = directOrder ? [directOrder, ...listed.filter((order) => String(order._id || order.id) !== directOrderId)] : listed;
+      const orderById = new Map(orders.map((order) => [String(order._id || order.id), order]));
+      setQueue(mappedQueue.map((item) => ({ ...item, receiving: orderById.get(String(item.orderId))?.receiving })));
       setHistory(mappedHistory);
       setPartners(mappedPartners);
-
-      const orderList = ordersPayload?.data ?? ordersPayload;
-      const orders = Array.isArray(orderList) ? orderList : orderList?.orders || [];
       const assignedOrderIds = new Set(
         mappedQueue.map((item) => String(item.orderId)).filter(Boolean)
       );
@@ -65,8 +68,11 @@ export function useDeliveryAssignment({ autoLoad = true } = {}) {
             items: order.items?.length || 0,
             amount: Number(order.totalAmount || 0),
             status: order.status,
+            paymentMethod: order.paymentMethod,
+            paymentStatus: order.paymentStatus,
             date: order.createdAt,
             needsShipment: true,
+            receiving: order.receiving,
           }))
       );
     } catch (loadError) {
@@ -76,7 +82,7 @@ export function useDeliveryAssignment({ autoLoad = true } = {}) {
         setLoading(false);
       }
     }
-  }, []);
+  }, [receiving, directOrderId]);
 
   useEffect(() => {
     if (autoLoad) {
@@ -85,7 +91,7 @@ export function useDeliveryAssignment({ autoLoad = true } = {}) {
   }, [autoLoad, refreshAll]);
 
   const unassignedItems = useMemo(() => {
-    const fromQueue = queue.filter((item) => !item.deliveryPartnerId);
+    const fromQueue = queue.filter((item) => !item.deliveryPartnerId && !['CANCELLED', 'FAILED', 'DELIVERED', 'COMPLETED', 'RETURNED', 'REFUNDED'].includes(item.orderStatus));
     // Prefer rejected assignments at the top of unassigned list
     const sorted = [...fromQueue].sort((a, b) => Number(b.isRejectedAssignment) - Number(a.isRejectedAssignment));
     return [...sorted.filter((item) => !item.needsShipment), ...pendingOrders];
@@ -146,10 +152,10 @@ export function useDeliveryAssignment({ autoLoad = true } = {}) {
   );
 
   const sendOffer = useCallback(
-    async (item, partnerId, deliveryAmount, forceReassign = false) => {
+    async (item, partnerId, deliveryAmount, forceReassign = false, reassignmentReason, operationKey) => {
       setActionLoading(true);
       setError(null);
-      const requestId = `delivery-offer-${item.id || item.orderId}-${partnerId}-${Date.now()}`;
+      const requestId = operationKey || crypto.randomUUID();
       try {
         let shipmentId = item.id;
         if (item.needsShipment) {
@@ -162,6 +168,7 @@ export function useDeliveryAssignment({ autoLoad = true } = {}) {
           deliveryPartnerId: partnerId,
           deliveryAmount: deliveryAmount === '' || deliveryAmount === undefined ? undefined : Number(deliveryAmount),
           forceReassign,
+          reassignmentReason: reassignmentReason || undefined,
         }, requestId);
         await refreshAll({ silent: true });
       } catch (actionError) {

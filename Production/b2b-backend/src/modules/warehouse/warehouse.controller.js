@@ -3,7 +3,7 @@ import * as service from './warehouse.service.js';
 import { successResponse } from '../../utils/responseHandler.js';
 
 export const createWarehouse = asyncHandler(async (req, res) => {
-  const data = await service.createWarehouse(req.body);
+  const data = await service.createWarehouse(req.body, req.user?._id, req.ip, req.user?.role);
   successResponse(res, data, 'Warehouse created');
 });
 
@@ -13,7 +13,7 @@ export const getWarehouses = asyncHandler(async (req, res) => {
 });
 
 export const updateWarehouse = asyncHandler(async (req, res) => {
-  const data = await service.updateWarehouse(req.params.id, req.body);
+  const data = await service.updateWarehouse(req.params.id, req.body, req.user?._id, req.ip, req.user?.role);
   successResponse(res, data, 'Warehouse updated');
 });
 

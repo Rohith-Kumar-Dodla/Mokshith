@@ -1,6 +1,7 @@
 import * as repo from './shipment.repository.js';
 import Order from '../order/order.model.js';
 import AppError from '../../errors/AppError.js';
+import { assertInventoryClearedForFulfilment } from '../order/order.workflow.js';
 
 const VALID_STATUS = ['CREATED', 'IN_TRANSIT', 'DELIVERED'];
 
@@ -8,6 +9,7 @@ export const createShipment = async (orderId, warehouseId) => {
   const order = await Order.findById(orderId);
 
   if (!order) throw new AppError('Order not found', 404);
+  assertInventoryClearedForFulfilment(order);
 
   // 🔥 Prevent duplicate shipment
   const existing = await repo.findByOrderId(orderId);

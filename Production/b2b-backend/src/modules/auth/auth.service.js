@@ -24,7 +24,7 @@ import RefreshToken, { digestRefreshToken } from '../../models/RefreshToken.mode
 import PasswordResetToken from '../../models/PasswordResetToken.model.js';
 import crypto from 'crypto';
 import { logger } from '../../config/logger.js';
-import { sendEmail } from '../../services/email.service.js';
+import { isEmailDeliveryConfigured, sendEmail } from '../../services/email.service.js';
 import {
   assertDatabaseReady,
   isDatabaseConnectionError,
@@ -34,7 +34,13 @@ import {
   syncLegacyAddressFromVendorAddress,
 } from '../../utils/vendorAddress.utils.js';
 import { geocodeAddress } from '../../services/geocoding.service.js';
+import { sendNotification } from '../notification/notification.service.js';
 import { publishSuperAdminEvent } from '../notification/businessNotification.service.js';
+import { vendorApplicationDetails } from './vendorApplication.js';
+
+const duplicateRegistration = () => new AppError(
+  'We could not submit an application with these details. If you already applied, sign in to check your status.', 400, 'APPLICATION_NOT_SUBMITTED',
+);
 
 export const register = async (data, req = {}) => {
   const { email, mobile, password } = data;
@@ -52,15 +58,14 @@ export const register = async (data, req = {}) => {
   const existingMobile = mobile ? await findUserByEmailOrMobile(mobile) : null;
 
   if (existingEmail || existingMobile) {
-    const field = existingEmail ? 'Email' : 'Mobile number';
-    throw new AppError(`${field} already registered`, 400);
+    throw duplicateRegistration();
   }
 
   const normalizedGst = data.gstNumber?.trim()?.toUpperCase() || '';
   if (normalizedGst) {
     const existingGst = await User.findOne({ gstNumber: normalizedGst, isDeleted: { $ne: true } });
     if (existingGst) {
-      throw new AppError('GST number already registered', 400);
+      throw duplicateRegistration();
     }
   }
 
@@ -104,6 +109,9 @@ export const register = async (data, req = {}) => {
     address: legacyAddress,
     lastPasswordChange: new Date(),
     passwordHistory: [{ hash: hashedPassword, changedAt: new Date() }],
+  }).catch(error => {
+    if (error.code === 11000) throw duplicateRegistration();
+    throw error;
   });
 
   // Create default credit account
@@ -114,7 +122,7 @@ export const register = async (data, req = {}) => {
   }
 
   logger.info('User registered', { userId: user._id, role: user.role });
-  await publishSuperAdminEvent('USER_REGISTERED', { entityType: 'USER', entityId: user._id, businessKey: 'registered', message: `${user.businessName || user.name} submitted a new vendor registration.` });
+  await publishSuperAdminEvent('USER_REGISTERED', { entityType: 'USER', entityId: user._id, businessKey: 'registered', message: `${user.businessName || user.name} submitted a new vendor registration.` }).catch(() => {});
 
   return sanitizeUser(user);
 };
@@ -150,7 +158,7 @@ export const loginWithPassword = async ({ mobile, identifier, password }, req = 
     throw lookupError;
   }
 
-  if (!user) {
+  if (!user || user.isDeleted) {
     await fraudDetection.trackLoginAttempt(loginIdentifier, ip, false);
     throw new AppError('Invalid credentials', 401, 'INVALID_CREDENTIALS');
   }
@@ -176,7 +184,9 @@ export const loginWithPassword = async ({ mobile, identifier, password }, req = 
       code = 'ACCOUNT_REJECTED';
     }
 
-    throw new AppError(message, 403, code);
+    const failure = new AppError(message, 403, code);
+    if (user.role === ROLES.VENDOR && !user.isDeleted) failure.application = vendorApplicationDetails(user);
+    throw failure;
   }
 
   // Track successful login
@@ -300,8 +310,8 @@ export const refreshAuthToken = async (token, req = {}) => {
     throw userLookupError;
   }
 
-  if (!user) {
-    logger.warn('Refresh token references missing user', { userId: refreshTokenDoc.userId, ip });
+  if (!user || user.isDeleted) {
+    logger.warn('Refresh token references an unavailable user', { userId: refreshTokenDoc.userId, ip });
     throw new AppError('User not found', 401);
   }
 
@@ -457,6 +467,7 @@ export const verify2FASetup = async (userId, code) => {
   });
 
   logger.info('2FA enabled', { userId: user._id });
+  await notifyPrivilegedSecurityChange(user, 'Two-factor authentication was enabled on a privileged account.');
 
   return { success: true };
 };
@@ -486,6 +497,7 @@ export const disable2FA = async (userId, password) => {
   });
 
   logger.warn('2FA disabled', { userId: user._id });
+  await notifyPrivilegedSecurityChange(user, 'Two-factor authentication was disabled on a privileged account.');
 
   return { success: true };
 };
@@ -555,6 +567,7 @@ export const changePassword = async (userId, oldPassword, newPassword) => {
   await updateUser(user._id, {
     password: hashedPassword,
     lastPasswordChange: new Date(),
+    activeSessionId: null,
     passwordHistory
   });
 
@@ -562,9 +575,22 @@ export const changePassword = async (userId, oldPassword, newPassword) => {
   await RefreshToken.revokeAllUserTokens(user._id, 'password_change');
 
   logger.info('Password changed', { userId: user._id });
+  await notifyPrivilegedSecurityChange(user, 'A privileged account password changed.');
+  if (user.role === ROLES.ADMIN) {
+    await sendNotification({ force: true, userId: user._id, type: 'SYSTEM', category: 'SYSTEM',
+      eventType: 'ADMIN_PASSWORD_CHANGED', title: 'Password changed', message: 'Your password changed. Sign in again to continue.',
+      actionUrl: '/admin/settings?tab=security', eventKey: 'password-changed:' + Date.now(),
+    }).catch(() => {});
+  }
 
   return { success: true, message: 'Password changed successfully. Please log in again' };
 };
+
+function notifyPrivilegedSecurityChange(user, message) {
+  if (![ROLES.ADMIN, ROLES.SUPER_ADMIN].includes(user.role)) return;
+  return publishSuperAdminEvent('PRIVILEGED_SECURITY_CHANGED', { entityType: 'USER', entityId: user._id,
+    actorId: user._id, businessKey: `${message}:${Date.now()}`, message });
+}
 
 /**
  * Logout - revoke refresh token
@@ -580,7 +606,8 @@ export const logout = async (refreshToken) => {
     await tokenDoc.revoke('user', 'manual_logout');
     // Clear activeSessionId for the user to invalidate sessions
     try {
-      await updateUser(tokenDoc.userId, { activeSessionId: null });
+      await User.updateOne({ _id: tokenDoc.userId, activeSessionId: tokenDoc.sessionId ?? null },
+        { $set: { activeSessionId: null } });
     } catch {
       logger.warn('Failed to clear activeSessionId on logout', { userId: tokenDoc.userId });
     }
@@ -595,6 +622,8 @@ export const logout = async (refreshToken) => {
  */
 export const logoutAll = async (userId) => {
   await RefreshToken.revokeAllUserTokens(userId, 'logout_all');
+  const user = await updateUser(userId, { activeSessionId: null });
+  if (user) await notifyPrivilegedSecurityChange(user, 'A privileged account revoked all sessions.');
   logger.info('User logged out from all devices', { userId });
   return { success: true };
 };
@@ -602,8 +631,8 @@ export const logoutAll = async (userId) => {
 /**
  * Get active sessions
  */
-export const getActiveSessions = async (userId) => {
-  return await RefreshToken.getActiveUserTokens(userId);
+export const getActiveSessions = async (userId, sessionId) => {
+  return await RefreshToken.getActiveUserTokens(userId, sessionId);
 };
 
 /**
@@ -616,7 +645,11 @@ export const revokeSession = async (userId, tokenId) => {
     throw new AppError('Session not found', 404);
   }
 
-  await token.revoke('user', 'manual_revocation');
+  if (token.sessionId) {
+    await User.updateOne({ _id: userId, activeSessionId: token.sessionId }, { $set: { activeSessionId: null } });
+  }
+  if (token.family) await RefreshToken.revokeFamily(token.family, 'manual_revocation');
+  else await token.revoke('user', 'manual_revocation');
 
   return { success: true };
 };
@@ -638,9 +671,10 @@ const sanitizeUser = (user) => {
 const RESET_TOKEN_TTL_MS = 60 * 60 * 1000;
 
 export const requestPasswordReset = async (identifier) => {
+  if (!isEmailDeliveryConfigured()) throw new AppError('Password recovery by email is temporarily unavailable. Contact support for help.', 503, 'RECOVERY_UNAVAILABLE');
   const user = await findUserByEmailOrMobile(identifier);
 
-  if (!user) {
+  if (!user || user.isDeleted) {
     return { message: 'If an account exists, a reset link has been sent' };
   }
 
@@ -659,7 +693,7 @@ export const requestPasswordReset = async (identifier) => {
 
   await sendEmail({
     to: user.email,
-    subject: 'Reset your Mokshith Enterprises password',
+    subject: 'Reset your DailyDropp password',
     message: `Use this link to reset your password (valid for 1 hour): ${resetUrl}`,
   });
 
@@ -667,7 +701,6 @@ export const requestPasswordReset = async (identifier) => {
 
   return {
     message: 'If an account exists, a reset link has been sent',
-    ...(process.env.NODE_ENV === 'development' ? { resetUrl } : {}),
   };
 };
 

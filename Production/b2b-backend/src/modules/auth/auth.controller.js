@@ -12,6 +12,7 @@ import {
   logSecurityEvent
 } from '../../middlewares/securityAudit.middleware.js';
 import { getCsrfToken } from '../../middlewares/csrf.middleware.js';
+import { vendorApplicationDetails } from './vendorApplication.js';
 
 export const register = asyncHandler(async (req, res) => {
   const user = await authService.register(req.body, req);
@@ -26,7 +27,7 @@ export const register = asyncHandler(async (req, res) => {
     details: `User registered: ${user.email}`,
     ip: req.ip,
     severity: 'INFO'
-  });
+  }).catch(error => logger.warn('Registration audit write failed', { error: error.message }));
 
   trackAuthAttempt(user._id, true, req);
 
@@ -34,6 +35,7 @@ export const register = asyncHandler(async (req, res) => {
 
   successResponse(res, {
     user,
+    application: vendorApplicationDetails(user),
     csrfToken,
   }, 'User registered successfully', 201);
 });
@@ -101,6 +103,12 @@ export const login = asyncHandler(async (req, res) => {
     });
 
     trackAuthAttempt(null, false, req);
+    if (error.application) {
+      res.set('Cache-Control', 'no-store');
+      return res.status(error.statusCode).json({
+        success: false, message: error.message, error: { code: error.code }, data: { application: error.application },
+      });
+    }
     throw error;
   }
 });
@@ -334,7 +342,7 @@ export const getCsrfTokenHandler = asyncHandler(async (req, res) => {
 export const getActiveSessions = asyncHandler(async (req, res) => {
   const userId = req.user._id;
 
-  const sessions = await authService.getActiveSessions(userId);
+  const sessions = await authService.getActiveSessions(userId, req.user.activeSessionId ?? null);
 
   successResponse(res, sessions, 'Active sessions retrieved');
 });

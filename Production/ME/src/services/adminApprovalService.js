@@ -16,8 +16,9 @@ const adminApprovalService = {
     return response.data;
   },
 
-  reject: async (id) => {
-    const response = await api.patch(`/admin-approvals/${id}/reject`);
+  reject: async (id, rejectionReason) => {
+    const endpoint = `/admin-approvals/${id}/reject`;
+    const response = rejectionReason ? await api.patch(endpoint, { rejectionReason }) : await api.patch(endpoint);
     return response.data;
   },
 };

@@ -1,8 +1,8 @@
 import api from './api';
 
 const paymentService = {
-  createRazorpayOrder: async (amount) => {
-    const response = await api.post('/payments/create-order', { amount });
+  createRazorpayOrder: async (orderId) => {
+    const response = await api.post('/payments/create-order', { orderId });
     return response.data;
   },
 
@@ -13,6 +13,11 @@ const paymentService = {
 
   verifyPayment: async (payload) => {
     const response = await api.post('/payments/verify', payload);
+    return response.data;
+  },
+
+  reconcilePayment: async (orderId) => {
+    const response = await api.post(`/payments/reconcile/${orderId}`);
     return response.data;
   },
 

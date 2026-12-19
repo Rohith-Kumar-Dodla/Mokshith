@@ -3,13 +3,20 @@ import api from './api';
 const unwrap = (response) => response?.data ?? response;
 
 const superAdminService = {
+  getHealth: async ({ signal } = {}) => {
+    const response = await api.get('/super-admin/monitoring', { signal, timeout: 8000 });
+    return response.data?.data ?? response.data;
+  },
   getDeleteRequests: async (params = {}) => unwrap(await api.get('/delete-requests', { params })),
+  getDeleteRequest: async (id) => unwrap(await api.get(`/delete-requests/${id}`)),
+  createDeleteRequest: async (data) => unwrap(await api.post('/delete-requests', data)),
   approveDeleteRequest: async (id) => unwrap(await api.patch(`/delete-requests/${id}/approve`)),
   rejectDeleteRequest: async (id, rejectionReason) => unwrap(await api.patch(`/delete-requests/${id}/reject`, { rejectionReason })),
   getTransactions: async (params = {}) => unwrap(await api.get('/super-admin/transactions', { params })),
   getReportAnalysis: async (params = {}) => unwrap(await api.get('/super-admin/report-analysis', { params })),
   getCompanyDocuments: async (params = {}) => unwrap(await api.get('/super-admin/company-documents', { params })),
   uploadCompanyDocument: async (formData) => unwrap(await api.post('/super-admin/company-documents', formData, { headers: { 'Content-Type': 'multipart/form-data' } })),
+  updateCompanyDocument: async (id, formData) => unwrap(await api.patch(`/super-admin/company-documents/${id}`, formData, { headers: { 'Content-Type': 'multipart/form-data' } })),
   downloadCompanyDocument: async (id) => api.get(`/super-admin/company-documents/${id}/file`, { responseType: 'blob' }),
   archiveCompanyDocument: async (id) => unwrap(await api.delete(`/super-admin/company-documents/${id}`)),
   getInternalStaff: async (params = {}) => unwrap(await api.get('/super-admin/internal-staff', { params })),
@@ -97,6 +104,7 @@ const superAdminService = {
     const response = await api.post('/super-admin/config', payload);
     return unwrap(response);
   },
+  updatePlatformConfig: async (payload) => unwrap(await api.patch('/super-admin/config/platform', payload)),
 
   getSuppliers: async (params = {}) => {
     const response = await api.get('/super-admin/suppliers', { params });

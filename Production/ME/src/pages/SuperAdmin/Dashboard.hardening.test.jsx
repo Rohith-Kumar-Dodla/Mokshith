@@ -5,6 +5,7 @@ import Dashboard from './Dashboard';
 import Platform from './Platform';
 import FilterDropdown from '../../components/superadmin/FilterDropdown';
 import superAdminService from '../../services/superAdminService';
+import orderService from '../../services/orderService';
 
 vi.mock('../../services/superAdminService', () => ({
   default: {
@@ -12,8 +13,11 @@ vi.mock('../../services/superAdminService', () => ({
     getMetrics: vi.fn(),
     getAuditLogs: vi.fn(),
     getSupplierAllocationMetrics: vi.fn(),
+    getHealth: vi.fn(),
   },
 }));
+
+vi.mock('../../services/orderService', () => ({ default: { getAllOrders: vi.fn() } }));
 
 vi.mock('../../hooks/useViewport', () => ({
   default: () => ({ isMobile: false, isTablet: false, isDesktop: true }),
@@ -44,7 +48,12 @@ describe('Super Admin production hardening', () => {
       },
     });
     superAdminService.getAuditLogs.mockResolvedValue({ data: [] });
-    superAdminService.getSupplierAllocationMetrics.mockResolvedValue({ data: {} });
+    superAdminService.getSupplierAllocationMetrics.mockResolvedValue({ data: { pendingAllocation: 0 } });
+    orderService.getAllOrders.mockResolvedValue({ data: { orders: [] } });
+    superAdminService.getHealth.mockResolvedValue({
+      status: 'degraded', uptime: 7200, timestamp: '2026-01-01T00:00:00.000Z',
+      checks: { database: { status: 'healthy', latencyMs: 9 }, redis: { status: 'degraded' } },
+    });
   });
 
   it('dashboard KPI cards link to role-specific user management tabs', async () => {
@@ -55,17 +64,17 @@ describe('Super Admin production hardening', () => {
     );
 
     await waitFor(() => {
-      expect(screen.getByRole('link', { name: /View Total Admins/i })).toHaveAttribute(
+      expect(screen.getByRole('link', { name: 'Admins' })).toHaveAttribute(
         'href',
         '/super-admin/user-management?tab=admins'
       );
     });
 
-    expect(screen.getByRole('link', { name: /View Total Vendors/i })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: 'Total Vendors' })).toHaveAttribute(
       'href',
       '/super-admin/user-management?tab=vendors'
     );
-    expect(screen.getByRole('link', { name: /View Delivery Partners/i })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: 'Delivery partners' })).toHaveAttribute(
       'href',
       '/super-admin/user-management?tab=delivery'
     );
@@ -80,8 +89,7 @@ describe('Super Admin production hardening', () => {
 
     const entry = await screen.findByRole('link', { name: /Supplier Dashboard/i });
     expect(entry).toHaveAttribute('href', '/supplier-dashboard');
-    expect(entry).not.toHaveTextContent('Coming Soon');
-    expect(entry).toHaveTextContent('Manage suppliers, categories, products and supplier pricing.');
+    expect(entry).toHaveTextContent('Open Supplier Dashboard');
   });
 
   it('dashboard shows API error state', async () => {
@@ -98,23 +106,32 @@ describe('Super Admin production hardening', () => {
     });
   });
 
-  it('platform monitoring keeps cosmetic health tiles non-clickable except orders today', async () => {
+  it('uses technical health and includes existing measured service latency', async () => {
     render(
       <MemoryRouter>
         <Platform />
       </MemoryRouter>
     );
 
-    await waitFor(() => {
-      expect(screen.getByRole('link', { name: /View Total Vendors/i })).toBeInTheDocument();
-    });
+    expect(await screen.findByText('9 ms')).toBeInTheDocument();
+    expect(screen.getAllByText('Degraded')).toHaveLength(2);
+    expect(screen.getByText('2h 0m')).toBeInTheDocument();
+    expect(screen.queryByText('Total Vendors')).not.toBeInTheDocument();
+  });
 
-    expect(screen.getByText('Server Uptime').closest('a')).toBeNull();
-    expect(screen.getByText('System Status').closest('a')).toBeNull();
-    expect(screen.getByRole('link', { name: /View Orders Today/i })).toHaveAttribute(
-      'href',
-      '/super-admin/orders'
-    );
+  it('shows an initial monitoring failure and preserves the last successful refresh', async () => {
+    superAdminService.getHealth.mockRejectedValueOnce(new Error('endpoint timed out'));
+    render(<Platform />);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Monitoring data is currently unavailable');
+    expect(screen.getByText('Monitoring unavailable')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+    expect(await screen.findByText('9 ms')).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    superAdminService.getHealth.mockRejectedValueOnce(new Error('endpoint timed out'));
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Showing the last successful check');
+    expect(screen.getByText('Stale')).toBeInTheDocument();
+    expect(screen.getByText('9 ms')).toBeInTheDocument();
   });
 
   it('FilterDropdown applies, indicates active filter, and clears', () => {

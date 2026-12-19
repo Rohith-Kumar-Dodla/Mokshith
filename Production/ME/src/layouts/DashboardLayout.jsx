@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Outlet, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
+import brand from '../brand.json';
 import { FaBars, FaTimes, FaUserCircle, FaSignOutAlt, FaHome, FaBox, FaUsers, FaTruck, FaChartBar, FaCog } from 'react-icons/fa';
 
 const DashboardLayout = ({ role }) => {
@@ -72,7 +73,7 @@ const DashboardLayout = ({ role }) => {
               <div className="w-8 h-8 bg-secondary rounded-lg flex items-center justify-center">
                 <span className="text-white font-bold">M</span>
               </div>
-              <span className="text-xl font-bold">Mokshith B2B</span>
+              <span className="text-xl font-bold">{brand.name}</span>
             </div>
           </div>
 

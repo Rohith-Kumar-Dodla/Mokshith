@@ -125,12 +125,17 @@ export function mapBackendOrderItem(item) {
   const unitPrice = Number(item.finalPrice ?? item.price ?? 0);
   const productName =
     item.name ||
-    item.productId?.name ||
-    (typeof item.productId === 'object' ? item.productId.name : 'Product');
+    item.productId?.name || 'Product';
 
   return {
+    id: item._id || item.id,
     productId: item.productId?._id || item.productId || null,
     productName,
+    unit: item.unit,
+    packSize: item.packSize,
+    discountAmount: Number(item.discountAmount ?? 0),
+    bulkDiscountAmount: Number(item.bulkDiscountAmount ?? 0),
+    image: item.productId?.imageUrl || item.productId?.image || item.productId?.images?.[0] || null,
     quantity,
     unitPrice,
     subtotal: unitPrice * quantity,

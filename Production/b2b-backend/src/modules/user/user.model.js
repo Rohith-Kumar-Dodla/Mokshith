@@ -59,6 +59,7 @@ const userSchema = new mongoose.Schema(
       default: false,
       index: true,
     },
+    vendorRejectionReason: { type: String, maxlength: 500 },
 
     isVerified: {
       type: Boolean,

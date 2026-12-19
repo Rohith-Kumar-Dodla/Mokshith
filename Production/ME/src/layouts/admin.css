@@ -1,0 +1,164 @@
+.dd-inbox-popover { width: min(390px,calc(100vw - 16px)); overflow: hidden }
+.dd-inbox-popover > ul { max-height: min(56dvh,440px); overflow: auto; overscroll-behavior: contain }
+.dd-inbox-heading,.dd-inbox-footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 13px 15px }
+.dd-inbox-heading { border-bottom: 1px solid var(--dd-line) }
+.dd-inbox-heading h2 { font-size: 1rem; font-weight: 750 }
+.dd-inbox-heading p,.dd-inbox-message { color: var(--dd-muted) }
+.dd-inbox-message { padding: 14px }
+.dd-inbox-footer { border-top: 1px solid var(--dd-line); color: var(--dd-hover); font-weight: 650 }
+.dd-inbox-footer:hover { background: #eff6ff }
+.dd-notice { padding: 15px; display: flex; align-items: start; gap: 12px; border-bottom: 1px solid var(--dd-line); border-left: 3px solid transparent }
+.dd-notice:last-child { border-bottom: 0 }
+.dd-notice[data-unread=true] { background: #eff6ff; border-left-color: var(--dd-primary) }
+.dd-notice-icon,.dd-tile-icon { display: grid; place-items: center; flex: none; width: 37px; height: 37px; border-radius: 10px; background: var(--dd-tint,#e8efff); color: var(--dd-accent,#1d4ed8) }
+.dd-notice-icon[data-category=SUPPLIER],.dd-tone[data-tone=purple] { --dd-accent: #6d28d9; --dd-tint: #f0e9ff }
+.dd-notice-icon[data-category=LOGISTICS],.dd-tone[data-tone=cyan] { --dd-accent: #0e7490; --dd-tint: #e0f7fb }
+.dd-notice-icon[data-category=PAYMENT],.dd-tone[data-tone=green] { --dd-accent: #047857; --dd-tint: #e4f7ee }
+.dd-tone[data-tone=indigo] { --dd-accent: #4f46e5; --dd-tint: #ecebff }
+.dd-tone[data-tone=amber] { --dd-accent: #92400e; --dd-tint: #fef3c7 }
+.dd-tone[data-tone=red] { --dd-accent: #b91c1c; --dd-tint: #fee2e2 }
+.dd-notice-body { min-width: 0; flex: 1 }
+.dd-notice h3 { font-weight: 700 }
+.dd-notice p { overflow-wrap: anywhere; margin-block: 4px 6px; color: var(--dd-muted); font-size: .83rem }
+.dd-notice-meta,.dd-notice-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 12px; color: var(--dd-muted); font-size: .73rem }
+.dd-notice-meta span:first-of-type { text-transform: capitalize }
+.dd-notice-actions .sa-link { min-height: 36px; justify-content: start }
+.dd-admin .sa-table :is(td,th) { min-width: 0 }
+.dd-admin .sa-table td > div { max-width: 100%; overflow-wrap: anywhere }
+.dd-admin .sa-ops-toolbar input[type=date] { max-width: 100%; min-width: 0 }
+.dd-admin .sa-metric { padding: 15px; border-top: 2px solid #b9cdfa }
+.dd-admin .sa-metric strong { font-size: clamp(1.35rem,2.2vw,1.9rem) }
+.dd-admin .sa-ops-toolbar { padding: 13px 15px; align-items: end; gap: 10px }
+.dd-admin .sa-pagination { border-top: 1px solid var(--dd-line); padding: 10px 14px }
+.dd-admin .sa-status { border-radius: 999px }
+.dd-admin .dd-dialog-top { position: sticky; top: 0; z-index: 1; background: white; border-color: var(--dd-line) }
+.dd-admin .dd-dialog[data-size=xl],.dd-admin .dd-dialog[data-presentation=drawer] { margin-left: auto; height: 100dvh; max-height: 100dvh; max-width: min(760px,100%); border-radius: 14px 0 0 14px }
+.dd-admin .dd-dialog-wrap:has(.dd-dialog[data-size=xl],.dd-dialog[data-presentation=drawer]) { padding: 0 }
+.dd-admin .dd-dialog-wrap > [aria-hidden=true] { background: rgb(15 23 42 / .47) }
+.dd-admin .dd-dialog :is(input,select,textarea) { max-width: 100% }
+.dd-admin .dd-dialog section { min-width: 0 }
+.dd-admin .dd-dialog-actions { position: sticky; bottom: -1px; z-index: 1; padding-block: 10px; background: white; border-top: 1px solid var(--dd-line) }
+.dd-admin .dd-card { padding: clamp(14px,1.6vw,21px) }
+.dd-card h2 { font-size: 1rem; font-weight: 750; letter-spacing: -.015em }
+.dd-card h2 + p,.dd-card-subtitle { margin-top: 4px; color: var(--dd-muted); font-size: .8rem }
+.dd-card-header { display: flex; align-items: start; flex-wrap: wrap; justify-content: space-between; gap: 8px 12px; margin-bottom: 13px }
+.dd-dashboard { display: grid; gap: 17px; min-width: 0 }
+.dd-datebar { display: flex; flex-wrap: wrap; align-items: end; gap: 10px; padding: 10px 12px; background: white; border: 1px solid var(--dd-line); border-radius: 12px }
+.dd-datebar label { min-width: min(130px,100%); display: grid; gap: 4px; color: var(--dd-muted); font-size: .74rem; font-weight: 650 }
+.dd-datebar :is(select,input) { color: var(--dd-ink); min-height: 38px; border: 1px solid #cbd5e1; border-radius: 7px; padding: 4px 8px; font-size: .83rem; background: #f8fafc }
+.dd-updated { color: var(--dd-secondary); font-size: .74rem; margin: auto 0 auto auto }
+.dd-kpi-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px }
+.dd-kpi { display: grid; align-content: start; gap: 7px; border-top: 3px solid var(--dd-accent,var(--dd-primary)) !important; text-align: left }
+a.dd-kpi:hover { box-shadow: 0 4px 16px rgb(37 99 235 / .12); border-color: #b5c8ea }
+.dd-kpi h2 { color: var(--dd-muted); font-weight: 650; font-size: .81rem; line-height: 1.25 }
+.dd-kpi strong { font-size: clamp(1.22rem,2.35vw,2rem); letter-spacing: -.04em; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; line-height: 1.2 }
+.dd-kpi small { color: var(--dd-secondary); font-size: .73rem }
+.dd-dash-columns,.dd-dash-mix { display: grid; gap: 14px }
+.dd-segment { display: inline-flex; flex-wrap: wrap; padding: 3px; border: 1px solid var(--dd-line); background: #f8fafc; border-radius: 9px; gap: 2px }
+.dd-segment button { padding: 6px 9px; min-height: 34px; border-radius: 6px; color: var(--dd-muted); font-size: .76rem; font-weight: 650 }
+.dd-segment button[aria-pressed=true],.dd-segment button[aria-selected=true] { color: var(--dd-hover); background: white; box-shadow: 0 1px 3px rgb(15 23 42 / .15) }
+.dd-chart { height: 218px; min-width: 0 }
+.dd-data-details { font-size: .77rem; color: var(--dd-muted); margin-top: 12px }
+.dd-data-details summary { cursor: pointer; font-weight: 650; width: fit-content }
+.dd-data-details ul { margin-top: 8px }
+.dd-progress { display: flex; overflow: hidden; height: 8px; gap: 2px; background: #eaf0f7; border-radius: 20px; margin-bottom: 9px }
+.dd-progress > span { background: var(--slice) }
+.dd-dash-list > li { display: flex; align-items: center; min-width: 0; gap: 8px; min-height: 39px; padding: 6px 0; border-bottom: 1px solid #edf1f6; font-size: .82rem }
+.dd-dash-list > li:last-child { border-bottom: 0 }
+.dd-dash-list > li > :last-child { margin-left: auto; flex: none }
+.dd-dash-list a:hover,.dd-inline-link:hover { color: var(--dd-hover); text-decoration: underline }
+.dd-dash-list time { font-size: .7rem; color: var(--dd-muted) }
+.dd-dash-list .sa-link { min-height: 28px; font-size: .73rem; text-align: right }
+.dd-dash-list .dd-tile-icon { width: 28px; height: 28px; border-radius: 8px }
+.dd-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--slice); margin-right: 7px; vertical-align: 1px }
+.dd-inline-link { color: var(--dd-hover); font-size: .8rem; font-weight: 650 }
+.dd-empty { padding: 16px 0; font-size: .85rem; color: var(--dd-muted) }
+.dd-skeleton { height: 128px; border-radius: 13px; background: linear-gradient(100deg,#e4ebf4 24%,#f7faff 45%,#e4ebf4 68%) 0 0 / 230% 100%; animation: dd-skeleton 1.5s infinite }
+@keyframes dd-skeleton { to { background-position: -220% 0 } }
+@media (min-width: 570px) {
+  .dd-kpi-grid { grid-template-columns: repeat(4,minmax(0,1fr)) }
+  .dd-dash-mix { grid-template-columns: repeat(2,minmax(0,1fr)) }
+}
+@media (min-width: 1200px) { .dd-dash-columns { grid-template-columns: minmax(0,1.65fr) minmax(0,1fr) } }
+@media (max-width: 739px) {
+  .dd-admin .sa-table tr { padding: 11px 12px }
+  .dd-admin .sa-table tr:nth-child(even) { background: #fafcff }
+  .dd-admin .dd-dialog[data-size=xl],.dd-admin .dd-dialog[data-presentation=drawer] { border-radius: 0 }
+  .dd-admin .sa-row-actions { display: flex; flex-wrap: wrap; justify-content: start }
+}
+.dd-heading-actions,.dd-category-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 7px }
+.dd-admin .dd-page-heading > button { min-height: 42px; border-radius: 8px; font-size: .83rem; background: var(--dd-primary) }
+.dd-admin .dd-page-heading > button:hover { background: var(--dd-hover) }
+.dd-category-toggle { margin-left: auto }
+.dd-category-toggle button { display: inline-flex; gap: 6px; align-items: center }
+.dd-results-count { color: var(--dd-muted); font-size: .82rem }
+.dd-category-grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(260px,100%),1fr)); gap: 14px }
+.dd-category { overflow: hidden; display: flex; flex-direction: column }
+.dd-category-image { position: relative; aspect-ratio: 2.25; display: grid; place-items: center; overflow: hidden; background: #e7eef8; color: #475569 }
+.dd-category-image img,.dd-product-image img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover }
+.dd-category-content { display: flex; flex-direction: column; flex: 1; padding: 14px; gap: 9px }
+.dd-category-title { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 5px }
+.dd-category-title h2 { font-size: .99rem; font-weight: 750; overflow-wrap: anywhere }
+.dd-category-state { padding: 3px 8px; background: #f0e9ff; border-radius: 999px; color: #6d28d9; font-size: .72rem; font-weight: 650 }
+.dd-category-content p { font-size: .82rem; color: var(--dd-muted); overflow-wrap: anywhere }
+.dd-category-content dl,.dd-detail-grid { margin-top: auto; border-top: 1px solid var(--dd-line); display: flex; flex-wrap: wrap; gap: 12px 24px; padding-block: 9px 4px }
+.dd-category-content dt,.dd-detail-grid dt { color: var(--dd-muted); font-size: .73rem }
+.dd-category-content dd,.dd-detail-grid dd { color: var(--dd-ink); font-size: .83rem; font-weight: 650 }
+.dd-category-actions button { min-width: 38px }
+.dd-product-image { position: relative; display: grid; flex: none; place-items: center; width: 39px; height: 39px; border-radius: 8px; background: #e7efff; color: #1d4ed8; overflow: hidden }
+.dd-admin .dd-detail-section,.dd-admin .dd-dialog .sa-ops-section { padding: 13px; margin-block: 10px; background: #f8fafc; border: 1px solid var(--dd-line); border-radius: 10px }
+.dd-admin .dd-detail-section h3,.dd-admin .dd-dialog :is(.sa-ops-section,details) > :is(h3,summary) { font-weight: 700; margin-bottom: 7px }
+.dd-admin .dd-dialog .sa-details { gap: 10px }
+.dd-admin .dd-dialog dl dd { overflow-wrap: anywhere }
+.dd-admin .dd-notice-list { overflow: hidden; border: 1px solid var(--dd-line); border-radius: 10px }
+.dd-admin .sa-ops-chips,.dd-delivery-tabs { display: flex; flex-wrap: wrap; gap: 5px; width: fit-content; max-width: 100% }
+.dd-admin .sa-ops-chips { padding: 4px; border-radius: 10px; background: #e9eff7; border: 1px solid var(--dd-line) }
+.dd-admin .sa-ops-chips .sa-action { border-color: transparent; background: transparent }
+.dd-admin :is(.sa-ops-chips,.dd-delivery-tabs) button[aria-pressed=true] { background: white; border-color: #bbcef1; box-shadow: 0 1px 2px rgb(15 23 42 / .09); color: var(--dd-hover) }
+.dd-admin .sa-ops-card { box-shadow: none; border-left: 3px solid #a78bfa }
+.dd-admin .sa-ops-card progress { width: 100%; accent-color: #6d28d9; height: 9px }
+.dd-admin .dd-delivery-card { background: #f8fcfe; border-color: #dbe9ef; border-left: 3px solid #67c3d5 }
+.dd-admin .dd-delivery-card:hover { border-color: #67aebe }
+.dd-delivery-tabs { padding: 4px; border: 1px solid #dce8f0; background: #e8f3fa; border-radius: 10px }
+.dd-support-list select,.dd-support-detail select { min-width: 0; max-width: 100% }
+.dd-support-list .dd-ticket-list { padding: 2px; overscroll-behavior: contain }
+.dd-ticket-row { display: grid; gap: 5px; min-width: 0 }
+.dd-ticket-reference { font-size: .69rem; font-weight: 700; color: var(--dd-secondary) }
+.dd-ticket-avatar { background: #e0eaff; color: #1d4ed8; height: 34px; width: 34px; font-weight: 750; font-size: .81rem; border-radius: 8px; display: grid; place-items: center; flex: none }
+.dd-support-detail { min-width: 0 }
+.dd-support-scroll { overscroll-behavior: contain }
+.dd-support-message { overflow-wrap: anywhere }
+.dd-support-composer { display: grid; padding: 10px; background: white; border: 1px solid var(--dd-line); border-radius: 10px }
+.dd-support-composer button { justify-self: end }
+.dd-support-composer label { font-size: .8rem; font-weight: 650 }
+.dd-settings-form :is(form,section) { border-color: var(--dd-line); box-shadow: var(--dd-shadow); border-radius: 14px }
+.dd-admin .dd-settings-nav { background: white; border: 1px solid var(--dd-line); border-radius: 14px; box-shadow: var(--dd-shadow) }
+.dd-settings-nav nav { min-width: 0; flex-wrap: wrap }
+.dd-settings-nav button { text-align: left; min-height: 40px }
+.dd-settings-nav button[aria-current=page] { background: #e8f0ff; color: #1d4ed8; font-weight: 700 }
+.dd-settings-form [readonly] { color: var(--dd-muted); background: #f8fafc }
+.dd-settings-form [type=file].sr-only:focus-visible { outline: none }
+.dd-settings-form label:has([type=file]:focus-visible) { outline: 2px solid var(--dd-primary); outline-offset: 3px }
+.dd-admin .dd-timeline { padding-left: 12px; border-left: 2px solid #c7d8f6; margin-block: 10px 3px }
+.dd-admin .dd-timeline li { position: relative; padding-left: 4px }
+.dd-admin .dd-timeline li::before { position: absolute; left: -17px; top: .38em; content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--dd-primary) }
+.dd-admin .sa-panel > .sa-table { border-radius: inherit }
+.dd-admin .sa-table-state[role=status]::before { content: ""; display: block; margin: 0 auto 10px; width: min(180px,75%); height: 8px; border-radius: 10px; background: #dbe8fc }
+.dd-admin .sa-page > .sa-ops-metrics { grid-template-columns: repeat(auto-fit,minmax(min(140px,100%),1fr)) }
+.dd-admin .dd-dashboard .sa-panel { box-shadow: none; overflow: hidden }
+.dd-admin .dd-support-detail .sa-ops-toolbar { padding-inline: 0 }
+@media (max-width: 479px) {
+  .dd-admin .dd-delivery-record { flex-direction: column; align-items: stretch }
+  .dd-admin .dd-delivery-record > :last-child { text-align: left }
+  .dd-admin .dd-delivery-record > :last-child > div { justify-content: start }
+  .dd-category-toggle { margin-inline: 0 }
+  .dd-admin .sa-ops-toolbar > label { flex: 1 1 115px }
+  .dd-updated { margin-left: 0 }
+  .dd-dash-list > li { flex-wrap: wrap }
+  .dd-support-message { max-width: 93% }
+}
+@media (min-width: 1024px) {
+  .dd-settings-nav { position: sticky; top: 84px }
+  .dd-admin .dd-support-composer { position: sticky; bottom: 8px }
+}
+

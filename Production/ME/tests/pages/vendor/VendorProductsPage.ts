@@ -8,13 +8,11 @@ export default class VendorProductsPage {
   }
 
   private viewToggleButtons(): Locator {
-    // The grid/list toggle is a 2-button group inside the header actions.
-    return this.page.locator('div.border.border-gray-300.rounded-lg.overflow-hidden').locator('button');
+    return this.page.getByRole('group', { name: 'Product layout' }).getByRole('button');
   }
 
   private filterPanel(): Locator {
-    // Vendor filter panel header includes a "Filters" heading and optional "Clear All".
-    return this.page.locator('div.bg-white').filter({ has: this.page.locator('h3', { hasText: 'Filters' }) }).first();
+    return this.page.locator('.vc-desktop-filter:visible, .vc-filter-dialog[open]');
   }
 
   private async ensureFiltersOpen() {
@@ -30,15 +28,15 @@ export default class VendorProductsPage {
   }
 
   async waitForProducts(timeout = 15000) {
-    await this.page.locator('h3').first().waitFor({ timeout });
+    await this.productCards().first().waitFor({ timeout });
   }
 
   productCards(): Locator {
-    return this.page.locator('h3');
+    return this.page.locator('[data-product-card]');
   }
 
   searchInput(): Locator {
-    return this.page.locator('input[placeholder*="Search products"]');
+    return this.page.getByRole('combobox', { name: 'Search the catalog' });
   }
 
   async search(term: string) {
@@ -49,7 +47,8 @@ export default class VendorProductsPage {
   }
 
   async toggleFilters() {
-    await this.page.locator('button', { hasText: /Filters|Filter/ }).first().click();
+    const toggle = this.page.getByRole('button', { name: /^Filters(?: \(\d+\))?$/ });
+    if (await toggle.isVisible()) await toggle.click();
   }
 
   async setGridView() {
@@ -61,13 +60,11 @@ export default class VendorProductsPage {
   }
 
   cardByName(name: string): Locator {
-    // Works for both grid cards and list rows; scope to the nearest white "card" container.
-    const title = this.page.locator('h3', { hasText: name }).first();
-    return title.locator('xpath=ancestor::div[contains(@class,"bg-white")]').first();
+    return this.productCards().filter({ has: this.page.getByRole('heading', { name, exact: true }) }).first();
   }
 
   async openProductDetails(name: string) {
-    await this.cardByName(name).locator('h3').click();
+    await this.cardByName(name).getByRole('link', { name, exact: true }).click();
   }
 
   async addToCartByName(name: string) {
@@ -77,7 +74,7 @@ export default class VendorProductsPage {
 
   async addToWishlistByName(name: string) {
     const card = this.cardByName(name);
-    await card.locator('button[title="Add to Wishlist"]').click();
+    await card.getByRole('button', { name: /Add to wishlist/ }).click();
   }
 
   async expectEmptyState() {
@@ -85,7 +82,7 @@ export default class VendorProductsPage {
   }
 
   outOfStockBadge(card: Locator): Locator {
-    return card.locator('span', { hasText: 'Out of Stock' }).first();
+    return card.getByRole('button', { name: 'Out of Stock', exact: true });
   }
 
   async clearFilters() {
@@ -98,18 +95,14 @@ export default class VendorProductsPage {
     // Sort By lives inside the FilterPanel, not the page header.
     await this.ensureFiltersOpen();
     await this.filterPanel()
-      .locator('label', { hasText: 'Sort By' })
-      .locator('..')
-      .locator('select')
+      .getByLabel('Sort by')
       .selectOption({ label: optionLabel });
   }
 
   async selectAvailability(optionLabel: string) {
     await this.ensureFiltersOpen();
     await this.filterPanel()
-      .locator('label', { hasText: 'Availability' })
-      .locator('..')
-      .locator('select')
+      .getByLabel('Availability')
       .selectOption({ label: optionLabel });
   }
 }

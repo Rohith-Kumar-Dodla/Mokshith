@@ -59,12 +59,13 @@ describe('Inventory Module - Integration Tests', () => {
       expect(response.body.success).toBe(true);
       expect(response.body.data).toHaveProperty('_id');
       expect(response.body.data.stock).toBe(200); // fixture seeds 100; addStock is additive
-      expect(response.body.data.version).toBe(0);
+      expect(response.body.data.version).toBe(1);
 
       // Verify in database
       const saved = await Inventory.findById(response.body.data._id);
       expect(saved).toBeDefined();
       expect(saved.stock).toBe(200); // fixture seeds 100; addStock is additive
+      expect(saved.version).toBe(1);
     });
 
     it('should reject negative stock', async () => {

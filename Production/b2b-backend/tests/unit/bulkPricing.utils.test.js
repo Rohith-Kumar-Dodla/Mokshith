@@ -3,10 +3,17 @@ import {
   getBulkUnitPrice,
   getLegacyDiscountPercent,
   calculateLinePricing,
+  getNextBulkPrice,
   validateBulkPricingTiers,
 } from '../../src/utils/bulkPricing.utils.js';
 
 describe('bulkPricing.utils', () => {
+  it('quotes only stock-reachable tiers that improve the currently applied unit price', () => {
+    const product = { price: 100, stock: 8, bulkPricing: [{ minQuantity: 5, price: 90 }, { minQuantity: 10, price: 80 }] };
+    expect(getNextBulkPrice(product, 2, 100, [])).toEqual({ quantity: 5, unitPrice: 90 });
+    expect(getNextBulkPrice(product, 5, 90, [])).toBeNull();
+    expect(getNextBulkPrice(product, 2, 85, [])).toBeNull();
+  });
   describe('getBulkUnitPrice', () => {
     const tiers = [
       { minQuantity: 5, price: 90 },

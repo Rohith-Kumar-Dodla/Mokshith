@@ -15,8 +15,8 @@ export const createInventory = (data) =>
 export const updateInventory = (id, data) =>
   Inventory.findByIdAndUpdate(id, data, { new: true });
 
-export const updateOneAtomic = (filter, update) =>
-  Inventory.findOneAndUpdate(filter, update, { new: true, runValidators: true });
+export const updateOneAtomic = (filter, update, { session } = {}) =>
+  Inventory.findOneAndUpdate(filter, update, { new: true, runValidators: true, session });
 
 /**
  * List inventory newest-first with a bounded limit.

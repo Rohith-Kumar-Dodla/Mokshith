@@ -733,12 +733,10 @@ describe('Product Module - Integration Tests', () => {
       });
     });
 
-    it('should toggle product active status', async () => {
-      const response = await request
-        .patch(`/api/v1/products/${testProduct._id}/status`)
-        .set('Authorization', `Bearer ${adminSession.accessToken}`)
-        .send({ isActive: false })
-        .expect(200);
+    it('requires Super Admin to deactivate through the product status endpoint', async () => {
+      const path = `/api/v1/products/${testProduct._id}/status`;
+      await withAuth(request.patch(path), adminSession).send({ isActive: false }).expect(403);
+      const response = await withAuth(request.patch(path), superAdminSession).send({ isActive: false }).expect(200);
 
       expect(response.body.success).toBe(true);
       expect(response.body.data.isActive).toBe(false);

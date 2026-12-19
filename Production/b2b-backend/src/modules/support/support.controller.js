@@ -27,7 +27,7 @@ export const getTicketById = asyncHandler(async (req, res) => {
 });
 
 export const getAllTickets = asyncHandler(async (req, res) => {
-  const data = await service.getAllTickets(req.query);
+  const data = await service.getAllTickets(req.query, req.user);
   successResponse(res, data);
 });
 
@@ -41,9 +41,14 @@ export const updateTicketStatus = asyncHandler(async (req, res) => {
     req.params.id,
     req.body.status,
     req.user,
-    req.body.priority
+    req.body.priority,
+    req.body.resolutionNote
   );
   successResponse(res, ticket, 'Ticket status updated');
+});
+
+export const markTicketRead = asyncHandler(async (req, res) => {
+  successResponse(res, await service.markTicketRead(req.params.id, req.user, req.body.through));
 });
 
 export const getAssignableAdmins = asyncHandler(async (req, res) => {

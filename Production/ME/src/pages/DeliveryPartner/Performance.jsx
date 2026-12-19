@@ -92,7 +92,7 @@ const Performance = () => {
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-6">
-        <div className="bg-white rounded-xl border border-gray-200 p-4 sm:p-6">
+        <div className="op-panel p-4 sm:p-6">
           <h3 className="text-sm sm:text-base font-semibold text-gray-900 mb-4 sm:mb-6">Delivery Trend (Last 10 Days)</h3>
           <ResponsiveContainer width="100%" height={250}>
             <BarChart data={deliveryTrendData}>
@@ -107,7 +107,7 @@ const Performance = () => {
           </ResponsiveContainer>
         </div>
 
-        <div className="bg-white rounded-xl border border-gray-200 p-4 sm:p-6">
+        <div className="op-panel p-4 sm:p-6">
           <h3 className="text-sm sm:text-base font-semibold text-gray-900 mb-4 sm:mb-6">Rating Distribution</h3>
           <ResponsiveContainer width="100%" height={250}>
             <PieChart>
@@ -123,7 +123,7 @@ const Performance = () => {
         </div>
       </div>
 
-      <div className="bg-white rounded-xl border border-gray-200 p-4 sm:p-6">
+      <div className="op-panel p-4 sm:p-6">
         <h3 className="text-sm sm:text-base font-semibold text-gray-900 mb-4 sm:mb-6 flex items-center gap-2">
           <FiAward size={18} />
           Achievements
@@ -141,7 +141,7 @@ const Performance = () => {
         </div>
       </div>
 
-      <div className="bg-white rounded-xl border border-gray-200 p-4 sm:p-6">
+      <div className="op-panel p-4 sm:p-6">
         <h3 className="text-sm sm:text-base font-semibold text-gray-900 mb-4 sm:mb-6">Performance Trend</h3>
         <ResponsiveContainer width="100%" height={250}>
           <LineChart data={deliveryTrendData}>

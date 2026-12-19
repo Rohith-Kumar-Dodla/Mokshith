@@ -271,6 +271,9 @@ describe('Checkout Workflow - End-to-End Tests', () => {
         .expect(200);
 
       expect(cartResponse.body.data.items.length).toBeGreaterThan(0);
+      expect(cartResponse.body.data.items[0].productId.stock).toBe(90);
+      const catalogProduct = await request.get(`/api/v1/products/${testProduct1._id}`).expect(200);
+      expect(catalogProduct.body.data.stock).toBe(90);
 
       // Step 4: Verify inventory is RESERVED, not deducted
       const inventoryAfterCheckout = await Inventory.findOne({
@@ -279,10 +282,9 @@ describe('Checkout Workflow - End-to-End Tests', () => {
       });
       expect(inventoryAfterCheckout.stock).toBe(100);
 
-      // Step 5: Verify reservation exists in Redis
-      const reservationKey = `inventory:reservation:${orderResponse.body.data._id}`;
-      const reservation = await redisClient.get(reservationKey);
-      expect(reservation).toBeTruthy();
+      const reservedOrder = await Order.findById(orderResponse.body.data._id).select('+inventoryReservation');
+      expect(reservedOrder.inventoryReservation).toMatchObject({ state: 'HELD' });
+      expect(reservedOrder.inventoryReservation.allocations[0].quantity).toBe(10);
     });
 
     it('should expire reservation after timeout', async () => {
@@ -305,9 +307,11 @@ describe('Checkout Workflow - End-to-End Tests', () => {
 
       const orderId = orderResponse.body.data._id;
 
-      // Simulate TTL expiry by manually deleting reservation
-      const reservationKey = `inventory:reservation:${orderId}`;
-      await redisClient.del(reservationKey);
+      const expiredAt = new Date(Date.now() - 1000);
+      await Order.updateOne({ _id: orderId }, { 'inventoryReservation.expiresAt': expiredAt });
+      await Inventory.updateOne({ productId: testProduct1._id }, { 'checkoutHolds.$[].expiresAt': expiredAt });
+      const catalogProduct = await request.get(`/api/v1/products/${testProduct1._id}`).expect(200);
+      expect(catalogProduct.body.data.stock).toBe(100);
 
       // After expiry, stock should be available again
       const addToCartResponse = await request
@@ -324,7 +328,7 @@ describe('Checkout Workflow - End-to-End Tests', () => {
   });
 
   describe('Concurrent Checkout Scenarios', () => {
-    it('should handle concurrent checkouts for same product safely', async () => {
+    it('lets only one of competing COD and online checkouts claim final stock', async () => {
       await Inventory.findOneAndUpdate(
         { productId: testProduct1._id, warehouseId: testWarehouse._id },
         { stock: 15 }
@@ -366,7 +370,7 @@ describe('Checkout Workflow - End-to-End Tests', () => {
         .post('/api/v1/orders')
         .set('Authorization', `Bearer ${token2}`)
         .send({
-          paymentMethod: 'COD',
+          paymentMethod: 'ONLINE',
           shippingAddress: validShippingAddress,
         });
 
@@ -385,8 +389,10 @@ describe('Checkout Workflow - End-to-End Tests', () => {
       const finalInventory = await Inventory.findOne({
         productId: testProduct1._id,
         warehouseId: testWarehouse._id,
-      });
-      expect(finalInventory.stock).toBe(5);
+      }).select('+checkoutHolds');
+      const activeHolds = (finalInventory.checkoutHolds ?? []).reduce((total, hold) => total + hold.quantity, 0);
+      expect(finalInventory.stock - activeHolds).toBe(5);
+      expect(await Order.countDocuments({ userId: { $in: [customerSession.user._id, user2Session.user._id] } })).toBe(1);
     });
 
     it('should prevent overselling during concurrent checkouts', async () => {

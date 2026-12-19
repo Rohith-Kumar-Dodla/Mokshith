@@ -41,11 +41,17 @@ const categorySchema = new mongoose.Schema(
       type: Boolean,
       default: true,
     },
+    procurementOnly: { type: Boolean, default: false },
   },
   { timestamps: true }
 );
 
 // 🔥 Prevent duplicate category under same parent
 categorySchema.index({ name: 1, parentId: 1 }, { unique: true });
+categorySchema.index({ name: 1, parentId: 1 }, {
+  name: 'category_name_parent_case_insensitive',
+  unique: true,
+  collation: { locale: 'en', strength: 2 },
+});
 
 export default mongoose.model('Category', categorySchema);

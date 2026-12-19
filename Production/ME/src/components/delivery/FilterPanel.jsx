@@ -1,8 +1,9 @@
-import React, { useState } from 'react';
+import React, { useId, useState } from 'react';
 import { FiFilter, FiX } from 'react-icons/fi';
 
 const FilterPanel = ({ filters, onFilterChange, onClear }) => {
   const [isExpanded, setIsExpanded] = useState(false);
+  const id = useId();
 
   const handleFilterChange = (key, value) => {
     if (onFilterChange) {
@@ -11,26 +12,30 @@ const FilterPanel = ({ filters, onFilterChange, onClear }) => {
   };
 
   return (
-    <div className="bg-white rounded-xl border border-gray-200 p-3 sm:p-4">
+    <div className="op-panel p-3 sm:p-4">
       <div className="flex items-center justify-between mb-3 sm:mb-4">
         <div className="flex items-center gap-2">
           <FiFilter className="w-4 h-4 text-gray-600 flex-shrink-0" />
           <h3 className="text-xs sm:text-sm font-semibold text-gray-900">Filters</h3>
         </div>
         <button
+          type="button"
           onClick={() => setIsExpanded(!isExpanded)}
-          className="text-xs sm:text-sm text-blue-600 hover:text-blue-700 py-1"
+          className="sa-link"
+          aria-expanded={isExpanded}
+          aria-controls={isExpanded ? id : undefined}
         >
           {isExpanded ? 'Collapse' : 'Expand'}
         </button>
       </div>
 
       {isExpanded && (
-        <div className="space-y-3 sm:space-y-4">
+        <div id={id} className="op-fields space-y-3 sm:space-y-4">
           {/* Status Filter */}
           <div>
-            <label className="block text-xs sm:text-sm font-medium text-gray-700 mb-1.5 sm:mb-2">Status</label>
+            <label htmlFor={id + '-status'} className="block text-sm font-medium text-gray-700 mb-1.5">Status</label>
             <select
+              id={id + '-status'}
               value={filters?.status || 'all'}
               onChange={(e) => handleFilterChange('status', e.target.value)}
               className="w-full px-3 sm:px-4 py-2.5 h-10 sm:h-12 border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 text-xs sm:text-sm"
@@ -47,8 +52,9 @@ const FilterPanel = ({ filters, onFilterChange, onClear }) => {
 
           {/* Priority Filter */}
           <div>
-            <label className="block text-xs sm:text-sm font-medium text-gray-700 mb-1.5 sm:mb-2">Priority</label>
+            <label htmlFor={id + '-priority'} className="block text-sm font-medium text-gray-700 mb-1.5">Priority</label>
             <select
+              id={id + '-priority'}
               value={filters?.priority || 'all'}
               onChange={(e) => handleFilterChange('priority', e.target.value)}
               className="w-full px-3 sm:px-4 py-2.5 h-10 sm:h-12 border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 text-xs sm:text-sm"
@@ -62,8 +68,9 @@ const FilterPanel = ({ filters, onFilterChange, onClear }) => {
 
           {/* Date Filter */}
           <div>
-            <label className="block text-xs sm:text-sm font-medium text-gray-700 mb-1.5 sm:mb-2">Date</label>
+            <label htmlFor={id + '-date'} className="block text-sm font-medium text-gray-700 mb-1.5">Date</label>
             <input
+              id={id + '-date'}
               type="date"
               value={filters?.date || ''}
               onChange={(e) => handleFilterChange('date', e.target.value)}
@@ -73,8 +80,9 @@ const FilterPanel = ({ filters, onFilterChange, onClear }) => {
 
           {/* Clear Filters */}
           <button
+            type="button"
             onClick={onClear}
-            className="w-full inline-flex items-center justify-center gap-1.5 sm:gap-2 px-4 sm:px-6 py-2.5 h-10 sm:h-12 text-xs sm:text-sm text-gray-600 hover:bg-gray-100 rounded-lg transition-colors"
+            className="sa-action w-full"
           >
             <FiX className="w-3.5 h-3.5" />
             Clear All Filters

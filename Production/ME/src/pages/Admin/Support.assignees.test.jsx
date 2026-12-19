@@ -1,6 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
 import Support from './Support';
+import { MemoryRouter } from 'react-router-dom';
 import supportService from '../../services/supportService';
 
 vi.mock('../../services/supportService', () => ({
@@ -17,7 +18,7 @@ beforeEach(() => {
 });
 
 async function showTicket() {
-  render(<Support />);
+  render(<MemoryRouter><Support /></MemoryRouter>);
   fireEvent.click(await screen.findByRole('button', { name: /fixture ticket/i }));
 }
 

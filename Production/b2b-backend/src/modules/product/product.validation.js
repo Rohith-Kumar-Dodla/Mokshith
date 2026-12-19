@@ -45,7 +45,7 @@ export const updateProductSchema = Joi.object({
     categoryId: Joi.string().hex().length(24).optional(),
     moq: Joi.number().min(1).optional(),
     gst: Joi.number().min(0).max(100).precision(2).optional(),
-    isActive: Joi.any().optional(),
+    isActive: Joi.boolean().optional(),
     image: Joi.any().optional(),
     imageUrl: Joi.string().allow('').optional(),
     bulkPricing: Joi.array().items(

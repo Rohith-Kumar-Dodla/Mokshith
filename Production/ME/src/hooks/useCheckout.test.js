@@ -49,7 +49,7 @@ describe('useCheckout', () => {
     expect(mapPaymentMethodToBackend('cod')).toBe('COD');
     expect(mapPaymentMethodToBackend('upi')).toBe('UPI');
     expect(mapPaymentMethodToBackend('credit')).toBe('CREDIT');
-    expect(mapPaymentMethodToBackend('hybrid')).toBe('ONLINE');
+    expect(mapPaymentMethodToBackend('hybrid')).toBe('HYBRID');
     expect(mapPaymentMethodToBackend('bank_transfer')).toBe('BANK_TRANSFER');
   });
 

@@ -1,19 +1,17 @@
-import PageHeader from '../../components/superadmin/PageHeader';
+import { useSearchParams } from 'react-router-dom';
 import SettingsPage from '../../components/settings/SettingsPage';
-import useViewport from '../../hooks/useViewport';
 import WarehouseOriginPanel from '../../components/settings/WarehouseOriginPanel';
+import { useAuth } from '../../context/AuthContext';
+import { SupplierRefreshPreferences } from '../SupplierDashboard/Settings';
 
-const SuperAdminSettings = () => {
-  const { isMobile } = useViewport();
-  return (
-    <div className={isMobile ? 'space-y-4' : ''}>
-      <PageHeader title="Settings" subtitle="Super Admin configuration" />
-      <div className={isMobile ? 'p-3' : ''}>
-        <SettingsPage PageHeader={PageHeader} role="super-admin" />
-        <WarehouseOriginPanel />
-      </div>
-    </div>
-  );
-};
+function SettingsHeading({ title, subtitle }) {
+  return <header className="sa-page-heading"><div><h1>{title}</h1><p>{subtitle}</p></div></header>;
+}
 
-export default SuperAdminSettings;
+export default function SuperAdminSettings() {
+  const [params, setParams] = useSearchParams();
+  const { refreshCurrentUser } = useAuth();
+  return <SettingsPage PageHeader={SettingsHeading} role="super-admin" selectedTab={params.get('tab')}
+    onTabChange={(tab) => setParams({ tab })} onProfileUpdated={refreshCurrentUser}
+    warehousePanel={<WarehouseOriginPanel />} preferencesPanel={<SupplierRefreshPreferences />} />;
+}

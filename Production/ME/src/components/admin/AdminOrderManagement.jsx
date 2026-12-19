@@ -87,7 +87,7 @@ function PaymentMethodBadge({ method, emphasize = false }) {
   );
 }
 
-export default function AdminOrderManagement({ PageHeader, title, subtitle, deliveryAssignmentPath = '/admin/delivery-assignment', useLegacyProcurementPanel = true }) {
+export default function AdminOrderManagement({ PageHeader, title, subtitle, deliveryAssignmentPath = '/admin/delivery-assignment', useLegacyProcurementPanel = true, showProcurementProgress = false }) {
   const [searchParams, setSearchParams] = useSearchParams();
   const initialKpi = searchParams.get('kpi');
   const [kpiFilter, setKpiFilter] = useState(
@@ -170,6 +170,7 @@ export default function AdminOrderManagement({ PageHeader, title, subtitle, deli
     setError(null);
     try {
       const params = buildListParams();
+      if (showProcurementProgress) params.receiving = true;
       if (forceRefresh) params._refresh = Date.now();
       const response = await orderService.getAllOrders(params);
       if (request !== latestOrderRequest.current) return;
@@ -192,7 +193,7 @@ export default function AdminOrderManagement({ PageHeader, title, subtitle, deli
     } finally {
       if (request === latestOrderRequest.current) setLoading(false);
     }
-  }, [buildListParams]);
+  }, [buildListParams, showProcurementProgress]);
 
   useEffect(() => {
     setPage(1);
@@ -405,7 +406,14 @@ export default function AdminOrderManagement({ PageHeader, title, subtitle, deli
               <div className="rounded-lg border p-3"><h4 className="font-semibold text-gray-900 mb-1">Delivery</h4><p>Status: {getOrderStatusLabel(selectedOrder.raw?.logisticsStatus || 'UNASSIGNED')}</p><p>Partner: {selectedOrder.deliveryPartner || 'Not Assigned'}</p><p>Distance: {selectedOrder.raw?.deliveryDistance || 'Not available'}</p><Link to={`${deliveryAssignmentPath}?orderId=${encodeURIComponent(selectedOrder.raw?._id || selectedOrder.id)}`} className="inline-flex items-center gap-1 mt-2 text-blue-700 font-semibold"><FiTruck size={14} /> {selectedOrder.raw?.deliveryPartner ? 'Review assignment' : 'Assign Delivery'}</Link></div>
             </div>
 
-            {useLegacyProcurementPanel ? <ProcurementPanel orderId={selectedOrder.raw?._id || selectedOrder.id} /> : <SupplierAllocationSummary orderId={selectedOrder.raw?._id || selectedOrder.id} />}
+            {showProcurementProgress ? <div className="rounded-lg border p-3">
+              <h4 className="font-semibold text-gray-900">Procurement and receiving</h4>
+              <p className="mt-1 text-sm">{selectedOrder.raw?.receiving?.managed
+                ? selectedOrder.raw.receiving.fullyReceived ? 'Warehouse receiving complete' : 'Warehouse receiving is still required'
+                : 'No managed warehouse receipt requirement recorded.'}</p>
+              {selectedOrder.raw?.receiving?.managed && <p className="text-sm">{selectedOrder.raw.receiving.lines?.filter((line) => line.received >= line.required).length ?? 0}
+                {' of '}{selectedOrder.raw.receiving.lines?.length ?? 0} product lines received</p>}
+            </div> : useLegacyProcurementPanel ? <ProcurementPanel orderId={selectedOrder.raw?._id || selectedOrder.id} /> : <SupplierAllocationSummary orderId={selectedOrder.raw?._id || selectedOrder.id} />}
 
             <div className="rounded-lg border p-3"><h4 className="font-semibold text-gray-900 mb-2">Order items</h4><div className="space-y-2">{(selectedOrder.raw?.items || []).map((item, index) => <div key={`${item.productId?._id || item.productId || index}`} className="flex justify-between gap-3 text-sm"><span>{item.name || item.productId?.name || 'Product'} × {item.quantity}</span><span>₹{Number(item.finalPrice ?? item.price ?? 0).toLocaleString('en-IN')}</span></div>)}</div><div className="flex justify-between border-t mt-3 pt-3 font-semibold"><span>Total</span><span>₹{Number(selectedOrder.amount || 0).toLocaleString('en-IN')}</span></div></div>
 

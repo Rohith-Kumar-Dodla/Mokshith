@@ -1,0 +1,241 @@
+﻿/* Operational workspaces share Tailwind's brand palette and breakpoint configuration. */
+.op-shell {
+  --op-ink: theme(colors.primary);
+  --op-brand: theme(colors.secondary);
+  --op-brand-hover: theme(colors.blue.700);
+  --op-canvas: theme(colors.background);
+  --op-surface: theme(colors.white);
+  --op-muted: theme(colors.slate.600);
+  --op-line: theme(colors.slate.200);
+  --op-input-line: theme(colors.slate.400);
+  --op-tint: theme(colors.blue.50);
+  --op-nav-text: theme(colors.slate.200);
+  --op-nav-muted: theme(colors.slate.300);
+  --op-nav-hover: theme(colors.slate.800);
+  --op-nav-active: theme(colors.blue.900);
+  --op-nav-indicator: theme(colors.blue.300);
+  --op-control: 44px;
+  --op-topbar: 64px;
+  --op-sidebar: 16rem;
+  --op-rail: 5rem;
+  --op-content: 1700px;
+  --op-gutter: clamp(.875rem, 2.4vw, 2rem);
+  --op-section-gap: 1rem;
+  --op-radius: .5rem;
+  --op-surface-radius: .75rem;
+  --op-title-size: clamp(1.625rem, 2.5vw, 2.125rem);
+  --op-title-weight: 750;
+  --op-label-weight: 650;
+  --op-shadow: 0 1px 2px rgb(15 23 42 / 5%);
+  --op-overlay-shadow: 0 12px 28px rgb(15 23 42 / 14%);
+  --op-motion: 160ms;
+  --op-topbar-layer: 30;
+  --op-drawer-backdrop-layer: 40;
+  --op-drawer-layer: 50;
+  --op-dialog-layer: 60;
+  --op-success: theme(colors.emerald.800);
+  --op-success-bg: theme(colors.emerald.50);
+  --op-success-line: theme(colors.emerald.200);
+  --op-warning: theme(colors.amber.800);
+  --op-warning-bg: theme(colors.amber.50);
+  --op-warning-line: theme(colors.amber.200);
+  --op-error: theme(colors.red.800);
+  --op-error-bg: theme(colors.red.50);
+  --op-error-line: theme(colors.red.200);
+  --op-info: theme(colors.blue.800);
+  --op-info-bg: theme(colors.blue.50);
+  --op-info-line: theme(colors.blue.200);
+
+  --sa-ink: var(--op-ink);
+  --sa-muted: var(--op-muted);
+  --sa-line: var(--op-line);
+  --sa-blue: var(--op-brand-hover);
+  --sa-bg: var(--op-canvas);
+  --dd-primary: var(--op-brand);
+  --dd-hover: var(--op-brand-hover);
+  --dd-ink: var(--op-ink);
+  --dd-muted: var(--op-muted);
+  --dd-secondary: var(--op-muted);
+  --dd-line: var(--op-line);
+  --dd-canvas: var(--op-canvas);
+  --dd-shadow: var(--op-shadow);
+
+  min-height: 100dvh;
+  color: var(--op-ink);
+  background: var(--op-canvas);
+}
+
+@supports (overflow: clip) {
+  html:has(.op-shell), body:has(.op-shell), #root:has(.op-shell) { overflow-x: clip }
+}
+.op-shell :focus-visible { outline: 2px solid var(--op-brand); outline-offset: 2px }
+.op-shell > aside :focus-visible { outline-color: var(--op-nav-indicator); outline-offset: -2px }
+.op-shell button:disabled { cursor: not-allowed; opacity: .55 }
+.op-shell > [data-testid="portal-menu-backdrop"] { z-index: var(--op-drawer-backdrop-layer); transition-duration: var(--op-motion) }
+.op-shell > aside {
+  width: var(--op-sidebar);
+  z-index: var(--op-drawer-layer);
+  background: var(--op-ink);
+  transition-duration: var(--op-motion);
+}
+.op-shell > aside > div { padding: .875rem 1rem; border-color: var(--op-nav-hover) }
+.op-shell > aside > div:first-child { min-height: calc(var(--op-topbar) + 1px); padding-block: .6875rem }
+.op-shell > aside > div:last-child button { min-height: var(--op-control); padding: .5rem .625rem; transition-duration: var(--op-motion) }
+.op-shell > aside > nav { padding: .75rem }
+.op-nav-group + .op-nav-group { margin-block-start: .875rem }
+.op-nav-caption {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  padding: .25rem .625rem;
+  color: var(--op-nav-muted);
+  font-size: .6875rem;
+  font-weight: 700;
+  letter-spacing: .06em;
+  text-transform: uppercase;
+  text-align: left;
+}
+.op-nav-caption-button { min-height: var(--op-control); border-radius: var(--op-radius) }
+.op-nav-link, .op-nav-toggle {
+  color: var(--op-nav-text);
+  border-radius: var(--op-radius);
+  transition: background-color var(--op-motion), color var(--op-motion);
+}
+.op-nav-link { display: flex; align-items: center; gap: .625rem; min-height: var(--op-control); padding: .375rem .625rem; font-size: .875rem; font-weight: 550; line-height: 1.25 }
+.op-nav-link svg { flex: none }
+.op-nav-link:hover, .op-nav-toggle:hover, .op-nav-caption-button:hover { background: var(--op-nav-hover); color: white }
+.op-nav-link[aria-current] { color: white; background: var(--op-nav-active); box-shadow: inset 3px 0 var(--op-nav-indicator) }
+.op-nav-line { position: relative }
+.op-nav-line:has(.op-nav-toggle) .op-nav-link { padding-inline-end: calc(var(--op-control) + .25rem) }
+.op-nav-toggle { position: absolute; inset: 0 0 auto auto; display: grid; place-items: center; width: var(--op-control); height: var(--op-control) }
+.op-nav-toggle[aria-expanded=true] svg, .op-nav-caption-button[aria-expanded=true] svg { transform: rotate(180deg) }
+.op-nav-subgroup { margin-inline-start: .8125rem; padding-inline-start: .8125rem; border-inline-start: 1px solid var(--op-muted) }
+.op-nav-workspace { margin-block-start: .875rem; border: 1px solid var(--op-muted) }
+.op-navigation[data-compact=true] .op-nav-link { justify-content: center; padding-inline: 0 }
+.op-navigation[data-compact=true] .op-nav-group + .op-nav-group { border-top: 1px solid var(--op-nav-hover); margin-block-start: .375rem; padding-block-start: .375rem }
+
+.op-frame { min-width: 0; transition: margin-inline-start var(--op-motion) }
+.op-topbar { position: sticky; inset-block-start: 0; z-index: var(--op-topbar-layer); background: var(--op-surface); border-bottom: 1px solid var(--op-line); padding-top: env(safe-area-inset-top, 0px) }
+.op-topbar-inner, .op-content { max-width: var(--op-content); margin-inline: auto; min-width: 0; padding-inline: var(--op-gutter) }
+.op-topbar-inner { display: flex; align-items: center; justify-content: space-between; gap: .5rem; min-height: var(--op-topbar) }
+.op-content { padding-block: var(--op-gutter) 2rem }
+.op-location, .op-top-actions, .op-breadcrumb { display: flex; align-items: center; gap: .375rem; min-width: 0 }
+.op-top-actions, .op-breadcrumb svg { flex: none }
+.op-breadcrumb { color: var(--op-muted); font-size: .8125rem; line-height: 1.25 }
+.op-breadcrumb a:hover { color: var(--op-brand-hover); text-decoration: underline }
+.op-breadcrumb span { color: var(--op-ink); font-weight: var(--op-label-weight) }
+.op-breadcrumb span, .op-breadcrumb a { overflow-wrap: anywhere }
+.op-icon-button, .op-profile-button {
+  position: relative;
+  display: grid;
+  place-items: center;
+  flex: none;
+  min-width: var(--op-control);
+  min-height: var(--op-control);
+  border-radius: var(--op-radius);
+  color: var(--op-muted);
+  transition: background-color var(--op-motion), color var(--op-motion);
+}
+.op-icon-button:hover, .op-profile-button:hover, .op-top-actions [aria-expanded=true] { background: var(--op-tint); color: var(--op-brand-hover) }
+.op-desktop-toggle { display: none }
+.op-unread { position: absolute; inset: 1px 0 auto auto; background: var(--op-brand); color: white; border: 2px solid white; padding: 0 4px; border-radius: 999px; font-size: .6875rem; font-weight: 700; line-height: 1rem }
+.op-profile-button { display: flex; justify-content: center; gap: .5rem; padding: .1875rem .3125rem; text-align: start }
+.op-avatar { display: grid; flex: none; place-items: center; overflow: hidden; border-radius: 50%; width: 2.125rem; height: 2.125rem; background: var(--op-info-bg); color: var(--op-info); font-size: .8125rem; font-weight: 750 }
+.op-avatar img { width: 100%; height: 100%; object-fit: cover }
+.op-profile-name, .op-profile-caret { display: none }
+.op-profile-name { max-width: 10rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .8125rem; font-weight: 700; color: var(--op-ink) }
+.op-profile-name small, .op-profile-menu small { display: block; color: var(--op-muted); font-size: .75rem; font-weight: 400 }
+.op-popover { position: absolute; inset: calc(100% + 5px) var(--op-gutter) auto auto; border: 1px solid var(--op-line); border-radius: var(--op-surface-radius); background: var(--op-surface); box-shadow: var(--op-overlay-shadow); font-size: .875rem }
+.op-profile-menu { display: grid; min-width: 11rem; max-width: min(18rem, calc(100% - 2rem)); padding: .25rem }
+.op-profile-menu p { padding: .5rem .625rem; border-bottom: 1px solid var(--op-line); overflow-wrap: anywhere; font-weight: var(--op-label-weight) }
+.op-profile-menu :is(a, button) { display: flex; align-items: center; gap: .625rem; padding: .375rem .625rem; min-height: var(--op-control); border-radius: var(--op-radius); text-align: start }
+.op-profile-menu :is(a, button):hover { background: var(--op-tint) }
+
+@screen md {
+  .op-profile-name, .op-profile-caret { display: block }
+  .op-top-actions { gap: .75rem }
+}
+@screen lg {
+  .op-frame { margin-inline-start: var(--op-sidebar) }
+  .op-frame[data-compact=true] { margin-inline-start: var(--op-rail) }
+  .op-shell:has(.op-frame[data-compact=true]) > aside { width: var(--op-rail) }
+  .op-shell:has(.op-frame[data-compact=true]) > aside > div:last-child button { justify-content: center }
+  .op-mobile-toggle { display: none }
+  .op-desktop-toggle { display: grid }
+}
+
+/* Existing page primitives use the same metrics as the shell. Shared pages may
+   still render outside an operational workspace, where their original CSS applies. */
+.op-shell :is(.sa-page, .op-page) { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--op-section-gap); min-width: 0 }
+.op-shell :is(.sa-page-heading, .dd-page-heading, .op-page-heading) { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .75rem }
+.op-content h1 { color: var(--op-ink); font-size: var(--op-title-size); font-weight: var(--op-title-weight); letter-spacing: -.035em; line-height: 1.16; overflow-wrap: anywhere }
+.op-shell :is(.sa-page-heading, .dd-page-heading, .op-page-heading) p { color: var(--op-muted); font-size: .875rem; margin-top: .3125rem }
+.op-shell :is(.sa-panel, .sa-metric, .op-panel, .dd-card, .dd-surface) { background: var(--op-surface); border: 1px solid var(--op-line); border-radius: var(--op-surface-radius); box-shadow: var(--op-shadow); min-width: 0 }
+.op-shell :is(.sa-button, .sa-action, .sa-link) { min-height: var(--op-control); height: auto; border-radius: var(--op-radius); font-weight: var(--op-label-weight) }
+.op-shell .sa-button { background: var(--op-brand); border-color: var(--op-brand); color: white }
+.op-shell .sa-button:hover:not(:disabled) { background: var(--op-brand-hover); border-color: var(--op-brand-hover) }
+.op-shell .sa-action { background: var(--op-surface); border-color: var(--op-input-line); color: var(--op-ink) }
+.op-shell .sa-action:hover:not(:disabled) { background: var(--op-tint); color: var(--op-brand-hover) }
+.op-shell .sa-action[data-danger=true] { color: var(--op-error) }
+.op-shell .sa-action[data-danger=true]:hover:not(:disabled) { background: var(--op-error-bg); color: var(--op-error) }
+.op-shell .sa-link { color: var(--op-brand-hover) }
+.op-shell :is(.sa-form, .sa-toolbar, .sa-ops-toolbar, .op-fields) :is(input:not([type=checkbox],[type=radio],[type=range]), select, textarea) {
+  border-color: var(--op-input-line);
+  border-radius: var(--op-radius);
+  min-height: var(--op-control);
+  max-width: 100%;
+}
+.op-shell :is(input[type=checkbox], input[type=radio], progress) { accent-color: var(--op-brand) }
+.op-shell .sa-table th { background: var(--op-canvas); color: var(--op-muted) }
+.op-shell .sa-table :is(th, td) { border-color: var(--op-line) }
+.op-shell .sa-table tbody tr:hover { background: var(--op-tint) }
+.op-shell .sa-panel:has(> .sa-table), .op-shell .sa-hscroll { max-width: 100%; overflow-x: auto }
+.op-shell .sa-table-state { color: var(--op-muted); text-align: center; padding: 1.25rem .875rem }
+.op-shell .sa-error { color: var(--op-error); background: var(--op-error-bg); border-radius: var(--op-radius) }
+.op-shell .sa-success { color: var(--op-success); background: var(--op-success-bg); border-radius: var(--op-radius) }
+.op-shell .sa-tabs a[aria-current] { color: var(--op-brand-hover); border-bottom-color: var(--op-brand) }
+.op-shell :is(.sa-tabs a, .sa-payment-tab):hover { color: var(--op-brand-hover); background: var(--op-tint) }
+.op-shell .sa-payment-tab[aria-current] { color: var(--op-brand-hover); background: var(--op-tint); border-color: var(--op-brand) }
+.op-shell .dd-dialog-wrap { z-index: var(--op-dialog-layer) }
+.op-shell .dd-dialog { border-radius: var(--op-surface-radius); box-shadow: var(--op-overlay-shadow) }
+.op-shell .dd-dialog-top { border-color: var(--op-line) }
+.op-status {
+  display: inline-flex;
+  align-items: center;
+  gap: .375rem;
+  max-width: 100%;
+  width: fit-content;
+  padding: .25rem .625rem;
+  border: 1px solid var(--op-line);
+  border-radius: 999px;
+  color: var(--op-muted);
+  background: var(--op-canvas);
+  font-size: .75rem;
+  font-weight: 650;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+.op-status::before { content: ''; flex: none; width: .375rem; height: .375rem; border-radius: 50%; background: currentColor }
+.op-status[data-tone=success] { color: var(--op-success); background: var(--op-success-bg); border-color: var(--op-success-line) }
+.op-status[data-tone=warning] { color: var(--op-warning); background: var(--op-warning-bg); border-color: var(--op-warning-line) }
+.op-status[data-tone=error] { color: var(--op-error); background: var(--op-error-bg); border-color: var(--op-error-line) }
+.op-status[data-tone=info] { color: var(--op-info); background: var(--op-info-bg); border-color: var(--op-info-line) }
+.op-metric-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr)); gap: .75rem }
+.op-metric-grid .sa-metric h3 { color: var(--op-muted); font-size: .8125rem; font-weight: var(--op-label-weight) }
+.op-shell .sa-metric strong { color: var(--op-ink); font-size: clamp(1.125rem, 2vw, 1.625rem) }
+.op-supplier .sa-ops-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)) }
+@screen md {
+  .op-supplier .sa-ops-metrics { grid-template-columns: repeat(4, minmax(0, 1fr)) }
+}
+.op-delivery .op-content { overflow-wrap: anywhere }
+.op-delivery input[type=search]::-webkit-search-cancel-button { appearance: none }
+.op-delivery .op-search-clear { position: absolute; inset: 50% 0 auto auto; transform: translateY(-50%) }
+.op-delivery .op-content :is(button, a.sa-button, input:not([type=checkbox],[type=radio]), select) { min-height: var(--op-control) }
+.op-delivery .op-delivery-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 20rem), 1fr)); gap: .875rem }
+.op-delivery .op-notice-backdrop { z-index: var(--op-drawer-backdrop-layer) }
+.op-delivery .op-notice-drawer { z-index: var(--op-drawer-layer); height: 100dvh; box-shadow: var(--op-overlay-shadow) }
+
+@media (prefers-reduced-motion: reduce) {
+  .op-shell *, .op-shell *::before, .op-shell *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; animation-duration: .01ms !important }
+}

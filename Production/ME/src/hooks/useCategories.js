@@ -4,7 +4,7 @@ import { mapBackendCategories, mapBackendCategory } from '../utils/categoryMappe
 import { unwrapApiData, unwrapApiList, getUserFacingErrorMessage } from '../utils/apiResponse';
 
 
-export function useCategories() {
+export function useCategories({ staffCatalog = false, autoLoad = true } = {}) {
   const [categories, setCategories] = useState([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -22,9 +22,9 @@ export function useCategories() {
     setError(null);
 
     try {
-      const response = await categoryService.getCategories({ bustCache });
+      const response = await categoryService.getCategories(staffCatalog ? { bustCache, staffCatalog } : { bustCache });
       const list = unwrapApiList(unwrapApiData(response));
-      setCategories(mapBackendCategories(list));
+      setCategories(mapBackendCategories(staffCatalog ? list : list.filter((row) => row.isActive !== false)));
     } catch (fetchError) {
       if (!preserveOnError) {
         setCategories([]);
@@ -34,11 +34,11 @@ export function useCategories() {
       setLoading(false);
       setRefreshing(false);
     }
-  }, []);
+  }, [staffCatalog]);
 
   useEffect(() => {
-    fetchCategories({ initial: true });
-  }, [fetchCategories]);
+    if (autoLoad) fetchCategories({ initial: true });
+  }, [fetchCategories, autoLoad]);
 
   const upsertCategory = useCallback((category) => {
     const mapped = mapBackendCategory(category, categories.length);

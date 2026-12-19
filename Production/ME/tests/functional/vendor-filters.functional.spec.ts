@@ -43,15 +43,16 @@ test.describe('PF-PROD Section K | Vendor Filters & Sort', () => {
     });
   });
 
-  test('PF-PROD-082 | Filter by category checkbox', async ({ page, vendorCreds }) => {
+  test('PF-PROD-082 | Filter by category', async ({ page, vendorCreds }) => {
     await establishSession(page, 'vendor');
     const vendorPage = new VendorProductsPage(page);
     await vendorPage.goto();
     await vendorPage.toggleFilters();
-    const categoryLabel = page.locator('label').filter({ has: page.locator('input[type="checkbox"]') }).first();
-    await categoryLabel.click();
-    await page.waitForTimeout(300);
-    expect(await vendorPage.productCards().count()).toBeGreaterThanOrEqual(0);
+    const category = page.getByLabel('Category', { exact: true });
+    await expect(category.locator('option').nth(1)).toBeAttached();
+    const value = await category.locator('option').nth(1).getAttribute('value');
+    await category.selectOption(value!);
+    expect(new URL(page.url()).searchParams.get('categoryId')).toBe(value);
   });
 
   test('PF-PROD-083 | Filter by brand', async ({ page, vendorCreds }) => {
@@ -128,12 +129,11 @@ test.describe('PF-PROD Section K | Vendor Filters & Sort', () => {
     expect(await vendorPage.productCards().count()).toBeGreaterThan(0);
   });
 
-  test('PF-PROD-090 | Sort by rating', async ({ page, vendorCreds }) => {
+  test('PF-PROD-090 | Catalog omits unsupported rating sort', async ({ page, vendorCreds }) => {
     await establishSession(page, 'vendor');
     const vendorPage = new VendorProductsPage(page);
     await vendorPage.goto();
-    await vendorPage.selectSort('Highest Rated');
-    expect(await vendorPage.productCards().count()).toBeGreaterThan(0);
+    await expect(page.locator('option', { hasText: 'Highest Rated' })).toHaveCount(0);
   });
 
   test('PF-PROD-091 | Sort by newest', async ({ page, vendorCreds }) => {
@@ -144,12 +144,11 @@ test.describe('PF-PROD Section K | Vendor Filters & Sort', () => {
     expect(await vendorPage.productCards().count()).toBeGreaterThan(0);
   });
 
-  test('PF-PROD-092 | Sort by popularity', async ({ page, vendorCreds }) => {
+  test('PF-PROD-092 | Catalog omits unsupported popularity sort', async ({ page, vendorCreds }) => {
     await establishSession(page, 'vendor');
     const vendorPage = new VendorProductsPage(page);
     await vendorPage.goto();
-    await vendorPage.selectSort('Popularity');
-    expect(await vendorPage.productCards().count()).toBeGreaterThan(0);
+    await expect(page.locator('option', { hasText: 'Popularity' })).toHaveCount(0);
   });
 
   test('PF-PROD-093 | Clear filters restores full list', async ({ page, vendorCreds }) => {

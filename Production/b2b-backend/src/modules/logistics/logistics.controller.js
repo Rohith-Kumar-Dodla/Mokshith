@@ -108,8 +108,8 @@ export const updateLocation = asyncHandler(async (req, res) => {
   // Emit real-time location update
   emitToSocketAudience('locationUpdate', {
     deliveryId: req.params.id,
-    location: { lat, lng },
-  }, [req.user._id], { operators: true });
+    locationUpdatedAt: shipment.locationUpdatedAt,
+  }, [req.user._id], { superAdmins: true });
 
   successResponse(res, shipment, 'Location updated');
 });
@@ -150,6 +150,7 @@ export const createDeliveryOffer = asyncHandler(async (req, res) => {
     actorId: req.user._id,
     idempotencyKey: req.headers['idempotency-key'] || req.body.idempotencyKey,
     forceReassign: req.body.forceReassign === true,
+    reassignmentReason: req.body.reassignmentReason,
   });
   successResponse(res, offer, 'Delivery offer created', 201);
 });

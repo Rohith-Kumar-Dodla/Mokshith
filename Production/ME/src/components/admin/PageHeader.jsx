@@ -3,7 +3,7 @@ import { FiPlus } from 'react-icons/fi';
 
 const PageHeader = ({ title, subtitle, buttonText, onButtonClick, buttonIcon, actions }) => {
   return (
-    <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 sm:gap-4 mb-4 sm:mb-6">
+    <div className="dd-page-heading flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 sm:gap-4 mb-4 sm:mb-6">
       <div>
         <h1 className="text-xl sm:text-2xl font-bold text-gray-900">{title}</h1>
         {subtitle && (

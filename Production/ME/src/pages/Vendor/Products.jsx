@@ -1,15 +1,17 @@
-import React, { useCallback, useMemo, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
-import { FiGrid, FiList, FiFilter, FiShoppingCart } from 'react-icons/fi';
-import PageHeader from '../../components/vendor/PageHeader';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Link, useLocation, useOutletContext, useSearchParams } from 'react-router-dom';
+import { FiGrid, FiList, FiFilter, FiShoppingCart, FiChevronRight } from 'react-icons/fi';
+import CommerceDialog from '../../components/vendor/CommerceDialog';
 import ProductCard from '../../components/vendor/ProductCard';
-import SearchBar from '../../components/vendor/SearchBar';
-import FilterPanel from '../../components/vendor/FilterPanel';
+import CatalogFilters, { readCatalogFilters } from '../../components/vendor/CatalogFilters';
+import { StorefrontError, StorefrontSkeleton } from '../../components/vendor/StorefrontFeedback';
 import BulkAddToCartModal from '../../components/vendor/BulkAddToCartModal';
 import useProducts from '../../hooks/useProducts';
 import useCategories from '../../hooks/useCategories';
 import useCart from '../../hooks/useCart';
-import useWishlist from '../../hooks/useWishlist';
+import useVendorWishlist from '../../components/vendor/useVendorWishlist';
+import { applyClientProductFilters } from '../../utils/productMapper';
+import { getAvailableBulkTier } from '../../utils/vendorDiscovery';
 import {
   clampCartQuantity,
   getCartAddErrorMessage,
@@ -18,8 +20,12 @@ import {
   isProductSelectable,
 } from '../../utils/bulkAddToCartUtils';
 
+const scrollPositions = new Map();
+
 const Products = () => {
-  const [viewMode, setViewMode] = useState('grid');
+  const [params, setParams] = useSearchParams();
+  const location = useLocation();
+  const [viewMode, setViewMode] = useState(() => sessionStorage.getItem('dailydropp:catalog-view') === 'list' ? 'list' : 'grid');
   const [showFilters, setShowFilters] = useState(false);
   const [toast, setToast] = useState(null);
   const [selectedById, setSelectedById] = useState({});
@@ -29,19 +35,73 @@ const Products = () => {
   const [progressLabel, setProgressLabel] = useState('');
   const [failedAdds, setFailedAdds] = useState([]);
   const bulkAddingRef = useRef(false);
+  const addLock = useRef(false);
+  const saveLock = useRef(false);
   const { addToCart, actionLoading } = useCart({ autoLoad: false });
-  const { addToWishlist, actionLoading: wishlistLoading } = useWishlist({ autoLoad: false });
+  const { addToWishlist, removeFromWishlist, wishlistItems = [], actionLoading: wishlistLoading } = useVendorWishlist();
+  const saved = new Set(wishlistItems.map(item => item.productId));
   const {
-    products,
-    filteredProducts,
-    loading,
-    error,
-    categoryIdFromUrl,
-    brands,
-    handleSearch,
-    handleFilterChange,
-  } = useProducts();
-  const { categories } = useCategories();
+
+    products = [], filteredProducts: catalog = [], loading, error, brands = [], pagination, refetch, page = 1,
+  } = useProducts({ vendor: true, limit: 24 });
+  const sharedCategories = useOutletContext()?.categoryData;
+  const localCategories = useCategories({ autoLoad: !sharedCategories });
+  const { categories = [] } = sharedCategories || localCategories;
+  const pages = Number(pagination?.totalPages ?? pagination?.pages ?? 1);
+  const canSort = pages <= 1;
+  const filters = readCatalogFilters(params, canSort);
+  const filteredProducts = useMemo(() => {
+    const options = readCatalogFilters(params, canSort);
+    const rows = options.bulk ? catalog.filter(getAvailableBulkTier) : catalog;
+    return applyClientProductFilters(rows, options);
+  }, [catalog, params, canSort]);
+  const category = categories.find(item => item.id === filters.categoryId);
+  const query = params.get('q') || '';
+  const activeFilterCount = ['categoryId', 'availability', 'min', 'max', 'brand', 'sort', 'bulk'].filter(key => params.has(key)).length;
+
+  useEffect(() => {
+    if (loading || !scrollPositions.has(location.key)) return;
+    const top = scrollPositions.get(location.key);
+    scrollPositions.delete(location.key);
+    window.scrollTo(0, top);
+  }, [loading, location.key]);
+
+  const rememberScroll = () => {
+    if (scrollPositions.size >= 20) scrollPositions.delete(scrollPositions.keys().next().value);
+    scrollPositions.set(location.key, window.scrollY);
+  };
+
+  const changeView = (view) => {
+    setViewMode(view);
+    sessionStorage.setItem('dailydropp:catalog-view', view);
+  };
+
+  function updateFilter(key, value) {
+    const next = new URLSearchParams(params);
+    if (value) next.set(key, value); else next.delete(key);
+    if (key === 'categoryId') next.delete('page');
+    setParams(next, { replace: true });
+  }
+
+  function clearFilters() {
+    const next = new URLSearchParams();
+    if (query) next.set('q', query);
+    setParams(next, { replace: true });
+  }
+
+  function changePage(target) {
+    const next = new URLSearchParams(params);
+    if (target > 1) next.set('page', target); else next.delete('page');
+    setParams(next);
+    window.scrollTo(0, 0);
+  }
+
+  useEffect(() => {
+    if (!toast) return undefined;
+    const timer = window.setTimeout(() => setToast(null), 6000);
+    return () => window.clearTimeout(timer);
+  }, [toast]);
+
 
   const selectedProducts = useMemo(() => Object.values(selectedById), [selectedById]);
   const selectedCount = selectedProducts.length;
@@ -55,7 +115,6 @@ const Products = () => {
 
   const showToast = (type, message, extra = null) => {
     setToast({ type, message, extra });
-    window.setTimeout(() => setToast(null), 6000);
   };
 
   const toggleSelect = (product) => {
@@ -114,17 +173,27 @@ const Products = () => {
   };
 
   const handleAddToWishlist = async (product) => {
+    if (saveLock.current || wishlistLoading) return;
+    saveLock.current = true;
     const productId = getProductId(product);
-
     try {
-      await addToWishlist(productId);
-      showToast('success', `${product.name} added to wishlist`);
+      if (saved.has(productId)) {
+        await removeFromWishlist(productId);
+        showToast('success', 'Removed from wishlist');
+      } else {
+        await addToWishlist(productId);
+        showToast('success', product.name + ' added to wishlist');
+      }
     } catch (wishlistError) {
       showToast('error', getCartAddErrorMessage(wishlistError));
+    } finally {
+      saveLock.current = false;
     }
   };
 
   const handleSingleAddToCart = async (product) => {
+    if (addLock.current || bulkAddingRef.current) return;
+    addLock.current = true;
     const productId = getProductId(product);
     const quantity = clampCartQuantity(
       product,
@@ -136,6 +205,8 @@ const Products = () => {
       showToast('success', `${product.name} added to cart`);
     } catch (addError) {
       showToast('error', getCartAddErrorMessage(addError));
+    } finally {
+      addLock.current = false;
     }
   };
 
@@ -235,274 +306,74 @@ const Products = () => {
     }
   };
 
-  if (loading) {
-    return (
-      <div className="bg-white rounded-lg border border-gray-200 p-8 sm:p-12 text-center">
-        <p className="text-sm text-gray-600">Loading products...</p>
-      </div>
-    );
-  }
+  const filterPanel = <CatalogFilters filters={filters} categories={categories} brands={brands}
+    canSort={canSort} update={updateFilter} clear={clearFilters} />;
 
-  if (error) {
-    return (
-      <div className="bg-white rounded-lg border border-gray-200 p-8 sm:p-12 text-center">
-        <h3 className="text-base sm:text-lg font-semibold text-gray-900 mb-2">Failed to load products</h3>
-        <p className="text-xs sm:text-sm text-gray-600">{error}</p>
-      </div>
-    );
-  }
-
-  return (
-    <div className="space-y-4 sm:space-y-6 pb-24 sm:pb-6">
-      {toast && (
-        <div
-          role={toast.type === 'success' ? 'status' : 'alert'}
-          aria-live={toast.type === 'success' ? 'polite' : 'assertive'}
-          className={`fixed bottom-4 left-1/2 z-50 w-[calc(100%-2rem)] max-w-sm -translate-x-1/2 rounded-lg border p-3 shadow-lg sm:bottom-auto sm:left-auto sm:right-4 sm:top-4 sm:w-auto sm:min-w-72 sm:translate-x-0 ${
-            toast.type === 'success'
-              ? 'bg-green-50 border-green-200 text-green-700'
-              : 'bg-red-50 border-red-200 text-red-700'
-          }`}
-        >
-          <p className="text-xs sm:text-sm">{toast.message}</p>
-          {toast.extra === 'viewCart' && (
-            <Link to="/vendor/cart" className="inline-block mt-2 text-xs sm:text-sm font-medium text-blue-700 hover:text-blue-800">
-              View Cart
-            </Link>
-          )}
-        </div>
-      )}
-
-      {failedAdds.length > 0 && (
-        <div className="rounded-lg border border-red-200 bg-red-50 p-3 sm:p-4" role="alert">
-          <p className="text-sm font-medium text-red-800 mb-2">Some products could not be added</p>
-          <ul className="space-y-1">
-            {failedAdds.map((failure) => (
-              <li key={failure.productId} className="text-xs sm:text-sm text-red-700">
-                <span className="font-medium">{failure.name}</span>
-                <span> — Could not be added: {failure.reason}</span>
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
-
-      <PageHeader
-        title="Browse Products"
-        subtitle={
-          categoryIdFromUrl
-            ? 'Showing products for the selected category.'
-            : 'Explore our wide range of wholesale products for your business needs.'
-        }
-        actions={
-          <div className="flex items-center gap-2">
-            <button
-              onClick={() => setShowFilters(!showFilters)}
-              className={`inline-flex items-center gap-1.5 sm:gap-2 px-3 sm:px-4 py-2.5 h-10 sm:h-12 rounded-lg text-xs sm:text-sm font-medium transition-colors ${
-                showFilters ? 'bg-blue-600 text-white' : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
-              }`}
-            >
-              <FiFilter className="w-4 h-4" />
-              <span className="hidden sm:inline">Filters</span>
-              <span className="sm:hidden">Filter</span>
-            </button>
-            <div className="flex items-center border border-gray-300 rounded-lg overflow-hidden">
-              <button
-                onClick={() => setViewMode('grid')}
-                className={`p-2 min-h-[36px] min-w-[36px] sm:min-h-[40px] sm:min-w-[40px] ${viewMode === 'grid' ? 'bg-blue-600 text-white' : 'bg-white text-gray-600 hover:bg-gray-100'}`}
-              >
-                <FiGrid className="w-4 h-4" />
-              </button>
-              <button
-                onClick={() => setViewMode('list')}
-                className={`p-2 min-h-[36px] min-w-[36px] sm:min-h-[40px] sm:min-w-[40px] ${viewMode === 'list' ? 'bg-blue-600 text-white' : 'bg-white text-gray-600 hover:bg-gray-100'}`}
-              >
-                <FiList className="w-4 h-4" />
-              </button>
-            </div>
-          </div>
-        }
-      />
-
-      <div className="flex flex-col sm:flex-row gap-3 sm:gap-4">
-        <div className="flex-1">
-          <SearchBar
-            onSearch={handleSearch}
-            placeholder="Search products by name, category, or brand..."
-          />
+  return <div className="vc-flow vc-flow-tight">
+    <nav aria-label="Breadcrumb" className="vc-breadcrumb"><Link to="/vendor/dashboard">Home</Link><FiChevronRight />
+      <Link to="/vendor/categories">Categories</Link><FiChevronRight /><span aria-current="page">{category?.name || 'Products'}</span></nav>
+    <header className="vc-section-head vc-heading"><div><h1>{category?.name || 'Browse Products'}</h1>
+      <p>{query ? 'Search results for “' + query + '”' : 'Compare pack sizes, order minimums, and bulk prices.'}</p></div>
+      <div className="vc-toolbar">
+        <button className="vc-outline vc-mobile-filter" type="button" aria-expanded={showFilters} onClick={() => setShowFilters(true)}>
+          <FiFilter aria-hidden="true" />Filters{activeFilterCount > 0 && ' (' + activeFilterCount + ')'}</button>
+        <div className="vc-view-toggle" role="group" aria-label="Product layout">
+          <button className="vc-outline" type="button" aria-label="Grid view" aria-pressed={viewMode === 'grid'} onClick={() => changeView('grid')}><FiGrid /></button>
+          <button className="vc-outline" type="button" aria-label="Quick-order list" aria-pressed={viewMode === 'list'} onClick={() => changeView('list')}><FiList /></button>
         </div>
       </div>
+    </header>
+    {showFilters && <CommerceDialog title="Filters" onClose={() => setShowFilters(false)} variant="vc-filter-dialog">
+      {filterPanel}<button className="vc-button vc-filter-apply" type="button" onClick={() => setShowFilters(false)}>Show products</button>
+    </CommerceDialog>}
+    {toast && <div className="vc-toast" role={toast.type === 'error' ? 'alert' : 'status'}><p>{toast.message}</p>
+      {toast.extra === 'viewCart' && <Link className="vc-link" to="/vendor/cart">View Cart</Link>}</div>}
+    {failedAdds.length > 0 && <div className="vc-panel vc-information" role="alert">
+      <h2>Some products could not be added</h2><ul>{failedAdds.map(failure =>
+        <li key={failure.productId}>{failure.name} — Could not be added: {failure.reason}</li>)}</ul></div>}
 
-      <div className="flex flex-col lg:flex-row gap-4 sm:gap-6">
-        {showFilters && (
-          <div className="w-full lg:w-72 flex-shrink-0">
-            <FilterPanel
-              categories={categories}
-              brands={brands}
-              onFilterChange={handleFilterChange}
-            />
+    <div className="vc-listing">
+      <aside className="vc-desktop-filter vc-panel" aria-label="Catalog filters"><h2>Filters</h2>{filterPanel}</aside>
+      <div className="vc-listing-body">
+        <div className="vc-listing-info">
+          <span>{loading ? 'Loading catalog…' : 'Showing ' + filteredProducts.length + ' of ' + products.length + ' products' + (pages > 1 ? ' on this page' : '')}</span>
+          <div className="flex flex-wrap gap-3">
+            {activeFilterCount > 0 && <button type="button" onClick={clearFilters}>Clear filters ({activeFilterCount})</button>}
+            {visibleSelectableProducts.length > 0 && <button type="button" onClick={handleSelectAllVisible}>
+              {allVisibleSelected ? 'All visible selected' : 'Select All'}</button>}
           </div>
-        )}
-
-        <div className={`flex-1 ${showFilters ? '' : 'w-full'}`}>
-          <div className="flex items-center justify-between mb-3 sm:mb-4 gap-2">
-            <p className="text-xs sm:text-sm text-gray-600">
-              Showing {filteredProducts.length} of {products.length} products
-              {selectedCount > 0 ? ` · Selected: ${selectedCount}` : ''}
-            </p>
-            <div className="flex items-center gap-3">
-              {visibleSelectableProducts.length > 0 && (
-                <button
-                  type="button"
-                  onClick={handleSelectAllVisible}
-                  className="text-xs sm:text-sm text-blue-600 hover:text-blue-700 font-medium"
-                >
-                  {allVisibleSelected ? 'All visible selected' : 'Select All'}
-                </button>
-              )}
-              {selectedCount > 0 && (
-                <button
-                  type="button"
-                  onClick={handleClearSelection}
-                  className="text-xs sm:text-sm text-blue-600 hover:text-blue-700 font-medium"
-                >
-                  Clear Selection
-                </button>
-              )}
-            </div>
-          </div>
-
-          {filteredProducts.length === 0 ? (
-            <div className="bg-white rounded-lg border border-gray-200 p-8 sm:p-12 text-center">
-              <FiGrid className="w-12 h-12 sm:w-16 sm:h-16 text-gray-300 mx-auto mb-4" />
-              <h3 className="text-base sm:text-lg font-semibold text-gray-900 mb-2">No products found</h3>
-              <p className="text-xs sm:text-sm text-gray-600">Try adjusting your filters or search terms</p>
-            </div>
-          ) : viewMode === 'grid' ? (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3 sm:gap-4">
-              {filteredProducts.map((product) => (
-                <ProductCard
-                  key={product.id}
-                  product={product}
-                  selectable
-                  selected={Boolean(selectedById[getProductId(product)])}
-                  onToggleSelect={toggleSelect}
-                  hideStock
-                  onAddToCart={handleSingleAddToCart}
-                  onAddToWishlist={handleAddToWishlist}
-                />
-              ))}
-            </div>
-          ) : (
-            <div className="space-y-3 sm:space-y-4">
-              {filteredProducts.map((product) => {
-                const productId = getProductId(product);
-                const selected = Boolean(selectedById[productId]);
-                return (
-                  <div
-                    key={productId}
-                    className={`bg-white rounded-lg border p-3 sm:p-4 flex flex-col sm:flex-row gap-3 sm:gap-4 ${
-                      selected ? 'border-blue-400 ring-2 ring-blue-100' : 'border-gray-200'
-                    }`}
-                  >
-                    <label className="flex items-start pt-1">
-                      <input
-                        type="checkbox"
-                        checked={selected}
-                        disabled={!isProductSelectable(product)}
-                        onChange={() => toggleSelect(product)}
-                        aria-label={`Select ${product.name}`}
-                        className="w-4 h-4 mt-1 text-blue-600 rounded border-gray-300 focus:ring-blue-500"
-                      />
-                    </label>
-                    <div className="w-full sm:w-32 h-32 flex-shrink-0 bg-gray-100 rounded-lg overflow-hidden">
-                      <img
-                        src={product.imageUrl || product.image}
-                        alt={product.name}
-                        className="w-full h-full object-cover"
-                      />
-                    </div>
-                    <div className="flex-1">
-                      <div className="flex items-start justify-between mb-2">
-                        <div>
-                          <h3 className="text-sm sm:text-base font-semibold text-gray-900 mb-1">{product.name}</h3>
-                          <p className="text-xs sm:text-sm text-gray-500">{product.category}</p>
-                          {product.brand && (
-                            <p className="text-xs text-gray-400">{product.brand}</p>
-                          )}
-                        </div>
-                      </div>
-                      <div className="flex items-baseline gap-2 mb-2">
-                        <span className="text-lg sm:text-xl font-bold text-gray-900">₹{product.price.toFixed(2)}</span>
-                        {product.mrp && (
-                          <span className="text-xs sm:text-sm text-gray-400 line-through">₹{product.mrp.toFixed(2)}</span>
-                        )}
-                      </div>
-                      <div className="flex flex-col sm:flex-row sm:items-center justify-end gap-2">
-                        <button
-                          type="button"
-                          onClick={() => handleSingleAddToCart(product)}
-                          disabled={product.status === 'out_of_stock'}
-                          className={`inline-flex items-center justify-center gap-2 px-4 py-2.5 h-10 sm:h-12 rounded-lg text-xs sm:text-sm font-medium ${
-                            product.status === 'out_of_stock'
-                              ? 'bg-gray-100 text-gray-400 cursor-not-allowed'
-                              : 'bg-blue-600 text-white hover:bg-blue-700'
-                          }`}
-                        >
-                          <FiShoppingCart className="w-4 h-4" />
-                           {product.status === 'out_of_stock' ? 'Unavailable' : 'Add to Cart'}
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
         </div>
+        {filters.bulk && <p className="vc-bulk-filter-label">Bulk Savings {pages > 1 && '· Matches on this catalog page. Browse other pages for more.'}</p>}
+        {loading ? <StorefrontSkeleton label="Loading products" />
+          : error ? <StorefrontError message={error} retry={refetch} />
+          : filteredProducts.length === 0 ? <div className="vc-panel vc-status"><FiGrid size={32} aria-hidden="true" />
+            <h2>No products found</h2><p>Try a different search or clear your filters.</p>
+            <Link className="vc-outline" to="/vendor/products">Reset search and filters</Link></div>
+          : <div className={viewMode === 'grid' ? 'vc-product-grid' : 'vc-product-list'}>
+            {filteredProducts.map(product => <ProductCard key={product.id} product={product} list={viewMode === 'list'}
+              selectable selected={Boolean(selectedById[getProductId(product)])} onToggleSelect={toggleSelect}
+              saved={saved.has(product.id)} busy={bulkAdding || actionLoading || wishlistLoading}
+              onAddToCart={handleSingleAddToCart} onAddToWishlist={handleAddToWishlist}
+              linkState={{ catalogFrom: location.pathname + location.search }} onOpenProduct={rememberScroll} />)}
+          </div>}
+        {!loading && pages > 1 && <nav className="vc-pagination" aria-label="Catalog pages">
+          <button className="vc-outline" type="button" disabled={page <= 1} onClick={() => changePage(page - 1)}>Previous</button>
+          <span>Page {page} of {pages}</span>
+          <button className="vc-outline" type="button" disabled={page >= pages} onClick={() => changePage(page + 1)}>Next</button>
+        </nav>}
       </div>
-
-      {selectedCount > 0 && (
-        <div className="fixed bottom-0 inset-x-0 z-40 border-t border-gray-200 bg-white/95 backdrop-blur px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-lg sm:static sm:border sm:rounded-lg sm:shadow-sm sm:mt-2 sm:bg-white">
-          <div className="max-w-7xl mx-auto flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
-            <p className="text-sm font-medium text-gray-800">
-              {selectedCount} product{selectedCount === 1 ? '' : 's'} selected
-            </p>
-            <div className="flex flex-col sm:flex-row gap-2">
-              <button
-                type="button"
-                onClick={handleClearSelection}
-                disabled={bulkAdding}
-                className="inline-flex items-center justify-center px-4 py-2.5 h-11 sm:h-12 rounded-lg text-sm font-medium border border-gray-200 text-gray-700 hover:bg-gray-50 disabled:opacity-50 min-h-[44px]"
-              >
-                Clear Selection
-              </button>
-              <button
-                type="button"
-                onClick={openSummary}
-                disabled={bulkAdding || actionLoading || wishlistLoading}
-                className="inline-flex items-center justify-center gap-2 px-4 sm:px-6 py-2.5 h-11 sm:h-12 rounded-lg text-sm font-medium bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed min-h-[44px]"
-              >
-                <FiShoppingCart className="w-4 h-4" />
-                Add Selected to Cart ({selectedCount})
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      <BulkAddToCartModal
-        isOpen={summaryOpen}
-        products={selectedProducts}
-        quantities={quantities}
-        onQuantityChange={handleQuantityChange}
-        onClose={closeSummary}
-        onConfirm={handleBulkAddToCart}
-        busy={bulkAdding}
-        progressLabel={progressLabel}
-      />
     </div>
-  );
+
+    {selectedCount > 0 && <div className="vc-selection">
+      <p>{selectedCount} product{selectedCount === 1 ? '' : 's'} selected</p>
+      <button className="vc-outline" type="button" onClick={handleClearSelection} disabled={bulkAdding}>Clear Selection</button>
+      <button className="vc-button" type="button" onClick={openSummary} disabled={bulkAdding || actionLoading || wishlistLoading}>
+        <FiShoppingCart aria-hidden="true" />Add Selected to Cart ({selectedCount})</button>
+    </div>}
+    <BulkAddToCartModal isOpen={summaryOpen} products={selectedProducts} quantities={quantities}
+      onQuantityChange={handleQuantityChange} onClose={closeSummary} onConfirm={handleBulkAddToCart}
+      busy={bulkAdding} progressLabel={progressLabel} />
+  </div>;
 };
 
 export default Products;

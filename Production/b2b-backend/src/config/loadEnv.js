@@ -55,6 +55,10 @@ function applyTestEnvIsolation() {
  * Avoids cwd-dependent dotenv failures after branch switches or running from repo root.
  */
 export function loadEnv({ silent = false } = {}) {
+  if (process.env.NODE_ENV === 'test' && process.env.TEST_SKIP_DOTENV === 'true') {
+    applyTestEnvIsolation();
+    return { envPath: null, projectRoot };
+  }
   if (loadedEnvPath) {
     applyTestEnvIsolation();
     return { envPath: loadedEnvPath, projectRoot };

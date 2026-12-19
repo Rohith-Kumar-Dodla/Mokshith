@@ -2,6 +2,7 @@ import { Link } from 'react-router-dom';
 import { memo, useState, useEffect, useCallback, useRef } from 'react';
 import { Menu, X } from 'lucide-react';
 import { useLocation } from 'react-router-dom';
+import BrandMark from './BrandMark';
 
 const Navbar = () => {
   const [isOpen, setIsOpen] = useState(false);
@@ -54,8 +55,8 @@ const Navbar = () => {
 
   const navLinks = [
     { name: 'Home', path: '/' },
-    { name: 'Features', path: '#features' },
-    { name: 'How It Works', path: '#how-it-works' },
+    { name: 'Features', path: '/#features' },
+    { name: 'How It Works', path: '/#how-it-works' },
   ];
 
   return (
@@ -71,12 +72,7 @@ const Navbar = () => {
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="flex items-center justify-between gap-3 h-16 sm:h-[4.5rem]">
             <Link to="/" className="flex items-center space-x-2 min-w-0 flex-1" onClick={closeMenu}>
-              <div className="w-8 h-8 sm:w-10 sm:h-10 bg-secondary rounded-lg flex items-center justify-center flex-shrink-0">
-                <span className="text-white font-bold text-lg sm:text-xl">M</span>
-              </div>
-              <span className="text-lg sm:text-2xl font-bold text-primary truncate">
-                Mokshith B2B
-              </span>
+              <span className="text-lg sm:text-2xl text-primary"><BrandMark /></span>
             </Link>
 
             <div className="hidden md:flex items-center space-x-6 sm:space-x-8">

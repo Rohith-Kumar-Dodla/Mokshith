@@ -107,14 +107,21 @@ npm run build
 - **Warning:** #F59E0B
 - **Danger:** #EF4444
 
-### Design Style
-- Modern SaaS
-- Enterprise B2B
-- Clean UI
-- Large spacing
-- Soft shadows
-- Rounded corners
-- Professional dashboard feel
+### Operational workspaces
+
+Super Admin, Admin, Supplier Dashboard, and Delivery Partner use [OperationalLayout](src/layouts/OperationalLayout.jsx) with the existing portal sidebar. Each layout supplies its own navigation and account actions. Supplier Dashboard runs under the Super Admin session and route guard. The Vendor workspace uses its shopping layout.
+
+[Operational styles](src/layouts/operational.css) consume the existing Tailwind brand palette and breakpoints. The stylesheet defines shared page, table, form, button, surface, focus, and overlay styles. [OperationalStatus](src/components/common/OperationalStatus.jsx) maps existing status labels to semantic tones. Prefer the shared classes when adding operational pages and retain module-specific layouts where the content requires them.
+
+Use `npx playwright test --config playwright.p2.config.ts operational-layout` for the operational layout matrix and Vendor shell regression. The suite captures each workspace at 390, 768, and 1440 px and checks all nine supported verification widths.
+
+### Vendor storefront
+
+[VendorLayout](src/layouts/VendorLayout.jsx) uses a commerce header, desktop shop links, a mobile tab bar, and account navigation. [Vendor styles](src/layouts/vendor.css) reuse the Tailwind brand palette and scope storefront styles to the Vendor shell. Home, Products, Product Details, and Saved Products share [ProductCard](src/components/vendor/ProductCard.jsx) and the existing cart and wishlist services.
+
+Search and category links use `/vendor/products` with URL parameters. Product search and autocomplete use the customer-visible catalog endpoint. Category filters apply across the catalog. Brand, price, and availability apply to the current page when results are paginated, and price sorting is available for complete result sets. Saved products use the existing wishlist and refresh visible product details through the customer catalog.
+
+Run `npx playwright test --config playwright.vendor-visual.config.ts` for discovery, purchasing, accessibility, and responsive screenshots. Run `npx playwright test --config playwright.admin-live.config.ts` for isolated local backend coverage of staff catalog changes and Vendor visibility.
 
 ## Routing
 

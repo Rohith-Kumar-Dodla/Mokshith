@@ -43,6 +43,7 @@ const logisticsSchema = new mongoose.Schema(
       type: Number,
       default: 0,
     },
+    locationUpdatedAt: Date,
     currentLocation: {
       lat: Number,
       lng: Number,

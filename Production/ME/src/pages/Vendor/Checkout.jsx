@@ -1,488 +1,109 @@
-import React, { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { FiSmartphone, FiTruck, FiCheck } from 'react-icons/fi';
-import PageHeader from '../../components/vendor/PageHeader';
-import BankTransferDetails from '../../components/vendor/BankTransferDetails';
-import useCart from '../../hooks/useCart';
+import { FiArrowLeft, FiCreditCard, FiMapPin, FiShield, FiTruck } from 'react-icons/fi';
+import { useAuth } from '../../context/AuthContext';
+import { useMaintenanceMode } from '../../context/MaintenanceContext';
+import { CartState, CartTotals, cartItemIssue, formatCartMoney } from '../../components/vendor/CartReview';
+import useVendorCart from '../../hooks/useVendorCart';
 import useCheckout from '../../hooks/useCheckout';
 import useCredit from '../../hooks/useCredit';
-import { useBankTransferDetails } from '../../hooks/useBankTransfer';
-import { useAuth } from '../../context/AuthContext';
-import { formatVendorAddressFull, vendorProfileToCheckoutForm } from '../../utils/vendorAddress';
+import { vendorProfileToCheckoutForm } from '../../utils/vendorAddress';
+import { cartOrderKey, pendingOrderKey } from '../../utils/vendorCheckout';
 
-const PAYMENT_METHODS = [
-  { id: 'razorpay', label: 'Online Payment', icon: FiSmartphone, description: 'Pay securely via Razorpay (Test Mode)' },
-  { id: 'cod', label: 'Cash on Delivery', icon: FiTruck, description: 'Pay when you receive the order' },
-];
-
-const GLOBAL_PLACING_KEY = '__b2bCheckoutPlacing';
-const GLOBAL_ORDER_CLICK_MUTEX = '__b2bOrderClickMutex';
-
-const isPlacementLockedGlobally = () =>
-  typeof window !== 'undefined' && window[GLOBAL_PLACING_KEY] === true;
-
-const setPlacementLockedGlobally = (locked) => {
-  if (typeof window !== 'undefined') {
-    window[GLOBAL_PLACING_KEY] = locked;
-  }
-};
-
-const acquireOrderClickMutex = () => {
-  if (typeof window === 'undefined') {
-    return true;
-  }
-  if (window[GLOBAL_ORDER_CLICK_MUTEX]) {
-    return false;
-  }
-  window[GLOBAL_ORDER_CLICK_MUTEX] = true;
-  return true;
-};
-
-const releaseOrderClickMutex = () => {
-  if (typeof window !== 'undefined') {
-    window[GLOBAL_ORDER_CLICK_MUTEX] = false;
-  }
-};
-
-const Checkout = () => {
+export default function Checkout() {
   const { user } = useAuth();
-  const [selectedPayment, setSelectedPayment] = useState('');
-  const { loading, error, cartItems, subtotal, specialDiscount, bulkDiscount, tax, grandTotal, loadCart } = useCart();
-  const { submitting, error: checkoutError, placeOrder, setError: setCheckoutError } = useCheckout({
-    onSuccess: async () => {
-      await loadCart();
-    },
+  const { publicConfig } = useMaintenanceMode();
+  const cart = useVendorCart();
+  const { credit } = useCredit({ autoLoad: publicConfig?.creditSystem === true });
+  const [selected, setSelected] = useState('');
+  const [message, setMessage] = useState('');
+  const [checking, setChecking] = useState(false);
+  const lock = useRef(false);
+  const storageKey = pendingOrderKey(user);
+  const pending = localStorage.getItem(storageKey);
+  const { placeOrder, submitting, error, setError } = useCheckout({
+    onSuccess: cart.loadCart,
+    rememberOrder: id => id ? localStorage.setItem(storageKey, id) : localStorage.removeItem(storageKey),
   });
-  const { credit, loading: creditLoading, validateAmount } = useCredit();
-  const { bankDetails, loading: bankDetailsLoading } = useBankTransferDetails();
-  const [formData, setFormData] = useState({
-    deliveryAddress: '',
-    businessName: '',
-    contactPerson: '',
-    phone: '',
-    email: '',
-    city: '',
-    state: '',
-    pincode: '',
-    specialInstructions: '',
-  });
-  const [validationError, setValidationError] = useState('');
-  const [placementLocked, setPlacementLocked] = useState(false);
-  const placingRef = useRef(false);
-  const placeOrderButtonRef = useRef(null);
-  const orderIdempotencyKeyRef = useRef(null);
+  const address = vendorProfileToCheckoutForm(user || {});
+  const validAddress = address.deliveryAddress.trim().length >= 5 && address.city.trim().length >= 2 && address.state.trim().length >= 2
+    && /^\d{6}$/.test(address.pincode) && /^(?:\+?91[ -]?)?\d{10}$/.test(address.phone.replace(/\s/g, ''));
+  const codOff = publicConfig?.enableCOD === false || publicConfig?.featureFlags?.cod === false;
+  const onlineOff = !/^rzp_(test|live)_/.test(import.meta.env.VITE_RAZORPAY_KEY_ID || '');
+  const methods = [
+    { id: 'razorpay', label: 'Online payment', icon: FiCreditCard, disabled: onlineOff, description: onlineOff ? 'Online payment is unavailable.' : 'Pay through Razorpay using an enabled payment method.' },
+    { id: 'cod', label: 'Cash on delivery', icon: FiTruck, disabled: codOff, description: codOff ? 'Cash on delivery is currently unavailable.' : `${formatCartMoney(cart.grandTotal)} payable on delivery.` },
+  ];
+  if (publicConfig?.creditSystem === true && credit?.status !== 'BLOCKED' && credit?.availableCredit > 0) {
+    if (credit.availableCredit >= cart.grandTotal) methods.push({ id: 'credit', label: 'Credit line', icon: FiCreditCard, description: `${formatCartMoney(credit.availableCredit)} available.` });
+    else if (!onlineOff) methods.push({ id: 'hybrid', label: 'Credit and online payment', icon: FiCreditCard, description: `${formatCartMoney(credit.availableCredit)} credit, then pay ${formatCartMoney(cart.grandTotal - credit.availableCredit)} online.` });
+  }
+  if (publicConfig?.featureFlags?.bankTransfer === true) methods.push({ id: 'bank_transfer', label: 'Bank transfer', icon: FiCreditCard, description: 'Submit proof of transfer after placing your order.' });
 
-  const releasePlacementLock = ({ clearIdempotencyKey = false } = {}) => {
-    placingRef.current = false;
-    setPlacementLocked(false);
-    setPlacementLockedGlobally(false);
-    releaseOrderClickMutex();
-    // Keep the same idempotency key across recoverable failures so retries cannot create a second order
-    if (clearIdempotencyKey) {
-      orderIdempotencyKeyRef.current = null;
-    }
-    if (placeOrderButtonRef.current) {
-      placeOrderButtonRef.current.disabled = false;
-    }
-  };
-
-  useEffect(() => {
-    if (user) {
-      const profileForm = vendorProfileToCheckoutForm(user);
-      setFormData((prev) => ({
-        ...prev,
-        ...profileForm,
-        businessName: profileForm.businessName || prev.businessName,
-        contactPerson: profileForm.contactPerson || prev.contactPerson,
-        phone: profileForm.phone || prev.phone,
-        email: profileForm.email || prev.email,
-        deliveryAddress: profileForm.deliveryAddress || prev.deliveryAddress,
-        city: profileForm.city || prev.city,
-        state: profileForm.state || prev.state,
-        pincode: profileForm.pincode || prev.pincode,
-      }));
-    }
-  }, [user]);
-
-  const vendorAddressDisplay = user?.vendorAddress
-    ? formatVendorAddressFull(user.vendorAddress)
-    : formData.deliveryAddress
-      ? `${formData.deliveryAddress}, ${formData.city}, ${formData.state} - ${formData.pincode}`
-      : '';
-
-  const hasVendorAddress = Boolean(
-    user?.vendorAddress?.line1 || formData.deliveryAddress?.trim()
-  );
-
-  const validateForm = () => {
-    if (!hasVendorAddress) {
-      return 'Business address not found. Please update your address in Vendor Settings before placing an order.';
-    }
-    if (!formData.phone.trim()) return 'Phone number is required';
-    if (!selectedPayment) {
-      return 'Please select a payment method before placing your order.';
-    }
-    return '';
-  };
-
-  const blockDuplicatePlaceOrder = (event) => {
-    if (isPlacementLockedGlobally() || placingRef.current || submitting || placementLocked) {
-      event.preventDefault();
-      event.stopPropagation();
-    }
-  };
-
-  const handlePlaceOrder = (event) => {
-    if (!acquireOrderClickMutex()) {
-      event?.preventDefault?.();
-      return;
-    }
-    if (isPlacementLockedGlobally() || placingRef.current || submitting || placementLocked) {
-      releaseOrderClickMutex();
-      event?.preventDefault?.();
-      return;
-    }
-    placingRef.current = true;
-    setPlacementLocked(true);
-    setPlacementLockedGlobally(true);
-    if (event?.currentTarget) {
-      event.currentTarget.disabled = true;
-    }
-
-    if (!orderIdempotencyKeyRef.current) {
-      orderIdempotencyKeyRef.current = `order-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
-    }
-
-    void (async () => {
-      setCheckoutError(null);
-      setValidationError('');
-
-      const validationMessage = validateForm();
-      if (validationMessage) {
-        setValidationError(validationMessage);
-        releasePlacementLock();
+  async function submit(event) {
+    event.preventDefault();
+    if (lock.current || pending || !validAddress || !methods.some(method => method.id === selected && !method.disabled)) return;
+    lock.current = true;
+    setChecking(true);
+    setError(null);
+    setMessage('');
+    try {
+      const originalKey = await cartOrderKey(cart);
+      const updated = await cart.loadCart();
+      if (!updated?.items?.length || updated.items.some(cartItemIssue)) {
+        setMessage('Some items could not be validated. Review your cart and try again.');
         return;
       }
-
-      if (selectedPayment === 'credit') {
-        const creditError = validateAmount(grandTotal);
-        if (creditError) {
-          setValidationError(creditError);
-          releasePlacementLock();
-          return;
-        }
+      const amount = updated.pricing?.grandTotal ?? cart.grandTotal;
+      const key = await cartOrderKey({ cart: updated, cartItems: updated.items, grandTotal: amount });
+      if (key !== originalKey) {
+        setMessage('Your cart changed. Review the updated summary before confirming again.');
+        return;
       }
-
-      if (selectedPayment === 'hybrid') {
-        if (!credit || credit.availableCredit <= 0) {
-          setValidationError('No credit available for hybrid payment');
-          releasePlacementLock();
-          return;
-        }
-        if (credit.availableCredit >= grandTotal) {
-          setValidationError('Sufficient credit available. Use Credit Line instead.');
-          releasePlacementLock();
-          return;
-        }
-      }
-
-      try {
-        await placeOrder({
-          formData,
-          paymentMethodId: selectedPayment,
-          orderTotal: grandTotal,
-          idempotencyKey: orderIdempotencyKeyRef.current,
-        });
-        // Success navigates away; only clear key if still mounted on this page
-        orderIdempotencyKeyRef.current = null;
-      } catch {
-        releasePlacementLock({ clearIdempotencyKey: false });
-      } finally {
-        releaseOrderClickMutex();
-      }
-    })();
-  };
-
-  if (loading) {
-    return (
-      <div className="space-y-4 sm:space-y-6">
-        <PageHeader
-          title="Order Checkout"
-          subtitle="Complete your order details and select payment method."
-        />
-        <div className="bg-white rounded-lg border border-gray-200 p-8 sm:p-12 text-center">
-          <p className="text-sm text-gray-600">Loading checkout...</p>
-        </div>
-      </div>
-    );
+      await placeOrder({ formData: { ...address, useRegisteredAddress: true }, paymentMethodId: selected, orderTotal: amount, idempotencyKey: key });
+    } catch (failure) {
+      if (failure.code === 'CHECKOUT_TOTAL_CHANGED') await cart.loadCart();
+      setMessage(failure.message || 'Unable to complete your order.');
+    } finally { setChecking(false); lock.current = false; }
   }
 
-  if (error && cartItems.length === 0) {
-    return (
-      <div className="space-y-4 sm:space-y-6">
-        <PageHeader
-          title="Order Checkout"
-          subtitle="Complete your order details and select payment method."
-        />
-        <div className="bg-white rounded-lg border border-gray-200 p-8 sm:p-12 text-center">
-          <h2 className="text-lg sm:text-xl font-semibold text-gray-900 mb-2">Unable to load cart</h2>
-          <p className="text-xs sm:text-sm text-gray-600 mb-4">{error}</p>
-          <Link
-            to="/vendor/cart"
-            className="inline-flex items-center gap-1.5 sm:gap-2 px-4 sm:px-6 py-2.5 h-10 sm:h-12 bg-blue-600 text-white rounded-lg text-xs sm:text-sm font-medium hover:bg-blue-700 transition-colors"
-          >
-            Back to Cart
-          </Link>
-        </div>
+  const busy = checking || submitting;
+  const showPending = pending && !busy;
+  const action = selected === 'razorpay' ? `Pay ${formatCartMoney(cart.grandTotal)}`
+    : selected === 'hybrid' ? `Pay ${formatCartMoney(cart.grandTotal - (credit?.availableCredit || 0))} online` : 'Place order';
+  return <div className="vc-purchase">
+    <header className="vc-heading vc-purchase-heading"><Link to="/vendor/cart" className="vc-link"><FiArrowLeft aria-hidden="true" /> Back to cart</Link>
+      <h1>Order Checkout</h1><p>Review delivery and payment before confirming your order.</p>
+      <ol className="vc-checkout-progress" aria-label="Checkout progress"><li>Cart</li><li aria-current="step">Delivery &amp; payment</li><li>Confirmation</li></ol>
+    </header>
+    {showPending && <div className="vc-panel vc-status"><h2>An order is awaiting payment</h2><p>Check its status or complete payment before placing another order.</p><Link className="vc-button" to={`/vendor/order-success?orderId=${encodeURIComponent(pending)}`}>Open pending order</Link></div>}
+    {!showPending && (cart.cartItems.length === 0 ? <CartState cart={cart} /> : <form onSubmit={submit} className="vc-purchase-layout">
+      <div className="vc-checkout-main">
+        <section className="vc-panel vc-checkout-block" aria-labelledby="checkout-address"><h2 id="checkout-address"><FiMapPin aria-hidden="true" /> Delivery address</h2>
+          <div className="vc-checkout-address"><strong>{address.businessName || address.contactPerson || 'Registered business address'}</strong>
+            {address.deliveryAddress && <p>{[address.deliveryAddress, address.city, address.state, address.pincode].filter(Boolean).join(', ')}</p>}
+            {address.phone && <p>{address.phone}</p>}
+          </div>
+          {!validAddress && <p className="vc-cart-alert">Complete your registered address, PIN code and contact number to continue.</p>}
+          <Link className="vc-link" to="/vendor/settings">Manage business address</Link>
+        </section>
+        <fieldset className="vc-panel vc-checkout-block"><legend className="sr-only">Payment method</legend><h2><FiShield aria-hidden="true" /> Payment method</h2>
+          {methods.map(method => <label key={method.id} className="vc-payment-choice">
+            <input type="radio" name="payment" value={method.id} checked={selected === method.id} disabled={method.disabled || busy}
+              onChange={() => { setSelected(method.id); setMessage(''); setError(null); }} />
+            <method.icon aria-hidden="true" /><span><strong>{method.label}</strong><small>{method.description}</small></span>
+          </label>)}
+        </fieldset>
       </div>
-    );
-  }
-
-  if (cartItems.length === 0) {
-    return (
-      <div className="space-y-4 sm:space-y-6">
-        <PageHeader
-          title="Order Checkout"
-          subtitle="Complete your order details and select payment method."
-        />
-        <div className="bg-white rounded-lg border border-gray-200 p-8 sm:p-12 text-center">
-          <h2 className="text-lg sm:text-xl font-semibold text-gray-900 mb-2">Your cart is empty</h2>
-          <p className="text-xs sm:text-sm text-gray-600 mb-4">Add products before checking out</p>
-          <Link
-            to="/vendor/products"
-            className="inline-flex items-center gap-1.5 sm:gap-2 px-4 sm:px-6 py-2.5 h-10 sm:h-12 bg-blue-600 text-white rounded-lg text-xs sm:text-sm font-medium hover:bg-blue-700 transition-colors"
-          >
-            Browse Products
-          </Link>
-        </div>
-      </div>
-    );
-  }
-
-  return (
-    <div className="space-y-4 sm:space-y-6">
-      <PageHeader
-        title="Order Checkout"
-        subtitle="Complete your order details and select payment method."
-      />
-
-      {(validationError || checkoutError) && (
-        <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
-          {validationError || checkoutError}
-        </div>
-      )}
-
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 sm:gap-6">
-        <div className="lg:col-span-2 space-y-4 sm:space-y-6">
-          <div className="bg-white rounded-lg border border-gray-200 p-4 sm:p-6">
-            <h2 className="text-base sm:text-lg font-semibold text-gray-900 mb-3 sm:mb-4">Delivery Address</h2>
-            <p className="text-sm text-gray-500 mb-4">
-              Your registered business address will be used for this order. Update it in{' '}
-              <Link to="/vendor/settings" className="text-blue-600 hover:text-blue-700 font-medium">
-                Vendor Settings
-              </Link>
-              .
-            </p>
-            <div className="space-y-3 sm:space-y-4">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
-                <div>
-                  <p className="text-xs font-medium text-gray-500 uppercase tracking-wide">Business Name</p>
-                  <p className="text-sm text-gray-900 mt-1">{formData.businessName || '—'}</p>
-                </div>
-                <div>
-                  <p className="text-xs font-medium text-gray-500 uppercase tracking-wide">Contact Person</p>
-                  <p className="text-sm text-gray-900 mt-1">{formData.contactPerson || '—'}</p>
-                </div>
-              </div>
-              <div>
-                <p className="text-xs font-medium text-gray-500 uppercase tracking-wide">Address</p>
-                <p className="text-sm text-gray-900 mt-1 whitespace-pre-wrap">
-                  {vendorAddressDisplay || 'No address on file'}
-                </p>
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
-                <div>
-                  <p className="text-xs font-medium text-gray-500 uppercase tracking-wide">Phone</p>
-                  <p className="text-sm text-gray-900 mt-1">{formData.phone || '—'}</p>
-                </div>
-                <div>
-                  <p className="text-xs font-medium text-gray-500 uppercase tracking-wide">Email</p>
-                  <p className="text-sm text-gray-900 mt-1">{formData.email || '—'}</p>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <div className="bg-white rounded-lg border border-gray-200 p-4 sm:p-6">
-            <h2 className="text-base sm:text-lg font-semibold text-gray-900 mb-3 sm:mb-4">Special Instructions</h2>
-            <textarea
-              value={formData.specialInstructions}
-              onChange={(e) => setFormData({ ...formData, specialInstructions: e.target.value })}
-              rows={3}
-              className="w-full px-4 py-2.5 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
-              placeholder="Any special instructions for delivery (optional)"
-            />
-          </div>
-
-          <div className="bg-white rounded-lg border border-gray-200 p-4 sm:p-6">
-            <h2 className="text-base sm:text-lg font-semibold text-gray-900 mb-1">Payment Method</h2>
-            <p className="text-sm text-gray-500 mb-3 sm:mb-4">Choose Payment Method</p>
-
-            {!creditLoading && credit && (
-              <div className="mb-4 p-3 sm:p-4 bg-blue-50 border border-blue-100 rounded-lg grid grid-cols-1 sm:grid-cols-3 gap-3 text-sm">
-                <div>
-                  <p className="text-blue-600">Credit Limit</p>
-                  <p className="font-semibold text-blue-900">₹{credit.creditLimit.toLocaleString('en-IN')}</p>
-                </div>
-                <div>
-                  <p className="text-blue-600">Used Credit</p>
-                  <p className="font-semibold text-blue-900">₹{credit.usedCredit.toLocaleString('en-IN')}</p>
-                </div>
-                <div>
-                  <p className="text-blue-600">Available Credit</p>
-                  <p className="font-semibold text-blue-900">₹{credit.availableCredit.toLocaleString('en-IN')}</p>
-                </div>
-              </div>
-            )}
-
-            {selectedPayment === 'hybrid' && credit && (
-              <div className="mb-4 p-3 rounded-lg border border-purple-200 bg-purple-50 text-sm text-purple-900">
-                Credit applied: ₹{Math.min(credit.availableCredit, grandTotal).toLocaleString('en-IN')} •
-                Online remainder: ₹{Math.max(grandTotal - credit.availableCredit, 0).toLocaleString('en-IN')}
-              </div>
-            )}
-
-            {selectedPayment === 'bank_transfer' && (
-              <div className="mb-4">
-                <BankTransferDetails
-                  bankDetails={bankDetails}
-                  amount={grandTotal}
-                  loading={bankDetailsLoading}
-                />
-              </div>
-            )}
-
-            <div className="space-y-2 sm:space-y-3">
-              {PAYMENT_METHODS.map((method) => (
-                <button
-                  key={method.id}
-                  type="button"
-                  onClick={() => {
-                    setSelectedPayment(method.id);
-                    setCheckoutError(null);
-                    setValidationError('');
-                  }}
-                  disabled={
-                    (method.id === 'credit' && credit && grandTotal > credit.availableCredit) ||
-                    (method.id === 'hybrid' && (!credit || credit.availableCredit <= 0 || credit.availableCredit >= grandTotal))
-                  }
-                  className={`w-full p-3 sm:p-4 border rounded-lg flex items-start gap-3 sm:gap-4 transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${
-                    selectedPayment === method.id
-                      ? 'border-blue-500 bg-blue-50'
-                      : 'border-gray-300 hover:border-gray-400'
-                  }`}
-                >
-                  <div className={`p-2 rounded-lg ${
-                    selectedPayment === method.id ? 'bg-blue-500 text-white' : 'bg-gray-100 text-gray-600'
-                  }`}>
-                    <method.icon className="w-4 h-4 sm:w-5 sm:h-5" />
-                  </div>
-                  <div className="text-left flex-1">
-                    <h3 className="text-xs sm:text-sm font-medium text-gray-900">{method.label}</h3>
-                    <p className="text-xs text-gray-500">{method.description}</p>
-                  </div>
-                  {selectedPayment === method.id && (
-                    <FiCheck className="w-4 h-4 sm:w-5 sm:h-5 text-blue-600" />
-                  )}
-                </button>
-              ))}
-            </div>
-          </div>
-        </div>
-
-        <div className="lg:col-span-1">
-          <div className="bg-white rounded-lg border border-gray-200 p-4 sm:p-6 sticky top-20 sm:top-24">
-            <h2 className="text-base sm:text-lg font-semibold text-gray-900 mb-3 sm:mb-4">Order Summary</h2>
-
-            <div className="space-y-2 sm:space-y-3 mb-3 sm:mb-4 max-h-48 overflow-y-auto">
-              {cartItems.slice(0, 3).map((item) => (
-                <div key={item.id} className="flex items-center gap-2 sm:gap-3 text-xs sm:text-sm">
-                  <div className="w-10 h-10 sm:w-12 sm:h-12 bg-gray-100 rounded overflow-hidden flex-shrink-0">
-                    {item.productImage ? (
-                      <img src={item.productImage} alt={item.productName} className="w-full h-full object-cover" />
-                    ) : (
-                      <div className="w-full h-full flex items-center justify-center text-[10px] text-gray-400">N/A</div>
-                    )}
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <p className="text-xs sm:text-sm font-medium text-gray-900 truncate">{item.productName}</p>
-                    <p className="text-xs text-gray-500">Qty: {item.quantity}</p>
-                  </div>
-                  <span className="text-xs sm:text-sm font-medium text-gray-900">₹{item.subtotal.toFixed(2)}</span>
-                </div>
-              ))}
-              {cartItems.length > 3 && (
-                <p className="text-xs sm:text-sm text-gray-500 text-center">+{cartItems.length - 3} more items</p>
-              )}
-            </div>
-
-            <hr className="border-gray-200 my-3 sm:my-4" />
-
-            <div className="space-y-2 sm:space-y-3 mb-3 sm:mb-4">
-              <div className="flex justify-between text-xs sm:text-sm">
-                <span className="text-gray-600">Subtotal</span>
-                <span className="font-medium text-gray-900">₹{subtotal.toFixed(2)}</span>
-              </div>
-              <div className="flex justify-between text-xs sm:text-sm">
-                <span className="text-gray-600">Special Discount</span>
-                <span className="font-medium text-green-600">-₹{Number(specialDiscount || 0).toFixed(2)}</span>
-              </div>
-              <div className="flex justify-between text-xs sm:text-sm">
-                <span className="text-gray-600">Bulk Discount</span>
-                <span className="font-medium text-orange-700">-₹{Number(bulkDiscount || 0).toFixed(2)}</span>
-              </div>
-              <div className="flex justify-between text-xs sm:text-sm">
-                <span className="text-gray-600">Tax (18%)</span>
-                <span className="font-medium text-gray-900">₹{tax.toFixed(2)}</span>
-              </div>
-              <div className="flex justify-between text-xs sm:text-sm">
-                <span className="text-gray-600">Delivery</span>
-                <span className="font-medium text-green-600">FREE</span>
-              </div>
-            </div>
-
-            <hr className="border-gray-200 my-3 sm:my-4" />
-
-            <div className="flex justify-between mb-4 sm:mb-6">
-              <span className="text-base sm:text-lg font-semibold text-gray-900">Grand Total</span>
-              <span className="text-lg sm:text-xl font-bold text-gray-900">₹{grandTotal.toFixed(2)}</span>
-            </div>
-
-            <button
-              ref={placeOrderButtonRef}
-              type="button"
-              onClickCapture={blockDuplicatePlaceOrder}
-              onClick={handlePlaceOrder}
-              onDoubleClick={(event) => {
-                event.preventDefault();
-                event.stopPropagation();
-              }}
-              disabled={submitting || placementLocked}
-              className="w-full py-2.5 h-10 sm:h-12 px-4 sm:px-6 bg-blue-600 text-white rounded-lg text-xs sm:text-sm font-medium hover:bg-blue-700 transition-colors disabled:opacity-50"
-            >
-              {submitting
-                ? (['upi', 'online', 'hybrid', 'razorpay'].includes(selectedPayment) ? 'Processing Payment...' : 'Placing Order...')
-                : (['upi', 'online', 'hybrid', 'razorpay'].includes(selectedPayment) ? 'Pay & Place Order' : selectedPayment === 'bank_transfer' ? 'Place Order & Submit Payment' : 'Place Order')}
-            </button>
-
-            <p className="text-xs text-gray-500 text-center mt-2 sm:mt-3">
-              By placing this order, you agree to our Terms & Conditions
-            </p>
-          </div>
-        </div>
-      </div>
-    </div>
-  );
-};
-
-export default Checkout;
+      <aside className="vc-panel vc-purchase-summary" aria-labelledby="checkout-summary"><h2 id="checkout-summary">Order summary</h2>
+        <details className="vc-checkout-review"><summary>{cart.itemCount} {cart.itemCount === 1 ? 'product' : 'products'} · Review items</summary>
+          <ul>{cart.cartItems.map(item => <li key={item.id}><span>{item.productName} × {item.quantity}</span><strong>{formatCartMoney(item.subtotal)}</strong></li>)}</ul>
+        </details>
+        <CartTotals cart={cart} checkout />
+        {(message || error) && <p className="vc-cart-alert" role="alert">{message || error}</p>}
+        {cart.cartItems.some(cartItemIssue) && <Link className="vc-link" to="/vendor/cart">Resolve unavailable items in your cart</Link>}
+        <button className="vc-button" type="submit" disabled={busy || cart.loading || !validAddress || !selected || cart.cartItems.some(cartItemIssue)}>{busy ? (submitting ? 'Processing your order…' : 'Checking your cart…') : action}</button>
+      </aside>
+    </form>)}
+  </div>;
+}

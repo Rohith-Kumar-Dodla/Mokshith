@@ -328,14 +328,25 @@ export const deleteDeliveryAgent = async (id, deleterId, ip) => {
   return { message: 'Delivery agent deleted successfully' };
 };
 
-export const changeUserRole = async (userId, role) => {
+export const changeUserRole = async (userId, role, actorId, ip) => {
   if (!userId || !role) {
     throw new AppError('UserId and role required', 400);
   }
 
-  const user = await repo.updateUserRole(userId, role);
-
-  if (!user) throw new AppError('User not found', 404);
+  const previous = await User.findById(userId).select('role isDeleted');
+  if (!previous || previous.isDeleted) throw new AppError('User not found', 404);
+  if (previous.role === ROLES.SUPER_ADMIN && role !== ROLES.SUPER_ADMIN) {
+    throw new AppError('A Super Admin account cannot be demoted through user management.', 403);
+  }
+  const user = await User.findOneAndUpdate({ _id: userId, role: previous.role, isDeleted: { $ne: true } }, { role },
+    { new: true, runValidators: true });
+  if (!user) throw new AppError('The account role changed. Refresh and retry.', 409);
+  if (user.role !== previous.role && actorId) {
+    await Audit.create({ userId: actorId, action: 'USER_ROLE_CHANGED', entity: 'USER', entityId: user._id,
+      details: `Account role changed from ${previous.role} to ${user.role}`, ip, severity: 'WARNING' });
+    await publishSuperAdminEvent('USER_ROLE_CHANGED', { entityType: 'USER', entityId: user._id, actorId,
+      businessKey: String(user.updatedAt.getTime()), message: 'An account role changed.' });
+  }
 
   return user;
 };
@@ -462,8 +473,6 @@ export const updateConfig = async (config, userId, ip) => {
     });
   }
 
-  await publishSuperAdminEvent('SETTINGS_CHANGED', { entityType: 'SYSTEM_SETTINGS', actorId: userId, entityKey: 'platform', businessKey: String(Date.now()), message: 'Platform configuration was updated.' });
-
   for (const [key, value] of Object.entries(config)) {
     if (
       key === 'maintenanceMode' ||
@@ -486,6 +495,8 @@ export const updateConfig = async (config, userId, ip) => {
       severity: 'WARNING'
     });
   }
+  if (Object.keys(config).length) await publishSuperAdminEvent('SETTINGS_CHANGED', { entityType: 'SYSTEM_SETTINGS', actorId: userId,
+    entityKey: 'platform', businessKey: String(Date.now()), message: 'Platform configuration was updated.' });
   return getConfig();
 };
 
@@ -499,8 +510,8 @@ export const createCategory = async (data, actorId) => {
   return category;
 };
 
-export const deleteCategory = async (id) => {
-  await categoryService.deleteCategory(id);
+export const deleteCategory = async (id, actorId) => {
+  await categoryService.deleteCategory(id, undefined, actorId);
   return { message: 'Category deleted successfully' };
 };
 
@@ -520,6 +531,8 @@ export const createSupplierAccount = async (data, creatorId, ip) => {
   try {
     const supplier = await Supplier.create({ supplierName, companyName, contactPerson, phone: mobile, email, businessAddress, gstNumber: gstNumber || undefined, status: SUPPLIER_STATUS.ACTIVE, role: ROLES.SUPPLIER, userId: user._id, createdBy: creatorId || null });
     await Audit.create({ userId: creatorId, action: 'CREATE_SUPPLIER_ACCOUNT', entity: 'SUPPLIER', entityId: supplier._id, details: `Created supplier account: ${email}`, ip, severity: 'INFO' });
+    await publishSuperAdminEvent('SUPPLIER_ACCOUNT_CREATED', { entityType: 'USER', entityId: supplier._id, actorId: creatorId,
+      message: 'A supplier account was created.' });
     await sendStaffWelcome(user, 'Supplier');
     return { ...supplier.toObject(), userId: user._id };
   } catch (error) {

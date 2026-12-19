@@ -72,16 +72,16 @@ test.describe('PF-PROD Section I | Vendor Browse', () => {
     await expect(page).toHaveURL(new RegExp(`categoryId=${categoryId}`));
   });
 
-  test('PF-PROD-075 | Public WholesaleDeals section', async ({ page }) => {
+  test('PF-PROD-075 | Public wholesale catalog section', async ({ page }) => {
     await page.goto('/');
-    await expect(page.locator('text=/Wholesale|Deals|Products/i').first()).toBeVisible({
+    await expect(page.getByRole('heading', { name: 'Wholesale catalog', exact: true })).toBeVisible({
       timeout: 15000,
     });
   });
 
-  test('PF-PROD-076 | Public ProductCategories section', async ({ page }) => {
+  test('PF-PROD-076 | Public category discovery section', async ({ page }) => {
     await page.goto('/');
-    await expect(page.locator('text=/Categories|Shop by/i').first()).toBeVisible({
+    await expect(page.getByRole('heading', { name: 'Shop by category', exact: true })).toBeVisible({
       timeout: 15000,
     });
   });

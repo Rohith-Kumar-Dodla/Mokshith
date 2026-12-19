@@ -42,6 +42,12 @@ const returnRequestSchema = new mongoose.Schema({
   status: { type: String, enum: Object.values(RETURN_STATUS), default: RETURN_STATUS.REQUESTED, index: true },
   reason: { type: String, enum: RETURN_REASONS, required: true },
   reasonDetails: { type: String, trim: true, maxlength: 1000, default: '' },
+  evidence: [{
+    name: { type: String, maxlength: 120 },
+    contentType: String,
+    digest: { type: String, select: false },
+    data: { type: Buffer, select: false },
+  }],
   requestedResolution: { type: String, enum: RETURN_RESOLUTIONS, required: true },
   finalResolution: { type: String, enum: [...RETURN_RESOLUTIONS, null], default: null },
   items: { type: [itemSchema], validate: value => Array.isArray(value) && value.length > 0 },

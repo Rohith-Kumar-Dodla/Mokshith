@@ -1,6 +1,6 @@
-import { describe, it, expect, beforeEach } from '@jest/globals';
+import { describe, it, expect, beforeAll, afterAll, beforeEach } from '@jest/globals';
 import mongoose from 'mongoose';
-import { MongoMemoryServer } from 'mongodb-memory-server';
+import { setupTestDB, teardownTestDB } from '../helpers/testUtils.js';
 import UserSettings from '../../src/modules/userSettings/userSettings.model.js';
 import {
   getOrCreateUserSettings,
@@ -8,19 +8,10 @@ import {
 } from '../../src/modules/userSettings/userSettings.service.js';
 import AppError from '../../src/errors/AppError.js';
 
-let mongoServer;
-
 describe('UserSettings Service - Unit Tests', () => {
-  beforeEach(async () => {
-    if (!mongoServer) {
-      mongoServer = await MongoMemoryServer.create();
-    }
-    if (mongoose.connection.readyState === 0) {
-      await mongoose.connect(mongoServer.getUri());
-    } else {
-      await UserSettings.deleteMany({});
-    }
-  });
+  beforeAll(() => setupTestDB({ replicaSet: false }), 60000);
+  afterAll(teardownTestDB, 60000);
+  beforeEach(() => UserSettings.deleteMany({}));
 
   it('creates default settings when none exist', async () => {
     const userId = new mongoose.Types.ObjectId();

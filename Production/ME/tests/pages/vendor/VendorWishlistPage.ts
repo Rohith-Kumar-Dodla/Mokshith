@@ -13,11 +13,11 @@ export default class VendorWishlistPage {
 
   async waitForLoad(timeout = 15000) {
     await expect(this.pageHeading()).toBeVisible({ timeout });
-    await this.page.getByText('Loading wishlist...').waitFor({ state: 'hidden', timeout }).catch(() => {});
+    await this.page.getByRole('status', { name: 'Loading saved products' }).waitFor({ state: 'hidden', timeout }).catch(() => {});
   }
 
   pageHeading(): Locator {
-    return this.page.getByRole('heading', { name: 'Wishlist' });
+    return this.page.getByRole('heading', { name: 'Saved products', exact: true });
   }
 
   emptyState(): Locator {
@@ -34,13 +34,13 @@ export default class VendorWishlistPage {
 
   cardByProductName(name: string): Locator {
     return this.page
-      .locator('div.bg-white.rounded-lg.border')
+      .locator('[data-product-card]')
       .filter({ has: this.page.locator('h3', { hasText: name }) })
       .first();
   }
 
   removeButtonForProduct(name: string): Locator {
-    return this.cardByProductName(name).locator('button[title="Remove from Wishlist"]');
+    return this.cardByProductName(name).getByRole('button', { name: /Remove from wishlist/ });
   }
 
   wishlistBadge(): Locator {

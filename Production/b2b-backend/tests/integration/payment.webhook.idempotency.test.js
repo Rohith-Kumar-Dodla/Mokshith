@@ -5,6 +5,9 @@ let paymentService;
 import crypto from 'crypto';
 import { clearDatabase, setupRedis, teardownRedis } from '../helpers/testUtils.js';
 import { redisClient } from '../../src/config/redis.js';
+import Inventory from '../../src/modules/inventory/inventory.model.js';
+import { reserveInventory } from '../../src/modules/inventory/inventory.service.js';
+import { applyOrderStatusUpdate } from '../../src/modules/order/orderStatusSync.js';
 
 describe('Payment Webhook — idempotency and signature handling', () => {
   beforeAll(async () => {
@@ -102,5 +105,41 @@ describe('Payment Webhook — idempotency and signature handling', () => {
       expect(second.message.toLowerCase()).toContain('already');
     }
   }, 20000);
+
+  it('records a verified late capture for review without confirming fulfilment', async () => {
+    const userId = new mongoose.Types.ObjectId();
+    const productId = new mongoose.Types.ObjectId();
+    const inventory = await Inventory.create({ productId, warehouseId: new mongoose.Types.ObjectId(), stock: 1 });
+    const order = await Order.create({
+      userId, items: [{ productId, name: 'Late capture', price: 100, quantity: 1 }],
+      totalAmount: 100, paymentMethod: 'ONLINE', paymentStatus: 'PENDING', status: 'PENDING_PAYMENT',
+      metadata: { inventoryReservationRequired: true },
+      address: { name: 'Buyer', phone: '9999999999', addressLine: '12 Market Street', city: 'Hyderabad', state: 'Telangana', pincode: '500001' },
+    });
+    await reserveInventory(order.id, [{ productId, quantity: 1 }]);
+    const expiredAt = new Date(Date.now() - 1000);
+    await Order.updateOne({ _id: order.id }, { 'inventoryReservation.expiresAt': expiredAt });
+    await Inventory.updateOne({ _id: inventory.id }, { 'checkoutHolds.$[].expiresAt': expiredAt });
+    const competitor = await Order.create({
+      ...order.toObject(), _id: new mongoose.Types.ObjectId(), userId: new mongoose.Types.ObjectId(), orderNumber: undefined,
+    });
+    await reserveInventory(competitor.id, [{ productId, quantity: 1 }]);
+    const transactionId = 'order_expired_reservation';
+    await paymentRepo.createPayment({ orderId: order._id, userId, amount: 100, transactionId, paymentMethod: 'ONLINE', status: 'PENDING' });
+    const raw = JSON.stringify({ event: 'payment.captured', payload: { payment: { entity: {
+      id: 'pay_late_capture', order_id: transactionId, amount: 10000, currency: 'INR', status: 'captured', captured: true,
+    } } } });
+    const signature = crypto.createHmac('sha256', process.env.RAZORPAY_WEBHOOK_SECRET).update(raw).digest('hex');
+    await expect(paymentService.handleWebhook(raw, signature)).resolves.toMatchObject({ status: 'ok' });
+    await expect(paymentService.handleWebhook(raw, signature)).resolves.toMatchObject({ status: 'ok' });
+    const pending = await Order.findById(order._id);
+    expect(pending.metadata.capturedPaymentNeedsReview).toBe(true);
+    expect(pending.status).toBe('PENDING_PAYMENT');
+    expect(pending.paymentStatus).toBe('PAID');
+    expect(await paymentRepo.findByTransactionId(transactionId)).toMatchObject({ status: 'SUCCESS', razorpayPaymentId: 'pay_late_capture' });
+    expect((await Inventory.findById(inventory.id).select('+checkoutHolds')).checkoutHolds[0].orderId).toEqual(competitor._id);
+    await expect(paymentService.initiatePayment(order.id, String(userId))).rejects.toMatchObject({ statusCode: 400 });
+    await expect(applyOrderStatusUpdate(order.id, 'CONFIRMED')).rejects.toMatchObject({ code: 'INVENTORY_REVIEW_REQUIRED' });
+  });
 });
 

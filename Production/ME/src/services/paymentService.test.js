@@ -18,9 +18,9 @@ describe('paymentService', () => {
   it('creates razorpay order', async () => {
     api.post.mockResolvedValue({ data: { success: true, data: { id: 'rzp_order_1' } } });
 
-    await paymentService.createRazorpayOrder(1500);
+    await paymentService.createRazorpayOrder('order-1');
 
-    expect(api.post).toHaveBeenCalledWith('/payments/create-order', { amount: 1500 });
+    expect(api.post).toHaveBeenCalledWith('/payments/create-order', { orderId: 'order-1' });
   });
 
   it('initiates payment for order', async () => {

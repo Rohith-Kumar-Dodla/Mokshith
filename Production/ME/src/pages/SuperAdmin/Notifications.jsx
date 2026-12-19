@@ -1,13 +1,103 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { FiBell, FiCheck, FiRefreshCw } from 'react-icons/fi';
-import PageHeader from '../../components/superadmin/PageHeader';
-import notificationService from '../../services/notificationService';
-import { mapNotifications } from '../../utils/deliveryMapper';
+import { FiBell, FiCheck, FiCreditCard, FiPackage, FiRefreshCw, FiTruck, FiUsers } from 'react-icons/fi';
+import { FilterSelect, ListState, Paginator, dateLabel } from '../../components/superadmin/OperationsView';
+import { readable } from '../../components/superadmin/ManagementView';
+import useNotifications from '../../hooks/useNotifications';
 import { getUserFacingErrorMessage } from '../../utils/apiResponse';
 
-export default function Notifications(){const navigate=useNavigate();const[rows,setRows]=useState([]),[page,setPage]=useState(1),[pages,setPages]=useState(1),[read,setRead]=useState(''),[category,setCategory]=useState(''),[loading,setLoading]=useState(true),[error,setError]=useState('');
- const load=useCallback(async()=>{setLoading(true);setError('');try{const response=await notificationService.getNotifications({page,limit:20,read:read||undefined,category:category||undefined});const payload=response?.data??response;setRows(mapNotifications(payload?.notifications||[]));setPages(payload?.pagination?.pages||1);}catch(e){setError(getUserFacingErrorMessage(e,'Failed to load notifications'));}finally{setLoading(false);}},[page,read,category]);useEffect(()=>{load();},[load]);
- const open=async item=>{if(!item.read){await notificationService.markAsRead(item.id);setRows(current=>current.map(row=>row.id===item.id?{...row,read:true,isRead:true}:row));}if(item.actionUrl)navigate(item.actionUrl);};
- const allRead=async()=>{await notificationService.markAllAsRead();setRows(current=>current.map(row=>({...row,read:true,isRead:true})));};
- return <div className="space-y-6"><PageHeader title="Notification Center" subtitle="Global business and operational events for Super Admin." actions={<div className="flex gap-2"><button type="button" onClick={allRead} className="inline-flex min-h-[44px] items-center gap-2 rounded-lg border px-3"><FiCheck/> Mark all read</button><button type="button" onClick={load} className="inline-flex min-h-[44px] items-center gap-2 rounded-lg border px-3"><FiRefreshCw/> Refresh</button></div>}/><div className="flex flex-wrap gap-3 rounded-xl border bg-white p-4"><select className="min-h-[44px] rounded-lg border px-3" value={read} onChange={e=>{setRead(e.target.value);setPage(1);}}><option value="">All notifications</option><option value="false">Unread</option><option value="true">Read</option></select><select className="min-h-[44px] rounded-lg border px-3" value={category} onChange={e=>{setCategory(e.target.value);setPage(1);}}><option value="">All categories</option>{['USER','CATALOG','SUPPLIER','ORDER','PAYMENT','LOGISTICS','INVENTORY','SYSTEM'].map(x=><option key={x}>{x}</option>)}</select></div>{error&&<div className="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-700">{error}<button type="button" onClick={load} className="ml-2 underline">Retry</button></div>}<div className="space-y-3">{loading?<p className="rounded-xl border bg-white p-8 text-center text-sm text-gray-500">Loading notifications…</p>:rows.length===0?<p className="rounded-xl border bg-white p-8 text-center text-sm text-gray-500">No notifications found.</p>:rows.map(item=><button type="button" key={item.id} onClick={()=>open(item)} className={`flex w-full items-start gap-3 rounded-xl border p-4 text-left ${item.read?'bg-white':'border-blue-200 bg-blue-50'}`}><span className="rounded-lg bg-blue-100 p-2"><FiBell className="text-blue-600"/></span><span className="min-w-0 flex-1"><span className="flex flex-wrap items-center gap-2"><strong className="text-sm">{item.title}</strong><span className="rounded bg-gray-100 px-2 py-0.5 text-[10px]">{item.category}</span><span className="text-[10px] text-gray-500">{item.severity}</span></span><span className="mt-1 block text-sm text-gray-600">{item.message}</span><span className="mt-2 block text-xs text-gray-400">{item.time}</span></span></button>)}</div><div className="flex items-center justify-between"><button disabled={page<=1} onClick={()=>setPage(p=>p-1)} className="min-h-[44px] rounded-lg border px-4 disabled:opacity-40">Previous</button><span className="text-sm">Page {page} of {pages}</span><button disabled={page>=pages} onClick={()=>setPage(p=>p+1)} className="min-h-[44px] rounded-lg border px-4 disabled:opacity-40">Next</button></div></div>}
+const categories = ['USER', 'ACCOUNT', 'CATALOG', 'SUPPLIER', 'ORDER', 'PAYMENT', 'LOGISTICS', 'INVENTORY', 'SYSTEM'];
+const categoryIcons = { USER: FiUsers, ACCOUNT: FiUsers, CATALOG: FiPackage, ORDER: FiPackage,
+  SUPPLIER: FiPackage, INVENTORY: FiPackage, PAYMENT: FiCreditCard, LOGISTICS: FiTruck };
+const permittedRoute = (url) => typeof url === 'string' && /^\/(super-admin|supplier-dashboard)\//.test(url)
+  && !url.includes('\\') && !Array.from(url).some((character) => character.charCodeAt(0) <= 32)
+  && /^\/(super-admin|supplier-dashboard)\//.test(new URL(url, window.location.origin).pathname);
+
+export default function Notifications() {
+  const navigate = useNavigate();
+  const [page, setPage] = useState(1);
+  const [read, setRead] = useState('');
+  const [category, setCategory] = useState('');
+  const [actionError, setActionError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const writing = useRef(false);
+  const inbox = useNotifications({ page, read: read || undefined, category: category || undefined });
+  const pages = inbox.pagination?.pages;
+  const groups = Map.groupBy ? Map.groupBy(inbox.notifications, (item) => dateLabel(item.createdAt))
+    : inbox.notifications.reduce((days, item) => {
+      const day = dateLabel(item.createdAt);
+      days.set(day, [...(days.get(day) || []), item]);
+      return days;
+    }, new Map());
+
+  useEffect(() => {
+    if (pages != null && page > Math.max(1, pages)) setPage(Math.max(1, pages));
+  }, [page, pages]);
+
+  async function act(item, open = false) {
+    if (writing.current) return;
+    writing.current = true;
+    setBusy(true);
+    setActionError('');
+    try {
+      if (!item) await inbox.markAllAsRead();
+      else {
+        if (!item.read) await inbox.markAsRead(item.id);
+        if (open && permittedRoute(item.actionUrl)) navigate(item.actionUrl);
+      }
+    } catch (failure) {
+      setActionError(getUserFacingErrorMessage(failure, 'Unable to mark notifications as read.'));
+    } finally {
+      writing.current = false;
+      setBusy(false);
+    }
+  }
+
+  return <div className="sa-page">
+    <header className="sa-page-heading"><div><h1>Notifications</h1><p>Stay informed about important platform activity.</p></div>
+      <div className="flex flex-wrap gap-2">
+        <button className="sa-action" type="button" disabled={busy || !inbox.unreadCount} onClick={() => act()}><FiCheck aria-hidden="true" /> Mark all as read</button>
+        <button className="sa-action" type="button" disabled={busy || inbox.loading} onClick={inbox.refreshNotifications}><FiRefreshCw aria-hidden="true" /> Refresh</button>
+      </div>
+    </header>
+    {actionError && <p role="alert" className="sa-error">{actionError}</p>}
+    <section className="sa-panel" aria-label="Notifications">
+      <div className="sa-ops-toolbar"><label>Read status<select value={read} onChange={(event) => { setPage(1); setRead(event.target.value); }}>
+        <option value="">All notifications</option><option value="false">Unread</option><option value="true">Read</option>
+      </select></label>
+        <FilterSelect label="Category" value={category} all="All categories" options={categories} onChange={(value) => { setPage(1); setCategory(value); }} />
+        <p className="text-sm text-slate-600" aria-live="polite">{inbox.unreadCount} unread</p>
+      </div>
+      {inbox.loading || inbox.error || !groups.size
+        ? <ListState resource={{ ...inbox, refresh: inbox.refreshNotifications }} empty="No notifications match these filters." />
+        : Array.from(groups, ([day, items]) => <section className="border-t border-slate-100" key={day}>
+          <h2 className="px-4 pt-4 text-xs font-semibold text-slate-600">{day}</h2>
+          <ul className="divide-y divide-slate-100">
+            {items.map((item) => {
+              const Icon = categoryIcons[item.category] || FiBell;
+              return <li key={item.id} className={'flex flex-wrap items-start gap-3 p-4 ' + (item.read ? '' : 'bg-blue-50/70')}>
+              <Icon className="mt-1 shrink-0 text-blue-700" aria-hidden="true" />
+              <div className="min-w-0 flex-1 break-words">
+                <h3 className="text-sm font-semibold">{item.title}</h3>
+                <p className="my-1 text-sm text-slate-700">{item.message}</p>
+                <p className="text-xs text-slate-600">{[readable(item.category), readable(item.severity), item.read ? 'Read' : 'Unread'].join(' · ')}
+                  {item.createdAt && <> · <time dateTime={item.createdAt}>{new Date(item.createdAt).toLocaleTimeString('en-IN', {
+                    hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kolkata',
+                  })}</time></>}</p>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {permittedRoute(item.actionUrl) && <button type="button" className="sa-action" disabled={busy} onClick={() => act(item, true)}>
+                  Open<span className="sr-only"> {item.title}</span>
+                </button>}
+                {!item.read && <button type="button" className="sa-action" disabled={busy} onClick={() => act(item)}>
+                  Mark as read<span className="sr-only"> {item.title}</span>
+                </button>}
+              </div>
+            </li>;
+            })}
+          </ul>
+        </section>)}
+      <Paginator page={page} pages={pages} loading={inbox.loading || busy} onPage={setPage} />
+    </section>
+  </div>;
+}

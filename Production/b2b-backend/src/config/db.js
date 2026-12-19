@@ -15,8 +15,8 @@ let memoryServer = null;
 let activeDatabaseName = null;
 
 async function resolveInMemoryUri() {
-  const { MongoMemoryServer } = await import('mongodb-memory-server');
-  memoryServer = await MongoMemoryServer.create();
+  const { MongoMemoryReplSet } = await import('mongodb-memory-server');
+  memoryServer = await MongoMemoryReplSet.create({ replSet: { count: 1, storageEngine: 'wiredTiger' } });
   const uri = memoryServer.getUri('b2b-ecommerce');
   logger.warn('Using in-memory MongoDB for development (USE_IN_MEMORY_MONGO=true)');
   return uri;
@@ -131,15 +131,15 @@ const connectDB = async () => {
     }
 
     try {
-      const status = await mongoose.connection.db.admin().serverStatus();
-      isReplicaSet = !!status.repl;
+      const topology = await mongoose.connection.db.admin().command({ hello: 1 });
+      isReplicaSet = Boolean(topology.setName || topology.msg === 'isdbgrid');
     } catch {
       logger.warn('Could not detect replica set status, defaulting to standalone mode');
       isReplicaSet = false;
     }
 
     if (isReplicaSet) {
-      logger.info('MongoDB Transaction support enabled (Replica Set detected)');
+      logger.info('MongoDB transaction-capable topology detected');
     } else {
       logger.warn('MongoDB Transactions disabled (Standalone mode detected)');
     }

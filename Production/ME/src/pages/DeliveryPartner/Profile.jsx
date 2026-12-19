@@ -108,7 +108,7 @@ const Profile = () => {
 
   if (loading) {
     return (
-      <div className="space-y-4 sm:space-y-6">
+      <div className="op-page op-fields">
         <ProfileSkeleton />
       </div>
     );
@@ -116,7 +116,7 @@ const Profile = () => {
 
   if (profileError && !loadedProfile) {
     return (
-      <div className="space-y-4 sm:space-y-6">
+      <div className="op-page op-fields">
         <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-6 text-center">
           <p className="text-sm text-red-700 mb-4">{profileError}</p>
           <button
@@ -134,13 +134,13 @@ const Profile = () => {
 
   if (!loadedProfile) {
     return (
-      <div className="space-y-4 sm:space-y-6">
+      <div className="op-page op-fields">
         <div className="rounded-lg border border-gray-200 bg-gray-50 px-4 py-6 text-center">
           <p className="text-sm text-gray-600 mb-4">No profile data available.</p>
           <button
             type="button"
             onClick={refreshProfile}
-            className="inline-flex items-center gap-2 px-4 py-2 bg-blue-600 text-white rounded-lg text-sm hover:bg-blue-700"
+            className="sa-button inline-flex items-center gap-2 px-4 py-2 text-sm"
           >
             <FiRefreshCw size={16} />
             Load Profile
@@ -154,7 +154,7 @@ const Profile = () => {
   const formProfile = isEditing ? editedProfile : profile;
 
   return (
-    <div className="space-y-4 sm:space-y-6">
+    <div className="op-page op-fields">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h1 className="text-xl sm:text-2xl lg:text-3xl font-bold text-gray-900">Delivery Partner Profile</h1>
@@ -166,7 +166,7 @@ const Profile = () => {
               {uploadingPhoto ? 'Uploading...' : 'Change photo'}
               <input type="file" accept="image/jpeg,image/png,image/webp" className="hidden" onChange={handlePhotoChange} disabled={uploadingPhoto} />
             </label>
-            <button onClick={handleEdit} className="inline-flex items-center gap-1.5 sm:gap-2 px-3 sm:px-4 py-2.5 min-h-[44px] bg-blue-600 text-white rounded-lg text-xs sm:text-sm font-medium hover:bg-blue-700 transition-colors"><FiEdit2 size={16} /> Edit Profile</button>
+            <button onClick={handleEdit} className="sa-button inline-flex items-center gap-1.5 sm:gap-2 px-3 sm:px-4 py-2.5 min-h-[44px] text-xs sm:text-sm font-medium transition-colors"><FiEdit2 size={16} /> Edit Profile</button>
           </div>
         )}
       </div>
@@ -183,7 +183,7 @@ const Profile = () => {
         </div>
 
         <div className="lg:col-span-2 space-y-4 sm:space-y-6">
-          <div className="bg-white rounded-xl border border-gray-200 p-4 sm:p-6">
+          <div className="op-panel p-4 sm:p-6">
             <h3 className="text-sm sm:text-base font-semibold text-gray-900 mb-4 sm:mb-6 flex items-center gap-2">
               <FiUser size={16} className="text-blue-500" />
               Personal Information
@@ -244,7 +244,7 @@ const Profile = () => {
             </div>
           </div>
 
-          <div className="bg-white rounded-xl border border-gray-200 p-4 sm:p-6">
+          <div className="op-panel p-4 sm:p-6">
             <h3 className="text-sm sm:text-base font-semibold text-gray-900 mb-4 sm:mb-6 flex items-center gap-2">
               <FiTruck size={16} className="text-blue-500" />
               Vehicle Information
@@ -265,7 +265,7 @@ const Profile = () => {
             </div>
           </div>
 
-          <div className="bg-white rounded-xl border border-gray-200 p-4 sm:p-6">
+          <div className="op-panel p-4 sm:p-6">
             <h3 className="text-sm sm:text-base font-semibold text-gray-900 mb-4 sm:mb-6 flex items-center gap-2">
               <FiMapPin size={16} className="text-blue-500" />
               Area Information
@@ -290,7 +290,7 @@ const Profile = () => {
             </div>
           </div>
 
-          <div className="bg-white rounded-xl border border-gray-200 p-4 sm:p-6">
+          <div className="op-panel p-4 sm:p-6">
             <h3 className="text-sm sm:text-base font-semibold text-gray-900 mb-4 sm:mb-6 flex items-center gap-2">
               <FiShield size={16} className="text-blue-500" />
               Account Status
@@ -311,7 +311,7 @@ const Profile = () => {
             </div>
           </div>
 
-          <div className="bg-white rounded-xl border border-gray-200 p-4 sm:p-6">
+          <div className="op-panel p-4 sm:p-6">
             <h3 className="text-sm sm:text-base font-semibold text-gray-900 mb-4 sm:mb-6">Emergency Contact</h3>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 sm:gap-6">
               <div>
@@ -341,7 +341,7 @@ const Profile = () => {
               <button
                 onClick={handleSave}
                 disabled={actionLoading}
-                className="inline-flex items-center gap-1.5 sm:gap-2 px-4 sm:px-6 py-2.5 h-10 sm:h-12 bg-blue-600 text-white rounded-lg text-xs sm:text-sm font-medium hover:bg-blue-700 transition-colors disabled:opacity-50"
+                className="sa-button inline-flex items-center gap-1.5 sm:gap-2 px-4 sm:px-6 py-2.5 h-10 sm:h-12 text-xs sm:text-sm font-medium transition-colors disabled:opacity-50"
               >
                 <FiSave size={16} />
                 {actionLoading ? 'Saving...' : 'Save Changes'}

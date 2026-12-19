@@ -36,11 +36,12 @@ const authService = {
     return response.data;
   },
 
-  uploadProfileImage: async (file) => {
+  uploadProfileImage: async (file, onProgress) => {
     const formData = new FormData();
     formData.append('image', file);
     const response = await api.post('/users/profile-image', formData, {
       headers: { 'Content-Type': 'multipart/form-data' },
+      ...(onProgress && { onUploadProgress: ({ loaded, total }) => { if (total) onProgress(Math.round(loaded / total * 100)); } }),
     });
     return response.data;
   },

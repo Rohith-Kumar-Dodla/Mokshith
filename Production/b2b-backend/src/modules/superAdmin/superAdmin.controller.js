@@ -17,7 +17,9 @@ export const getUsers = asyncHandler(async (req, res) => {
 export const updateUserRole = asyncHandler(async (req, res) => {
   const user = await service.changeUserRole(
     req.params.id,
-    req.body.role
+    req.body.role,
+    req.user?._id,
+    req.ip
   );
 
   successResponse(res, user, 'User role updated');
@@ -106,7 +108,7 @@ export const createCategory = asyncHandler(async (req, res) => {
 });
 
 export const deleteCategory = asyncHandler(async (req, res) => {
-  const result = await service.deleteCategory(req.params.id);
+  const result = await service.deleteCategory(req.params.id, req.user?._id);
   successResponse(res, result);
 });
 

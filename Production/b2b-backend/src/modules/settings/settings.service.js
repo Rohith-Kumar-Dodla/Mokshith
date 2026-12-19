@@ -64,7 +64,7 @@ export const getAllSettings = async () => {
 export const getPublicConfig = async () => {
   const settings = await getAllSettings();
   const platform = await getPlatformSettings();
-  const publicKeys = ['allowRegistration', 'enableCOD', 'siteName', 'defaultCurrency', 'featureFlags'];
+  const publicKeys = ['allowRegistration', 'enableCOD', 'creditSystem', 'siteName', 'defaultCurrency', 'featureFlags'];
   
   const config = settings.reduce((acc, s) => {
     if (publicKeys.includes(s.key)) {

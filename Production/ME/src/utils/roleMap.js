@@ -21,13 +21,13 @@ const DASHBOARD_ROUTES = {
 };
 
 export function mapBackendRoleToFrontend(backendRole) {
-  return BACKEND_TO_FRONTEND_ROLE[backendRole] ?? null;
+  return Object.hasOwn(BACKEND_TO_FRONTEND_ROLE, backendRole) ? BACKEND_TO_FRONTEND_ROLE[backendRole] : null;
 }
 
 export function mapFrontendRoleToBackend(frontendRole) {
-  return FRONTEND_TO_BACKEND_ROLE[frontendRole] ?? null;
+  return Object.hasOwn(FRONTEND_TO_BACKEND_ROLE, frontendRole) ? FRONTEND_TO_BACKEND_ROLE[frontendRole] : null;
 }
 
 export function getDashboardRoute(frontendRole) {
-  return DASHBOARD_ROUTES[frontendRole] ?? '/';
+  return Object.hasOwn(DASHBOARD_ROUTES, frontendRole) ? DASHBOARD_ROUTES[frontendRole] : '/';
 }

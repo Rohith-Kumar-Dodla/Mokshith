@@ -3,6 +3,7 @@ import { findLocalMedia, sendPrivateFile } from '../../utils/privateMedia.js';
 import { asyncHandler } from '../../utils/asyncHandler.js';
 import * as service from './order.service.js';
 import { successResponse } from '../../utils/responseHandler.js';
+import { withOrderReference } from '../../utils/orderReference.js';
 
 export const createOrder = asyncHandler(async (req, res) => {
   // TEMP LOG: trace incoming order creation attempts (for debug)
@@ -25,7 +26,7 @@ export const createOrder = asyncHandler(async (req, res) => {
     req.body
   );
 
-  successResponse(res, order, 'Order created');
+  successResponse(res, withOrderReference(order), 'Order created');
 });
 
 export const getOrders = asyncHandler(async (req, res) => {
@@ -53,7 +54,8 @@ export const updateOrderStatus = asyncHandler(async (req, res) => {
     req.params.id,
     req.body.status,
     req.user,
-    req.body.note
+    req.body.note,
+    req.body.expectedStatus
   );
 
   successResponse(res, order, 'Order status updated');

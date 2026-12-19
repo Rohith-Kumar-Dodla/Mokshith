@@ -7,6 +7,7 @@ import { CATALOG_SCOPE } from '../../constants/catalogScope.js';
 import { assertCustomerCatalogProduct } from './productCatalog.utils.js';
 import { validateBulkPricingTiers } from '../../utils/bulkPricing.utils.js';
 import Promotion from '../promotion/promotion.model.js';
+import Category from '../category/category.model.js';
 import { publishSuperAdminEvent } from '../notification/businessNotification.service.js';
 import { logAction } from '../audit/audit.service.js';
 
@@ -29,7 +30,7 @@ async function attachActivePromotions(products) {
     productIds: { $in: ids },
     $or: [{ startAt: null }, { startAt: { $lte: now } }],
     $and: [{ $or: [{ endAt: null }, { endAt: { $gt: now } }] }, { $or: [{ expiresAt: null }, { expiresAt: { $gt: now } }] }],
-  }).select('name message code discountType value maxDiscount promotionKind discountApplication minimumQuantity productIds status startAt endAt expiresAt').lean();
+  }).select('name message code discountType value maxDiscount target promotionKind discountApplication minimumQuantity productIds status startAt endAt expiresAt').lean();
   const byProduct = new Map();
   for (const promotion of promotions) {
     for (const id of promotion.productIds || []) {
@@ -61,7 +62,9 @@ const productCache = {
 import { onProductCreated } from './product.events.js';
 import {
   ensureProductInventory,
+  getAvailableStockByProduct,
   syncProductStockToInventory,
+  withInventoryTransaction,
 } from '../inventory/inventory.service.js';
 
 function applyBulkPricingValidation(data, basePriceOverride) {
@@ -84,6 +87,9 @@ export const createProduct = async (data) => {
   }
 
   applyBulkPricingValidation(data);
+  if (data.catalogScope !== CATALOG_SCOPE.SUPPLIER_ONLY && await Category.exists({ _id: data.categoryId, procurementOnly: true })) {
+    throw new AppError('Publish the procurement category before creating a customer listing in it.', 409);
+  }
 
   const product = await repo.createProduct({
     ...data,
@@ -105,6 +111,11 @@ export const createProduct = async (data) => {
   return serializeProduct(product);
 };
 
+async function withAvailableStock(products) {
+  const availability = await getAvailableStockByProduct(products.map(product => product._id));
+  return products.map(product => ({ ...product, stock: availability.get(String(product._id)) ?? 0 }));
+}
+
 export const getProducts = async (query) => {
   // Parse and enforce pagination limits
   const { page, limit, skip } = parsePaginationParams(query);
@@ -118,10 +129,12 @@ export const getProducts = async (query) => {
     !search &&
     !query._refresh;
   if (isDefaultQuery && productCache.data && (Date.now() - productCache.lastFetched < productCache.ttl)) {
-    return productCache.data;
+    return { ...productCache.data, products: await withAvailableStock(productCache.data.products) };
   }
 
   const filter = buildProductFilter({ categoryId, search });
+  const hiddenCategories = await Category.distinct('_id', { $or: [{ isActive: false }, { procurementOnly: true }] });
+  if (hiddenCategories.length) filter.$and = [{ categoryId: { $nin: hiddenCategories } }];
 
   // Get total count and products in parallel
   const [products, total] = await Promise.all([
@@ -145,43 +158,64 @@ export const getProducts = async (query) => {
     productCache.lastFetched = Date.now();
   }
 
-  return result;
+  return { ...result, products: await withAvailableStock(result.products) };
 };
 
-export const getProductById = async (id) => {
+export const getProductById = async (id, { customer = false } = {}) => {
   const product = await repo.findById(id);
 
   if (!product) throw new AppError('Product not found', 404);
 
   assertCustomerCatalogProduct(product);
+  if (customer && (product.isActive === false || product.categoryId?.isActive === false || product.categoryId?.procurementOnly)) {
+    throw new AppError('Product not found', 404);
+  }
 
   const [withPromotion] = await attachActivePromotions([product]);
-  return serializeProduct(withPromotion);
+  const serialized = serializeProduct(withPromotion);
+  return customer ? (await withAvailableStock([serialized]))[0] : serialized;
 };
+
+async function updateProductAndWarehouseStock(id, data) {
+  return withInventoryTransaction(async session => {
+    const product = await repo.updateProduct(id, data, {}, { session });
+    if (!product) throw new AppError('Product not found', 404);
+    await syncProductStockToInventory(product, { session });
+    return repo.findById(id).session(session).lean();
+  });
+}
 
 export const updateProduct = async (id, data) => {
   const product = await repo.findById(id);
 
   if (!product) throw new AppError('Product not found', 404);
+  if (data.categoryId && product.catalogScope !== CATALOG_SCOPE.SUPPLIER_ONLY
+    && await Category.exists({ _id: data.categoryId, procurementOnly: true })) {
+    throw new AppError('Publish the procurement category before moving a customer listing into it.', 409);
+  }
 
   if (data.bulkPricing !== undefined) {
     const effectivePrice = data.price ?? product.price;
     applyBulkPricingValidation(data, effectivePrice);
   }
 
-  const updatedProduct = await repo.updateProduct(id, data);
+  const updatedProduct = data.stock === undefined
+    ? await repo.updateProduct(id, data)
+    : await updateProductAndWarehouseStock(id, data);
 
   if (!updatedProduct) throw new AppError('Product not found', 404);
 
-  if (data.stock !== undefined) {
-    await syncProductStockToInventory(updatedProduct);
-  } else {
+  if (data.stock === undefined) {
     await ensureProductInventory(updatedProduct);
   }
 
   productCache.data = null;
 
   await publishSuperAdminEvent('PRODUCT_UPDATED', { entityType: 'PRODUCT', entityId: updatedProduct._id, businessKey: String(updatedProduct.updatedAt?.getTime?.() || Date.now()), message: `Product “${updatedProduct.name}” was updated.` });
+  if (updatedProduct.price !== product.price) {
+    await publishSuperAdminEvent('PRODUCT_PRICE_CHANGED', { entityType: 'PRODUCT', entityId: updatedProduct._id,
+      businessKey: String(updatedProduct.updatedAt?.getTime?.()), message: `The price for ${updatedProduct.name} changed.` });
+  }
 
   return serializeProduct(updatedProduct);
 };
@@ -211,6 +245,8 @@ export const deleteProduct = async (id, actor = {}, version) => {
 
   productCache.data = null;
 
+  await publishSuperAdminEvent('PRODUCT_DEACTIVATED', { entityType: 'PRODUCT', entityId: product._id, actorId: actor.userId,
+    businessKey: String(updated?.updatedAt?.getTime?.() || Date.now()), message: `Product ${product.name} was deactivated.` });
   return { message: 'Product deactivated successfully to preserve historical records', archived: true };
 };
 
@@ -219,11 +255,7 @@ export const updateStock = async (id, stock) => {
     throw new AppError('Stock cannot be negative', 400);
   }
 
-  const product = await repo.updateProduct(id, { stock });
-
-  if (!product) throw new AppError('Product not found', 404);
-
-  await syncProductStockToInventory(product);
+  const product = await updateProductAndWarehouseStock(id, { stock });
   productCache.data = null;
 
   await publishSuperAdminEvent(stock <= (product.lowStockThreshold || 10) ? 'INVENTORY_LOW_STOCK' : 'PRODUCT_STOCK_CHANGED', { entityType: 'PRODUCT', entityId: product._id, businessKey: `stock:${stock}`, message: `Stock for “${product.name}” changed to ${stock}.` });

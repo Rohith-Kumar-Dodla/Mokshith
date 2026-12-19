@@ -10,6 +10,7 @@ const notificationSchema = {
 const preferenceSchema = {
   language: { type: String, enum: ['en', 'hi', 'te'], default: 'en' },
   theme: { type: String, enum: ['light', 'dark', 'system'], default: 'light' },
+  dashboardRefreshSeconds: { type: Number, enum: [60, 120, 300], default: 120 },
   dashboardLayout: { type: String, enum: ['default', 'compact', 'detailed'], default: 'default' },
 };
 

@@ -1,98 +1,71 @@
-import React, { useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import PageHeader from '../../components/vendor/PageHeader';
-import WishlistCard from '../../components/vendor/WishlistCard';
-import useWishlist from '../../hooks/useWishlist';
-import useCart from '../../hooks/useCart';
+import { FiChevronRight, FiHeart } from 'react-icons/fi';
+import ProductCard from '../../components/vendor/ProductCard';
+import useVendorWishlist from '../../components/vendor/useVendorWishlist';
+import { StorefrontError, StorefrontNotice, StorefrontSkeleton, useStorefrontActions } from '../../components/vendor/StorefrontFeedback';
+import productService from '../../services/productService';
+import { mapBackendProduct } from '../../utils/productMapper';
+import { unwrapApiData } from '../../utils/apiResponse';
 
-const Wishlist = () => {
-  const { loading, error, wishlistItems, removeFromWishlist, actionLoading } = useWishlist();
-  const { addToCart } = useCart({ autoLoad: false });
-  const [toast, setToast] = useState(null);
+const PAGE_SIZE = 12;
 
-  const showToast = (type, message) => {
-    setToast({ type, message });
-    window.setTimeout(() => setToast(null), 4000);
-  };
+export default function Wishlist() {
+  const { loading, error, wishlistItems, loadWishlist, removeFromWishlist, actionLoading } = useVendorWishlist();
+  const actions = useStorefrontActions();
+  const [requestedPage, setPage] = useState(1);
+  const [resolved, setResolved] = useState(null);
+  const [revision, setRevision] = useState(0);
+  const [removeError, setRemoveError] = useState('');
+  const pages = Math.max(1, Math.ceil((wishlistItems?.length || 0) / PAGE_SIZE));
+  const page = Math.min(requestedPage, pages);
+  const visible = useMemo(() => (wishlistItems || []).slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE), [wishlistItems, page]);
+  const visibleKey = visible.map(({ productId }) => productId).join('|');
+  const entries = resolved?.key === visibleKey ? resolved.entries : null;
 
-  const handleAddToCart = async (item) => {
-    const quantity = Number(item.minimumOrderQuantity ?? 1);
+  useEffect(() => {
+    if (!visibleKey) return undefined;
+    let current = true;
+    const ids = visibleKey.split('|');
+    Promise.all(ids.map(async (id) => {
+      try {
+        const product = mapBackendProduct(unwrapApiData(await productService.getProductById(id)));
+        return { id, product };
+      } catch (loadError) {
+        return { id, failed: ![403, 404].includes(loadError.response?.status) };
+      }
+    })).then(items => { if (current) setResolved({ key: visibleKey, entries: items }); });
+    return () => { current = false; };
+  }, [visibleKey, revision]);
 
-    try {
-      await addToCart(item.productId, quantity);
-      showToast('success', `${item.productName} added to cart`);
-    } catch (addError) {
-      showToast('error', addError.message || 'Failed to add item to cart');
-    }
-  };
-
-  const handleRemove = async (itemId) => {
-    try {
-      await removeFromWishlist(itemId);
-      showToast('success', 'Removed from wishlist');
-    } catch (removeError) {
-      showToast('error', removeError.message || 'Failed to remove item');
-    }
-  };
-
-  if (loading) {
-    return (
-      <div className="bg-white rounded-lg border border-gray-200 p-8 sm:p-12 text-center">
-        <p className="text-sm text-gray-600">Loading wishlist...</p>
-      </div>
-    );
+  async function removeUnavailable(id) {
+    setRemoveError('');
+    try { await removeFromWishlist(id); }
+    catch (removeFailure) { setRemoveError(removeFailure.message || 'Could not remove this item.'); }
   }
 
-  return (
-    <div className="space-y-4 sm:space-y-6">
-      <PageHeader
-        title="Wishlist"
-        subtitle={`Saved products (${wishlistItems.length})`}
-      />
-
-      {toast && (
-        <div
-          className={`rounded-lg border p-3 sm:p-4 ${
-            toast.type === 'success'
-              ? 'border-green-200 bg-green-50 text-green-700'
-              : 'border-red-200 bg-red-50 text-red-700'
-          }`}
-        >
-          {toast.message}
-        </div>
-      )}
-
-      {error && (
-        <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
-          {error}
-        </div>
-      )}
-
-      {wishlistItems.length === 0 ? (
-        <div className="bg-white rounded-lg border border-gray-200 p-8 sm:p-12 text-center">
-          <p className="text-xs sm:text-sm text-gray-600 mb-4">Your wishlist is empty</p>
-          <Link
-            to="/vendor/products"
-            className="inline-flex px-4 sm:px-6 py-2.5 h-10 sm:h-12 bg-blue-600 text-white rounded-lg text-xs sm:text-sm font-medium hover:bg-blue-700 transition-colors"
-          >
-            Browse Products
-          </Link>
-        </div>
-      ) : (
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
-          {wishlistItems.map((item) => (
-            <WishlistCard
-              key={item.id}
-              item={item}
-              onAddToCart={handleAddToCart}
-              onRemove={handleRemove}
-              disabled={actionLoading}
-            />
-          ))}
-        </div>
-      )}
-    </div>
-  );
-};
-
-export default Wishlist;
+  return <div className="vc-flow vc-flow-tight">
+    <nav className="vc-breadcrumb" aria-label="Breadcrumb"><Link to="/vendor/dashboard">Home</Link><FiChevronRight /><span aria-current="page">Saved products</span></nav>
+    <header className="vc-section-head vc-heading"><div><h1>Saved products</h1>
+      <p>{wishlistItems?.length > 0 ? wishlistItems.length + ' saved for your next order' : 'Keep your regular purchases in one place.'}</p></div>
+      {wishlistItems?.length > 0 && <Link className="vc-outline" to="/vendor/products">Continue shopping</Link>}</header>
+    {error && <StorefrontError message={error} retry={loadWishlist} />}
+    {removeError && <StorefrontError message={removeError} />}
+    {loading || (visible.length > 0 && !entries) ? <StorefrontSkeleton label="Loading saved products" />
+      : entries?.length > 0 && visible.length > 0 ? <div className="vc-product-grid">{entries.map(({ id, product, failed }) => product ? <ProductCard
+        key={id} product={product} saved busy={actions.busy} onAddToCart={actions.purchase} onAddToWishlist={actions.toggleSaved} />
+        : <div className="vc-panel vc-status" key={id}>
+          <h2>{failed ? 'Could not load this product' : 'Product unavailable'}</h2>
+          {failed && <button type="button" className="vc-outline" onClick={() => { setResolved(null); setRevision(value => value + 1); }}>Try again</button>}
+          <button type="button" className="vc-link" disabled={actionLoading} onClick={() => removeUnavailable(id)}>Remove saved item</button>
+        </div>)}</div>
+      : !error && <div className="vc-panel vc-status"><FiHeart size={32} aria-hidden="true" /><h2>Your wishlist is empty</h2>
+        <p>Use the heart on a product to keep it here for later.</p><Link className="vc-button" to="/vendor/products">Browse Products</Link></div>}
+    {pages > 1 && <nav className="vc-pagination" aria-label="Saved product pages">
+      <button className="vc-outline" type="button" disabled={page <= 1} onClick={() => setPage(page - 1)}>Previous</button>
+      <span>Page {page} of {pages}</span>
+      <button className="vc-outline" type="button" disabled={page >= pages} onClick={() => setPage(page + 1)}>Next</button>
+    </nav>}
+    <StorefrontNotice notice={actions.notice} />
+  </div>;
+}

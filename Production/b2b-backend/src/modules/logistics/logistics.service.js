@@ -9,6 +9,7 @@ import { DELIVERY_STATUS } from '../../constants/deliveryStatus.js';
 import { sendNotification } from '../notification/notification.service.js';
 import { logger } from '../../config/logger.js';
 import { syncOrderStatusFromLogistics } from '../order/orderStatusSync.js';
+import { assertInventoryClearedForFulfilment } from '../order/order.workflow.js';
 import { PAYMENT_STATUS } from '../../constants/paymentStatus.js';
 import mongoose from 'mongoose';
 import { logAction } from '../audit/audit.service.js';
@@ -19,8 +20,9 @@ import { calculateRouteDistance } from './deliveryDistance.service.js';
 import { validateDeliveryAmount } from './deliveryAmount.service.js';
 import { geocodeAddress, hasValidCoordinates } from '../../services/geocoding.service.js';
 import { getDeliveryOrigin } from '../warehouse/warehouse.service.js';
-import { publishSuperAdminEvent } from '../notification/businessNotification.service.js';
+import { notifyAssignedAdmin, publishSuperAdminEvent } from '../notification/businessNotification.service.js';
 import { emitToSocketAudience } from '../../config/realtime.js';
+import { ensureWarehouseAssignment } from '../procurement/orderReceiving.js';
 
 const LOGISTICS_TRANSITIONS = {
   [DELIVERY_STATUS.PENDING]: [DELIVERY_STATUS.ASSIGNED],
@@ -94,6 +96,10 @@ const DELIVERY_NOTIFICATIONS = {
     title: 'Delivery Completed',
     message: (orderId) => `Order #${orderId} delivery has been confirmed and completed.`,
   },
+  [DELIVERY_STATUS.FAILED]: {
+    title: 'Delivery Failed',
+    message: (orderId) => `Delivery for order #${orderId} failed.`,
+  },
 };
 
 function validateLogisticsTransition(currentStatus, nextStatus) {
@@ -129,10 +135,6 @@ async function notifyDeliveryStakeholders(shipment, logisticsStatus) {
   if (vendorId) recipients.add(String(vendorId));
   if (partnerId) recipients.add(String(partnerId));
 
-  const User = mongoose.model('User');
-  const admins = await User.find({ role: 'ADMIN' }).select('_id').lean();
-  admins.forEach((admin) => recipients.add(String(admin._id)));
-
   await Promise.all(
     [...recipients].map((userId) =>
       sendNotification({ userId, ...payload }).catch((err) => {
@@ -140,8 +142,15 @@ async function notifyDeliveryStakeholders(shipment, logisticsStatus) {
       })
     )
   );
-  const eventType = logisticsStatus === DELIVERY_STATUS.ASSIGNED ? 'DELIVERY_ASSIGNED' : logisticsStatus === DELIVERY_STATUS.COMPLETED ? 'DELIVERY_COMPLETED' : 'DELIVERY_STATUS_CHANGED';
-  await publishSuperAdminEvent(eventType, { entityType: 'LOGISTICS', entityId: shipment._id, businessKey: `${logisticsStatus}:${shipment.updatedAt?.getTime?.() || Date.now()}`, status: logisticsStatus, reference: String(orderId), message: template.message(String(orderId)) });
+  const eventType = logisticsStatus === DELIVERY_STATUS.ASSIGNED ? 'DELIVERY_ASSIGNED' : logisticsStatus === DELIVERY_STATUS.COMPLETED ? 'DELIVERY_COMPLETED'
+    : logisticsStatus === DELIVERY_STATUS.FAILED ? 'DELIVERY_FAILED' : 'DELIVERY_STATUS_CHANGED';
+  const offerOwner = shipment.currentOfferId?.createdBy;
+  await notifyAssignedAdmin(offerOwner, { ...payload, category: 'LOGISTICS', eventType, entityType: 'LOGISTICS', entityId: shipment._id,
+    actionUrl: '/admin/delivery-assignment?orderId=' + orderId,
+    eventKey: eventType + ':' + shipment._id + ':' + (shipment.updatedAt?.getTime() || logisticsStatus),
+  });
+  await publishSuperAdminEvent(eventType, { entityType: 'LOGISTICS', entityId: shipment._id, orderId,
+    businessKey: `${logisticsStatus}:${shipment.updatedAt?.getTime?.() || Date.now()}`, status: logisticsStatus, reference: String(orderId), message: template.message(String(orderId)) });
 }
 
 function emitDeliveryStatusUpdate(shipment, previousStatus = null) {
@@ -158,6 +167,7 @@ function emitDeliveryStatusUpdate(shipment, previousStatus = null) {
 
 export const createShipment = async (order, warehouses) => {
   if (!order) throw new AppError('Order not found', 404);
+  assertInventoryClearedForFulfilment(order);
 
   const existing = await repo.findByOrder(order._id);
   if (existing) {
@@ -204,6 +214,10 @@ export const autoAssignDelivery = async (orderId) => {
   
   const order = await Order.findById(orderId).populate('userId');
   if (!order) return;
+  if ((await ensureWarehouseAssignment(order._id).catch((error) => {
+    if (error.statusCode === 409) return { managed: true };
+    throw error;
+  }))?.managed) return;
 
   const User = mongoose.model('User');
   const Shipment = mongoose.model('Logistics');
@@ -515,6 +529,11 @@ export const getShipmentById = async (id, user = null) => {
     if (!partnerId || String(partnerId) !== String(user._id)) {
       throw new AppError('You are not authorized to view this delivery', 403);
     }
+  } else if (user && !['ADMIN', 'SUPER_ADMIN'].includes(user.role)) {
+    const owner = shipment.orderId?.userId?._id || shipment.orderId?.userId;
+    if (!owner || String(owner) !== String(user._id || user.id)) {
+      throw new AppError('You are not authorized to view this delivery', 403);
+    }
   }
   return shipment;
 };
@@ -541,7 +560,10 @@ export const updateLocation = async (id, location, userId) => {
   if (!partnerId || String(partnerId) !== String(userId)) {
     throw new AppError('You are not assigned to this delivery', 403);
   }
-  const shipment = await repo.updateShipment(id, { currentLocation: location });
+  const shipment = await repo.updateShipmentIf({ _id: id, deliveryPartnerId: userId }, {
+    currentLocation: location, locationUpdatedAt: new Date(),
+  });
+  if (!shipment) throw new AppError('Delivery assignment changed.', 409);
   return shipment;
 };
 
@@ -663,10 +685,12 @@ export const assignDeliveryPartner = async (shipmentId, deliveryPartnerId, actor
     _id: deliveryPartnerId,
     role: 'DELIVERY_PARTNER',
     status: { $in: ['ACTIVE', 'active'] },
+    isDeleted: { $ne: true },
   });
 
   if (!partner) throw new AppError('Delivery partner not found or inactive', 404);
 
+  await ensureWarehouseAssignment(resolveOrderId(shipment.orderId), shipment.contextType);
   // Atomic: do not overwrite in-transit / concurrent reject→reassign races incorrectly
   const updated = await repo.updateShipmentIf(
     {
@@ -915,13 +939,14 @@ async function expireOfferIfNeeded(logisticsId, offerId) {
   return offer;
 }
 
-export const createDeliveryOffer = async ({ logisticsId, deliveryPartnerId, deliveryAmount, actorId, idempotencyKey, forceReassign = false }) => {
+export const createDeliveryOffer = async ({ logisticsId, deliveryPartnerId, deliveryAmount, actorId, idempotencyKey, forceReassign = false, reassignmentReason }) => {
   if (idempotencyKey) {
     const existing = await DeliveryOffer.findOne({ idempotencyKey }).populate('deliveryPartnerId', 'name email mobile');
     if (existing) return existing;
   }
 
   const { shipment, order, warehouse } = await loadOfferContext(logisticsId);
+  await ensureWarehouseAssignment(order._id, shipment.contextType);
   if (![DELIVERY_STATUS.PENDING, DELIVERY_STATUS.REJECTED, DELIVERY_STATUS.ASSIGNED].includes(shipment.status)) {
     throw new AppError(`Cannot create an offer when delivery status is ${shipment.status}`, 400);
   }
@@ -931,11 +956,16 @@ export const createDeliveryOffer = async ({ logisticsId, deliveryPartnerId, deli
     throw offerConflict('A delivery offer is already active for this shipment.');
   }
 
+  if (currentOffer?.status === DELIVERY_OFFER_STATUS.OFFERED && forceReassign && !reassignmentReason?.trim()) {
+    throw new AppError('Enter a reason for replacing an active offer.', 400);
+  }
+
   const User = mongoose.model('User');
   const partner = await User.findOne({
     _id: deliveryPartnerId,
     role: 'DELIVERY_PARTNER',
     status: { $in: ['ACTIVE', 'active'] },
+    isDeleted: { $ne: true },
   }).lean();
   if (!partner) throw new AppError('Delivery partner not found or inactive', 404);
 
@@ -1018,7 +1048,7 @@ export const createDeliveryOffer = async ({ logisticsId, deliveryPartnerId, deli
     entity: 'DeliveryOffer',
     entityId: offer._id,
     details: currentOffer ? 'Delivery offer reassigned' : 'Delivery offer created',
-    data: { logisticsId, orderId: offer.orderId, deliveryPartnerId, amount, distance: route.distance, version },
+    data: { logisticsId, orderId: offer.orderId, deliveryPartnerId, amount, distance: route.distance, version, reassignmentReason },
     severity: 'INFO',
   }).catch((error) => logger.warn('Delivery offer audit failed', { error: error.message }));
   await publishSuperAdminEvent('DELIVERY_OFFER_CREATED', { entityType: 'DELIVERY_OFFER', entityId: offer._id, actorId, businessKey: `version:${version}`, status: offer.status, reference: String(offer.orderId), message: `Delivery offer version ${version} was created for order #${offer.orderId}.` });
@@ -1055,7 +1085,7 @@ export const getDeliveryOfferHistory = async (logisticsId, user) => {
     if (!ownsOffer) throw new AppError('You are not authorized to view these offers', 403);
   }
   await expireOfferIfNeeded(logisticsId, shipment.currentOfferId?._id || shipment.currentOfferId);
-  return DeliveryOffer.find({ logisticsId }).sort({ version: 1 }).populate('deliveryPartnerId', 'name email mobile').lean();
+  return DeliveryOffer.find({ logisticsId, ...(user.role === 'DELIVERY_PARTNER' && { deliveryPartnerId: user._id }) }).sort({ version: 1 }).populate('deliveryPartnerId', 'name email mobile').lean();
 };
 
 export const getMyDeliveryOffers = async (user) => {

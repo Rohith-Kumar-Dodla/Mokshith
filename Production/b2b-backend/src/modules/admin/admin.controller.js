@@ -19,19 +19,19 @@ export const createDeliveryPartner = asyncHandler(async (req, res) => {
 });
 
 export const getApprovals = asyncHandler(async (req, res) => {
-  const users = await adminService.getPendingUsers();
+  const users = await adminService.getPendingUsers({ includeVendors: req.user?.role === 'SUPER_ADMIN' });
   successResponse(res, users);
 });
 
 export const approveUser = asyncHandler(async (req, res) => {
   const { id } = req.params;
-  const user = await adminService.changeUserStatus(id, 'ACTIVE');
+  const user = await adminService.changeUserStatus(id, 'ACTIVE', req.user);
   successResponse(res, user, 'User approved successfully');
 });
 
 export const rejectUser = asyncHandler(async (req, res) => {
   const { id } = req.params;
-  const user = await adminService.changeUserStatus(id, 'REJECTED');
+  const user = await adminService.changeUserStatus(id, 'REJECTED', req.user, req.body?.rejectionReason);
   successResponse(res, user, 'User rejected successfully');
 });
 
@@ -44,7 +44,7 @@ export const updateUserStatus = asyncHandler(async (req, res) => {
   const { id } = req.params;
   const { status } = req.body;
 
-  const user = await adminService.changeUserStatus(id, status);
+  const user = await adminService.changeUserStatus(id, status, req.user);
 
   successResponse(res, user, 'User updated successfully');
 });

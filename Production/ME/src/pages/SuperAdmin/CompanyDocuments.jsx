@@ -1,21 +1,137 @@
-import { useCallback, useEffect, useState } from 'react';
-import { FiDownload, FiPlus, FiTrash2 } from 'react-icons/fi';
-import PageHeader from '../../components/superadmin/PageHeader';
-import DataTable from '../../components/superadmin/DataTable';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { FiPlus } from 'react-icons/fi';
 import Modal from '../../components/superadmin/Modal';
+import { RowActions } from '../../components/superadmin/ManagementView';
+import { OperationsTable, Paginator, useOperationsResource } from '../../components/superadmin/OperationsView';
+import useDebouncedValue from '../../hooks/useDebouncedValue';
 import superAdminService from '../../services/superAdminService';
 import { getUserFacingErrorMessage } from '../../utils/apiResponse';
 
-const TYPES = ['GST_CERTIFICATE','PAN','COMPANY_REGISTRATION','BUSINESS_LICENSE','TRADE_LICENSE','AGREEMENT','INSURANCE','BANK_DOCUMENT','COMPLIANCE_DOCUMENT','OTHER'];
-const input = 'w-full min-h-[44px] rounded-lg border border-gray-300 px-3 py-2 text-sm';
+const fileTypes = '.pdf,.doc,.docx';
+const empty = { name: '', description: '', file: null };
+
 export default function CompanyDocuments() {
-  const [rows,setRows]=useState([]),[loading,setLoading]=useState(true),[error,setError]=useState(''),[search,setSearch]=useState(''),[type,setType]=useState(''),[expiry,setExpiry]=useState('all'),[open,setOpen]=useState(false),[saving,setSaving]=useState(false);
-  const [form,setForm]=useState({name:'',type:'GST_CERTIFICATE',description:'',documentNumber:'',issuedDate:'',expiryDate:'',notes:'',file:null});
-  const load=useCallback(async()=>{setLoading(true);setError('');try{const r=await superAdminService.getCompanyDocuments({search:search||undefined,type:type||undefined,expiry});const p=r?.data??r;setRows(p?.documents||[]);}catch(e){setError(getUserFacingErrorMessage(e,'Failed to load company documents'));}finally{setLoading(false);}},[search,type,expiry]);
-  useEffect(()=>{const id=setTimeout(load,250);return()=>clearTimeout(id);},[load]);
-  const submit=async(e)=>{e.preventDefault();setSaving(true);setError('');try{const fd=new FormData();Object.entries(form).forEach(([k,v])=>{if(v)fd.append(k,v);});await superAdminService.uploadCompanyDocument(fd);setOpen(false);setForm({name:'',type:'GST_CERTIFICATE',description:'',documentNumber:'',issuedDate:'',expiryDate:'',notes:'',file:null});await load();}catch(err){setError(getUserFacingErrorMessage(err,'Upload failed'));}finally{setSaving(false);}};
-  const download=async(row)=>{try{const response=await superAdminService.downloadCompanyDocument(row._id);const url=URL.createObjectURL(response.data);const a=document.createElement('a');a.href=url;a.download=row.originalName||row.name;a.click();URL.revokeObjectURL(url);}catch(e){setError(getUserFacingErrorMessage(e,'Download failed'));}};
-  const archive=async(row)=>{if(!window.confirm(`Archive “${row.name}”?`))return;try{await superAdminService.archiveCompanyDocument(row._id);await load();}catch(e){setError(getUserFacingErrorMessage(e,'Archive failed'));}};
-  const columns=[{key:'name',label:'Document'},{key:'type',label:'Type',render:v=>String(v).replaceAll('_',' ')},{key:'uploadedBy',label:'Uploaded By',render:v=>v?.name||'—'},{key:'createdAt',label:'Uploaded On',render:v=>new Date(v).toLocaleDateString('en-IN')},{key:'expiryDate',label:'Expiry',render:v=>v?new Date(v).toLocaleDateString('en-IN'):'No expiry'},{key:'actions',label:'Actions',render:(_,r)=><div className="flex gap-2"><button type="button" onClick={()=>download(r)} className="inline-flex min-h-[44px] items-center gap-1 text-blue-600"><FiDownload/> View / Download</button><button type="button" onClick={()=>archive(r)} className="inline-flex min-h-[44px] items-center gap-1 text-red-600"><FiTrash2/> Archive</button></div>}];
-  return <div className="space-y-6"><PageHeader title="Company Documents" subtitle="Private company, legal and compliance documents. Super Admin access only." actions={<button type="button" onClick={()=>setOpen(true)} className="inline-flex min-h-[44px] items-center gap-2 rounded-lg bg-blue-600 px-4 text-white"><FiPlus/> Upload Document</button>}/>{error&&<div className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">{error}</div>}<div className="flex flex-col gap-3 rounded-xl border bg-white p-4 sm:flex-row"><input className={`${input} flex-1`} placeholder="Search document name" value={search} onChange={e=>setSearch(e.target.value)}/><select className={input} value={type} onChange={e=>setType(e.target.value)}><option value="">All types</option>{TYPES.map(x=><option key={x} value={x}>{x.replaceAll('_',' ')}</option>)}</select><select className={input} value={expiry} onChange={e=>setExpiry(e.target.value)}>{['all','none','active','expiring','expired'].map(x=><option key={x} value={x}>{x[0].toUpperCase()+x.slice(1)}</option>)}</select></div><div className="overflow-x-auto rounded-xl border bg-white p-4">{loading?<p className="text-sm text-gray-500">Loading documents…</p>:rows.length?<DataTable columns={columns} data={rows}/>:<p className="py-10 text-center text-sm text-gray-500">No company documents uploaded.</p>}</div><Modal isOpen={open} onClose={()=>setOpen(false)} title="Upload company document"><form onSubmit={submit} className="space-y-3"><input className={input} required placeholder="Document name" value={form.name} onChange={e=>setForm({...form,name:e.target.value})}/><select className={input} value={form.type} onChange={e=>setForm({...form,type:e.target.value})}>{TYPES.map(x=><option key={x}>{x}</option>)}</select><textarea className={input} placeholder="Description" value={form.description} onChange={e=>setForm({...form,description:e.target.value})}/><input className={input} placeholder="Document number (optional)" value={form.documentNumber} onChange={e=>setForm({...form,documentNumber:e.target.value})}/><div className="grid grid-cols-2 gap-3"><label className="text-sm">Issued date<input className={input} type="date" value={form.issuedDate} onChange={e=>setForm({...form,issuedDate:e.target.value})}/></label><label className="text-sm">Expiry date<input className={input} type="date" value={form.expiryDate} onChange={e=>setForm({...form,expiryDate:e.target.value})}/></label></div><input className={input} required type="file" accept=".pdf,.doc,.docx,.jpg,.jpeg,.png,.webp" onChange={e=>setForm({...form,file:e.target.files[0]})}/><textarea className={input} placeholder="Notes (optional)" value={form.notes} onChange={e=>setForm({...form,notes:e.target.value})}/><button disabled={saving} className="min-h-[44px] w-full rounded-lg bg-blue-600 px-4 text-white disabled:opacity-50">{saving?'Uploading…':'Upload document'}</button></form></Modal></div>;
+  const [searchInput, setSearchInput] = useState('');
+  const search = useDebouncedValue(searchInput, 250);
+  const [page, setPage] = useState(1);
+  const [editor, setEditor] = useState(null);
+  const [form, setForm] = useState(empty);
+  const [preview, setPreview] = useState(null);
+  const [error, setError] = useState('');
+  const [success, setSuccess] = useState('');
+  const [busy, setBusy] = useState(false);
+  const action = useRef(false);
+  const load = useCallback(async () => {
+    const result = await superAdminService.getCompanyDocuments({ search: search.trim() || undefined, page, limit: 20 });
+    return result?.data ?? result;
+  }, [search, page]);
+  const resource = useOperationsResource(load, 'Unable to load company documents.');
+
+  useEffect(() => {
+    if (resource.data && page > Math.max(1, resource.data.pagination?.pages || 1)) setPage(Math.max(1, resource.data.pagination?.pages || 1));
+  }, [resource.data, page]);
+
+  useEffect(() => () => { if (preview) URL.revokeObjectURL(preview.url); }, [preview]);
+
+  function edit(row) {
+    setError('');
+    setEditor(row || { create: true });
+    setForm(row ? { name: row.name, description: row.description || '', file: null } : empty);
+  }
+
+  async function run(work, fallback) {
+    if (action.current) return;
+    action.current = true;
+    setBusy(true);
+    setError('');
+    setSuccess('');
+    try { await work(); }
+    catch (failure) { setError(getUserFacingErrorMessage(failure, fallback)); }
+    finally { setBusy(false); action.current = false; }
+  }
+
+  function submit(event) {
+    event.preventDefault();
+    if (!form.name.trim()) { setError('Enter the document name.'); return; }
+    if (form.file?.size > 20 * 1024 * 1024) { setError('Choose a document no larger than 20 MB.'); return; }
+    const body = new FormData();
+    body.append('name', form.name.trim());
+    body.append('description', form.description.trim());
+    if (form.file) body.append('file', form.file);
+    run(async () => {
+      if (editor.create) await superAdminService.uploadCompanyDocument(body);
+      else await superAdminService.updateCompanyDocument(editor._id, body);
+      if (editor.create) setPage(1);
+      setSuccess(editor.create ? 'Document saved.' : 'Document updated.');
+      setEditor(null);
+      resource.refresh();
+    }, 'Unable to save the document.');
+  }
+
+  function openFile(row, download) {
+    run(async () => {
+      const response = await superAdminService.downloadCompanyDocument(row._id);
+      const url = URL.createObjectURL(response.data);
+      const filename = row.originalName || row.name;
+      if (!download) {
+        setPreview({ url, filename, name: row.name, mime: response.data.type });
+        return;
+      }
+      const anchor = document.createElement('a');
+      anchor.href = url; anchor.download = filename; anchor.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }, 'Unable to open this document.');
+  }
+
+  function archive(row) {
+    if (!window.confirm(`Archive “${row.name}” and remove it from the document cabinet?`)) return;
+    run(async () => {
+      await superAdminService.archiveCompanyDocument(row._id);
+      setSuccess('Document archived.');
+      resource.refresh();
+    }, 'Unable to archive this document.');
+  }
+
+  const columns = [
+    { key: 'name', label: 'Document name' },
+    { key: 'description', label: 'Description', render: (description) => description || '—' },
+    { key: 'mimeType', label: 'File', render: (_, row) => `${row.originalName?.split('.').at(-1)?.toUpperCase() || 'Document'}${row.fileSize ? ` · ${Math.ceil(row.fileSize / 1024).toLocaleString('en-IN')} KB` : ''}` },
+    { key: 'actions', label: 'Actions', render: (_, row) => <RowActions primary={<>
+      <button type="button" className="sa-action" disabled={busy} onClick={() => openFile(row, false)}>View<span className="sr-only"> {row.name}</span></button>
+      <button type="button" className="sa-action" disabled={busy} onClick={() => openFile(row, true)}>Download<span className="sr-only"> {row.name}</span></button>
+    </>}>
+      <button type="button" className="sa-action" onClick={() => edit(row)}>Edit<span className="sr-only"> {row.name}</span></button>
+      <button type="button" className="sa-action" data-danger="true" disabled={busy} onClick={() => archive(row)}>Archive<span className="sr-only"> {row.name}</span></button>
+    </RowActions> },
+  ];
+
+  return <div className="sa-page">
+    <header className="sa-page-heading"><div><h1>Company Documents</h1><p>Store and access your company documents.</p></div>
+      <button type="button" className="sa-button" onClick={() => edit()}><FiPlus aria-hidden="true" /> Add Document</button>
+    </header>
+    {!editor && error && <p role="alert" className="sa-error">{error}</p>}
+    {success && <p role="status" className="sa-success">{success}</p>}
+    <OperationsTable label="Company documents" rows={resource.data?.documents} columns={columns} resource={resource} empty="No company documents match your search."
+      toolbar={<div className="sa-ops-toolbar"><label className="sa-query">Search documents<input placeholder="Document name or description"
+        value={searchInput} onChange={(event) => { setPage(1); setSearchInput(event.target.value); }} /></label></div>}
+      pagination={<Paginator page={page} pages={resource.data?.pagination?.pages} loading={resource.loading} onPage={setPage} />} />
+    <Modal variant="management" title={editor?.create ? 'Add Document' : 'Edit Document'} isOpen={Boolean(editor)} onClose={() => { if (!busy) setEditor(null); }}>
+      {editor && <form className="sa-form" onSubmit={submit}>
+        {error && <p role="alert" className="sa-error">{error}</p>}
+        <label>Document Name<input required value={form.name} maxLength={160} onChange={(event) => setForm({ ...form, name: event.target.value })} /></label>
+        <label>{editor.create ? 'Upload Document' : 'Replace Document (optional)'}<input type="file" accept={fileTypes} required={editor.create}
+          onChange={(event) => setForm({ ...form, file: event.target.files?.[0] || null })} /></label>
+        <label>Description (optional)<textarea rows={3} maxLength={1000} value={form.description} onChange={(event) => setForm({ ...form, description: event.target.value })} /></label>
+        <div className="sa-form-footer"><button className="sa-action" type="button" disabled={busy} onClick={() => setEditor(null)}>Cancel</button>
+          <button className="sa-button" type="submit" disabled={busy}>{busy ? 'Saving…' : 'Save Document'}</button></div>
+      </form>}
+    </Modal>
+    <Modal variant="management" size="xl" title={preview?.name || 'Document preview'} isOpen={Boolean(preview)} onClose={() => setPreview(null)}>
+      {preview && <>
+        {preview.mime === 'application/pdf' ? <iframe className="h-[57dvh] w-full" src={preview.url} title={preview.name} />
+          : <p className="text-sm">Download this document to open it in a compatible application.</p>}
+        <a className="sa-link mt-2" href={preview.url} download={preview.filename}>Download document</a>
+      </>}
+    </Modal>
+  </div>;
 }

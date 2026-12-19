@@ -109,6 +109,19 @@ describe('useCart', () => {
     expect(result.current.error).toBeNull();
   });
 
+  it('keeps a confirmed cart mutation when an older read completes afterwards', async () => {
+    let finishOldRead;
+    cartService.getCart.mockImplementationOnce(() => new Promise(resolve => { finishOldRead = resolve; }));
+    cartService.addToCart.mockResolvedValue(apiCart({ _id: 'cart-1', items: [backendCartItem] }));
+    const { result } = renderHook(() => useCart());
+    await act(async () => {
+      await result.current.addToCart('prod-1', 30);
+      finishOldRead(apiCart(null));
+    });
+    expect(result.current.loading).toBe(false);
+    expect(result.current.cartItems[0]?.quantity).toBe(30);
+  });
+
   it('removes item from cart and updates state', async () => {
     cartService.getCart.mockResolvedValue(
       apiCart({

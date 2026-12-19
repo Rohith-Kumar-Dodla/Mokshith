@@ -43,6 +43,7 @@ import searchRoutes from '../modules/search/search.routes.js';
 
 // Admin
 import adminRoutes from '../modules/admin/admin.routes.js';
+import { supplierCatalogRouter, staffCatalogRouter } from '../modules/supplier/networkCatalog.routes.js';
 import adminApprovalsRoutes from '../modules/adminApprovals/adminApprovals.routes.js';
 import superAdminRoutes from '../modules/superAdmin/superAdmin.routes.js';
 import auditRoutes from '../modules/audit/audit.routes.js';
@@ -101,6 +102,8 @@ router.use('/search', searchRoutes);
 
 // 🛡️ Admin
 router.use('/admin', authenticate, injectCsrfToken, adminRoutes);
+router.use('/procurement-catalog', supplierCatalogRouter);
+router.use('/staff-catalog', staffCatalogRouter);
 router.use('/admin-approvals', authenticate, injectCsrfToken, adminApprovalsRoutes);
 router.use('/super-admin', authenticate, injectCsrfToken, superAdminRoutes);
 router.use('/superadmin', authenticate, injectCsrfToken, superAdminRoutes);

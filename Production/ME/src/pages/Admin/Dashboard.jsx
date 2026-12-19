@@ -1,113 +1,224 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useId, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { FiAlertTriangle, FiArrowRight, FiCheckCircle, FiClock, FiDollarSign, FiPackage, FiRefreshCw, FiTruck } from 'react-icons/fi';
-import Card from '../../components/admin/Card';
-import PageHeader from '../../components/admin/PageHeader';
-import StatusBadge from '../../components/admin/StatusBadge';
-import adminService from '../../services/adminService';
-import deliveryService from '../../services/deliveryService';
-import inventoryService from '../../services/inventoryService';
-import orderService from '../../services/orderService';
-import { getUserFacingErrorMessage, unwrapApiList } from '../../utils/apiResponse';
-import { extractAdminOrdersResponse, formatPaymentMethodLabel } from '../../utils/orderMapper';
+import { FiActivity, FiAlertCircle, FiArrowRight, FiBox, FiCheckCircle, FiCreditCard, FiRotateCcw, FiShare2, FiShoppingBag, FiTruck } from 'react-icons/fi';
+import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
+import { dateLabel, inr, ListState, OperationsHeading, OperationsTable, OpsStatus, useOperationsResource } from '../../components/superadmin/OperationsView';
+import admin from '../../services/adminService';
+import settingsService from '../../services/settingsService';
+import useOrderStatusSync from '../../hooks/useOrderStatusSync';
+import '../../layouts/superAdmin.css';
 
-const unwrapData = (payload) => payload?.data ?? payload ?? {};
-const formatCurrency = (value) => `₹${Number(value || 0).toLocaleString('en-IN')}`;
-const formatDate = (value) => (value ? new Date(value).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : '—');
-const getOrderId = (order) => order?._id || order?.id;
+const periods = [['today', 'Today'], ['yesterday', 'Yesterday'], ['last7', 'Last 7 days'], ['last30', 'Last 30 days'], ['month', 'This month'], ['custom', 'Custom']];
+const lifecycle = [
+  ['PENDING', 'Pending orders', '#b45309'], ['PENDING_PAYMENT', 'Awaiting payment', '#d97706'], ['CREATED', 'Created', '#60a5fa'],
+  ['CONFIRMED', 'Confirmed', '#2563eb'], ['PROCESSING', 'Processing', '#4f46e5'], ['PACKED', 'Packed', '#7c3aed'],
+  ['READY_TO_DISPATCH', 'Ready to dispatch', '#0e7490'], ['OUT_FOR_DELIVERY', 'Out for delivery', '#0891b2'],
+  ['DELIVERED', 'Delivered', '#059669'], ['COMPLETED', 'Completed', '#047857'], ['CANCELLED', 'Cancelled', '#b91c1c'],
+];
+const paymentColors = ['#2563eb', '#4f46e5', '#047857', '#0e7490', '#7c3aed'];
+const paymentName = { COD: 'COD orders', ONLINE: 'Online payment', BANK_TRANSFER: 'Bank transfer', CREDIT: 'Credit', HYBRID: 'Hybrid payment' };
+const label = (key = '') => key.toLowerCase().replaceAll('_', ' ');
+const sum = (record, keys) => keys.reduce((total, key) => total + (record?.[key] || 0), 0);
+const dateTime = new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short' });
+const shortDay = new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short' });
+const compact = Intl.NumberFormat('en-IN', { notation: 'compact', maximumFractionDigits: 1 });
+const orderLink = (filters = {}) => '/admin/orders?' + new URLSearchParams(filters);
+const inventoryLink = (stock) => '/admin/inventory?stock=' + stock;
+const updated = (value) => value && Number.isFinite(Date.parse(value)) ? dateTime.format(new Date(value)) : 'Unavailable';
 
-const AdminDashboard = () => {
-  const [stats, setStats] = useState(null);
-  const [recentOrders, setRecentOrders] = useState([]);
-  const [attention, setAttention] = useState({ unassigned: [], rejected: [], lowStock: [] });
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
+function Card({ title, subtitle, action, children }) {
+  return <section className="dd-card">
+    <div className="dd-card-header"><div><h2>{title}</h2>{subtitle && <p>{subtitle}</p>}</div>{action}</div>
+    {children}
+  </section>;
+}
 
-  const loadDashboard = async () => {
-    setLoading(true);
-    setError('');
-    const results = await Promise.allSettled([
-      adminService.getStats(),
-      orderService.getAllOrders({ page: 1, limit: 5 }),
-      deliveryService.getDeliveryQueue(),
-      inventoryService.getLowStockItems(),
-    ]);
-    const [statsResult, ordersResult, queueResult, lowStockResult] = results;
-    const failures = results.filter((result) => result.status === 'rejected');
-    if (failures.length) setError(getUserFacingErrorMessage(failures[0].reason, 'Unable to load the Admin dashboard'));
-    if (statsResult.status === 'fulfilled') setStats(unwrapData(statsResult.value));
-    if (ordersResult.status === 'fulfilled') setRecentOrders(extractAdminOrdersResponse(ordersResult.value).orders.slice(0, 5));
-    if (queueResult.status === 'fulfilled') {
-      const queue = unwrapApiList(queueResult.value);
-      setAttention((current) => ({
-        ...current,
-        unassigned: queue.filter((item) => !item.deliveryPartnerId && ['PENDING', 'REJECTED'].includes(String(item.status).toUpperCase())),
-        rejected: queue.filter((item) => String(item.status).toUpperCase() === 'REJECTED'),
-      }));
-    }
-    if (lowStockResult.status === 'fulfilled') setAttention((current) => ({ ...current, lowStock: unwrapApiList(lowStockResult.value) }));
-    setLoading(false);
-  };
-
-  useEffect(() => { loadDashboard(); }, []);
-
-  const cards = useMemo(() => [
-    { label: 'Total Orders', value: stats?.totalOrders, icon: FiPackage, to: '/admin/orders' },
-    { label: 'Pending Orders', value: stats?.pendingOrders, icon: FiClock, to: '/admin/orders?status=PENDING' },
-    { label: 'COD Orders', value: stats?.codOrders, icon: FiDollarSign, to: '/admin/orders?paymentMethod=COD' },
-    { label: 'Paid Orders', value: stats?.paidOrders, icon: FiCheckCircle, to: '/admin/orders?paymentStatus=PAID' },
-    { label: 'Unassigned Deliveries', value: stats?.unassignedDeliveries, icon: FiTruck, to: '/admin/orders?deliveryFilter=unassigned' },
-    { label: 'Active Deliveries', value: stats?.activeDeliveries, icon: FiTruck, to: '/admin/orders?deliveryFilter=active' },
-    { label: 'Low Stock', value: stats?.lowStock, icon: FiAlertTriangle, to: '/admin/inventory' },
-    { label: 'Delivery Attention', value: stats?.deliveryRejections, icon: FiAlertTriangle, to: '/admin/orders?deliveryFilter=attention' },
-  ], [stats]);
-
-  const unassigned = attention.unassigned.slice(0, 3);
-  const rejected = attention.rejected.slice(0, 2);
-  const lowStock = attention.lowStock.slice(0, 2);
-
-  return (
-    <div className="space-y-6 sm:space-y-8">
-      <PageHeader title="Home" subtitle="Monitor orders, payments, inventory and delivery operations." actions={(
-        <button type="button" onClick={loadDashboard} disabled={loading} className="inline-flex items-center gap-2 min-h-[44px] px-4 py-2 border rounded-lg text-sm hover:bg-gray-50 disabled:opacity-50">
-          <FiRefreshCw size={16} /> Refresh
-        </button>
-      )} />
-      {error && <Card className="p-4 text-sm text-red-700 bg-red-50 border border-red-200">{error}</Card>}
-      {loading && !stats ? (
-        <Card className="p-8 text-center text-sm text-gray-600" aria-live="polite">Loading operational dashboard...</Card>
-      ) : (
-        <>
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 sm:gap-4">
-            {cards.map((card) => (
-              <Link key={card.label} to={card.to} className="block rounded-xl focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500">
-                <Card className="h-full p-4 sm:p-5 hover:border-blue-200 hover:shadow-md transition-shadow">
-                  <div className="flex items-start justify-between gap-2"><div className="rounded-lg bg-blue-50 p-2 text-blue-600"><card.icon size={20} aria-hidden="true" /></div><FiArrowRight className="text-gray-400" size={16} aria-hidden="true" /></div>
-                  <p className="mt-4 text-xs sm:text-sm text-gray-600">{card.label}</p><p className="mt-1 text-xl sm:text-2xl font-bold text-gray-900">{card.value ?? '—'}</p>
-                </Card>
-              </Link>
-            ))}
-          </div>
-
-          <Card className="p-4 sm:p-6">
-            <div className="flex items-center justify-between gap-3 mb-4"><div><h2 className="text-lg font-bold text-gray-900">Operational attention</h2><p className="text-sm text-gray-600">Items that may need Admin action.</p></div><FiAlertTriangle className="text-amber-500" aria-hidden="true" /></div>
-            <div className="space-y-3">
-              {unassigned.length === 0 && rejected.length === 0 && lowStock.length === 0 ? <p className="text-sm text-gray-500">No operational attention items.</p> : <>
-                {unassigned.map((item) => <div key={`unassigned-${item._id}`} className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-lg border border-gray-100 p-3"><div><p className="font-semibold text-gray-900">Order #{String(item.orderId?._id || item.orderId).slice(-8).toUpperCase()}</p><p className="text-xs text-gray-600">{item.address || 'Drop location unavailable'} · Unassigned</p></div><Link to="/admin/delivery-assignment" className="inline-flex items-center justify-center min-h-[40px] px-3 py-2 bg-blue-600 text-white rounded-lg text-sm">Assign Delivery</Link></div>)}
-                {rejected.map((item) => <div key={`rejected-${item._id}`} className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-lg border border-red-100 bg-red-50 p-3"><div><p className="font-semibold text-gray-900">Order #{String(item.orderId?._id || item.orderId).slice(-8).toUpperCase()}</p><p className="text-xs text-red-700">Delivery assignment rejected{item.rejectionReason ? ` — ${item.rejectionReason}` : ''}</p></div><Link to="/admin/delivery-assignment?tab=unassigned" className="inline-flex items-center justify-center min-h-[40px] px-3 py-2 border border-red-200 text-red-700 rounded-lg text-sm">Review</Link></div>)}
-                {lowStock.map((item) => <div key={`stock-${item._id || item.productId}`} className="flex items-center justify-between gap-3 rounded-lg border border-amber-100 bg-amber-50 p-3"><p className="text-sm text-gray-800">Low stock: {item.productId?.name || item.product?.name || 'Product'}</p><Link to="/admin/inventory" className="text-sm font-semibold text-blue-700">Review inventory</Link></div>)}
-              </>}
-            </div>
-          </Card>
-
-          <Card className="overflow-hidden p-0">
-            <div className="flex items-center justify-between gap-3 p-4 sm:p-6"><div><h2 className="text-lg font-bold text-gray-900">Recent orders</h2><p className="text-sm text-gray-600">Latest orders requiring operational visibility.</p></div><Link to="/admin/orders" className="text-sm font-semibold text-blue-700">View all</Link></div>
-            {recentOrders.length === 0 ? <p className="px-4 pb-6 text-sm text-gray-500">No recent orders.</p> : <div className="overflow-x-auto"><table className="w-full min-w-[760px] text-sm"><thead className="bg-gray-50 border-y"><tr>{['Order', 'Customer', 'Amount', 'Payment', 'Status', 'Delivery', 'Created', 'Action'].map((heading) => <th key={heading} className="px-4 sm:px-6 py-3 text-left font-semibold text-gray-700">{heading}</th>)}</tr></thead><tbody>{recentOrders.map((order) => <tr key={getOrderId(order)} className="border-b last:border-b-0"><td className="px-4 sm:px-6 py-3 font-semibold">#{String(getOrderId(order)).slice(-8).toUpperCase()}</td><td className="px-4 sm:px-6 py-3">{order.userId?.name || order.userId?.businessName || 'Customer'}</td><td className="px-4 sm:px-6 py-3">{formatCurrency(order.totalAmount)}</td><td className="px-4 sm:px-6 py-3">{formatPaymentMethodLabel(order.paymentMethod)}<br /><span className="text-xs text-gray-500">{order.paymentStatus || '—'}</span></td><td className="px-4 sm:px-6 py-3"><StatusBadge status={String(order.status || '').toLowerCase()} /></td><td className="px-4 sm:px-6 py-3"><StatusBadge status={String(order.logisticsStatus || order.shipmentId?.status || 'unassigned').toLowerCase()} /></td><td className="px-4 sm:px-6 py-3 whitespace-nowrap">{formatDate(order.createdAt)}</td><td className="px-4 sm:px-6 py-3"><Link to="/admin/orders" className="text-blue-700 font-semibold">Open</Link></td></tr>)}</tbody></table></div>}
-          </Card>
-        </>
-      )}
+function Trend({ rows, metric, onMetric }) {
+  const fill = useId().replaceAll(':', '');
+  const value = metric === 'value';
+  const format = value ? inr : (count) => String(count);
+  const axisValue = value ? (amount) => '₹' + compact.format(amount) : (count) => compact.format(count);
+  const hasOrders = rows.some((row) => row.orders > 0);
+  return <Card title="Order trend" subtitle="Orders placed in the selected period" action={
+    <div className="dd-segment" role="group" aria-label="Trend metric">
+      <button type="button" aria-pressed={!value} onClick={() => onMetric('orders')}>Orders</button>
+      <button type="button" aria-pressed={value} onClick={() => onMetric('value')}>Order value</button>
     </div>
-  );
-};
+  }>
+    {hasOrders ? <>
+      <div className="dd-chart" aria-hidden="true">
+        <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={0}>
+          <AreaChart data={rows} margin={{ top: 12, right: 12, bottom: 0, left: 0 }}>
+            <defs><linearGradient id={fill} x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#2563eb" stopOpacity={0.27} /><stop offset="100%" stopColor="#2563eb" stopOpacity={0.03} /></linearGradient></defs>
+            <CartesianGrid stroke="#e2e8f0" vertical={false} strokeDasharray="4 4" />
+            <XAxis dataKey="date" tickFormatter={(date) => shortDay.format(new Date(date))} axisLine={false} tickLine={false} minTickGap={15} tick={{ fontSize: 11, fill: '#475569' }} />
+            <YAxis width={value ? 50 : 34} tickFormatter={axisValue} allowDecimals={value} axisLine={false} tickLine={false} tick={{ fontSize: 11, fill: '#475569' }} />
+            <Tooltip labelFormatter={dateLabel} formatter={format} contentStyle={{ borderRadius: 10, borderColor: '#e2e8f0' }} />
+            <Area name={value ? 'Order value' : 'Orders'} type="monotone" dataKey={metric} stroke="#2563eb" strokeWidth={2.5} fill={'url(#' + fill + ')'} isAnimationActive={false} />
+          </AreaChart>
+        </ResponsiveContainer>
+      </div>
+      <details className="dd-data-details"><summary>View data</summary><ul>{rows.map((row) => <li key={row.date}>{dateLabel(row.date)} · {format(row[metric])}</li>)}</ul></details>
+    </> : <p className="dd-empty">No orders in this period.</p>}
+  </Card>;
+}
 
-export default AdminDashboard;
+function CountList({ items }) {
+  return <ul className="dd-dash-list">{items.map(([name, count, to, color]) => <li key={name}>
+    <span>{color && <i className="dd-dot" style={{ '--slice': color }} aria-hidden="true" />}{to ? <Link to={to}>{name}</Link> : name}</span>
+    <strong>{count ?? 0}</strong>
+  </li>)}</ul>;
+}
+
+export default function Dashboard() {
+  const [refreshSeconds, setRefreshSeconds] = useState(120);
+  const [period, setPeriod] = useState('last7');
+  const [range, setRange] = useState({ start: '', end: '' });
+  const [applied, setApplied] = useState(null);
+  const [metric, setMetric] = useState('orders');
+  const enabled = period !== 'custom' || Boolean(applied);
+  const load = useCallback((signal) => admin.getOperationsDashboard({ period, ...(period === 'custom' && applied) }, signal), [period, applied]);
+  const resource = useOperationsResource(load, 'Unable to load the operational dashboard.', enabled);
+  useOrderStatusSync(resource.refresh, (event) => enabled && Boolean(event?.orderId));
+
+  useEffect(() => {
+    let current = true;
+    settingsService.getSettings().then((response) => {
+      const seconds = (response?.data ?? response)?.preferences?.dashboardRefreshSeconds;
+      if (current && [60, 120, 300].includes(seconds)) setRefreshSeconds(seconds);
+    }).catch(() => {});
+    return () => { current = false; };
+  }, []);
+  useEffect(() => {
+    if (!enabled) return;
+    const timer = setInterval(() => { if (!document.hidden) resource.refresh(); }, refreshSeconds * 1000);
+    return () => clearInterval(timer);
+  }, [resource.refresh, enabled, refreshSeconds]);
+
+  const data = resource.data;
+  const { inventory = {}, delivery = {}, returns = {}, payments = {}, methods = {}, statuses = {}, recent = [], changes = [] } = data || {};
+  const withinPeriod = (filters) => orderLink({ startDate: data.period.start, endDate: data.period.end, ...filters });
+  const procurement = '/admin/supplier-allocation';
+  const deliveryOrders = (filter) => orderLink({ deliveryFilter: filter });
+  const returnLink = (status) => '/admin/returns?status=' + status;
+  const kpis = data ? [
+    ['Total orders', data.orderCount, 'Selected period', withinPeriod(), FiShoppingBag, 'blue'],
+    ['Order value', inr(data.orderValue), 'Selected period', withinPeriod(), FiCreditCard, 'indigo'],
+    ['Awaiting supplier allocation', data.awaitingAllocation, 'Current procurement queue', procurement + '?outstanding=true', FiShare2, 'purple'],
+    ['Awaiting delivery assignment', data.unassigned, 'Current dispatch queue', deliveryOrders('unassigned'), FiTruck, 'cyan'],
+  ] : [];
+  const attention = [
+    ['Orders awaiting supplier allocation', data?.awaitingAllocation, procurement + '?outstanding=true', 'Review allocation', FiShare2, 'purple'],
+    ['Rejected supplier requests', data?.rejectedRequests, procurement + '?requestStatus=REJECTED', 'Review requests', FiAlertCircle, 'red'],
+    ['Unassigned deliveries', data?.unassigned, deliveryOrders('unassigned'), 'Review orders', FiTruck, 'cyan'],
+    ['Delivery exceptions', sum(delivery, ['REJECTED', 'FAILED']), deliveryOrders('attention'), 'Review exceptions', FiAlertCircle, 'red'],
+    ['Low stock', inventory.low, inventoryLink('low'), 'View inventory', FiBox, 'amber'],
+    ['Out of stock', inventory.out, inventoryLink('out'), 'View inventory', FiBox, 'red'],
+    ['Return requests awaiting review', returns.REQUESTED, returnLink('REQUESTED'), 'Review returns', FiRotateCcw, 'amber'],
+  ].filter(([, count]) => count > 0);
+  const activity = [
+    ...recent.map((row) => ({ ...row, text: 'Order ' + (row.orderNumber || ''), link: orderLink({ orderId: row._id }) })),
+    ...changes.map((row) => ({ ...row, text: label(row.action) })),
+  ].sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt)).slice(0, 6);
+  const orderColumns = [
+    { key: 'orderNumber', label: 'Order', render: (value, row) => <Link className="dd-inline-link" to={orderLink({ orderId: row._id })}>{value || 'View order'}</Link> },
+    { key: 'userId', label: 'Customer', render: (value) => value?.businessName || value?.name || 'Unavailable' },
+    { key: 'status', label: 'Order status', render: (value) => <OpsStatus value={value} /> },
+    { key: 'paymentStatus', label: 'Payment status', render: (value) => value ? <OpsStatus value={value} /> : 'Unavailable' },
+    { key: 'totalAmount', label: 'Order value', render: inr },
+    { key: 'createdAt', label: 'Placed', render: dateLabel },
+  ];
+  const overviewStates = new Set(['PENDING', 'PROCESSING', 'OUT_FOR_DELIVERY', 'DELIVERED']);
+  const primaryStates = lifecycle.filter(([key]) => overviewStates.has(key));
+  const otherStates = lifecycle.filter(([key]) => !overviewStates.has(key));
+
+  return <div className="dd-dashboard">
+    <OperationsHeading title="Home" description="Monitor orders, payments, stock and fulfillment." refresh={resource.refresh} loading={resource.loading || !enabled} />
+    <form className="dd-datebar" onSubmit={(event) => { event.preventDefault(); setApplied(range); }}>
+      <label>Order date range<select value={period} onChange={(event) => { setPeriod(event.target.value); setApplied(null); }}>
+        {periods.map(([key, name]) => <option key={key} value={key}>{name}</option>)}
+      </select></label>
+      {period === 'custom' && <>
+        <label>From<input type="date" required value={range.start} onChange={(event) => setRange({ ...range, start: event.target.value })} /></label>
+        <label>Through<input type="date" required min={range.start || undefined} value={range.end} onChange={(event) => setRange({ ...range, end: event.target.value })} /></label>
+        <button className="sa-button" type="submit">Apply dates</button>
+      </>}
+      {data && <p className="dd-updated">Updated <time dateTime={data.updatedAt}>{updated(data.updatedAt)}</time> IST</p>}
+    </form>
+    {!data && (resource.loading ? <div className="dd-kpi-grid" role="status" aria-label="Loading dashboard">
+      {[1, 2, 3, 4].map((key) => <div key={key} className="dd-skeleton" />)}
+    </div> : <ListState resource={resource} empty="Choose a date range to view activity." />)}
+    {data && <>
+      <section aria-label="Key metrics" className="dd-kpi-grid">
+        {kpis.map(([name, value, context, to, Icon, tone]) => <Link key={name} to={to} className="dd-card dd-kpi dd-tone" data-tone={tone} aria-label={name}>
+          <span className="dd-tile-icon"><Icon size={18} aria-hidden="true" /></span>
+          <h2>{name}</h2><strong>{value ?? 0}</strong><small>{context}</small>
+        </Link>)}
+      </section>
+      <div className="dd-dash-columns">
+        <Trend rows={data.trend || []} metric={metric} onMetric={setMetric} />
+        <Card title="Operational attention" subtitle="Current queues and exceptions">
+          {attention.length ? <ul className="dd-dash-list">{attention.map(([name, count, to, action, Icon, tone]) => <li key={name}>
+            <span className="dd-tile-icon dd-tone" data-tone={tone}><Icon size={14} aria-hidden="true" /></span>
+            <span>{name} <strong>{count}</strong></span><Link className="sa-link" to={to}>{action}</Link>
+          </li>)}</ul> : <p className="dd-empty flex items-center gap-2"><FiCheckCircle aria-hidden="true" /> No exceptions need attention.</p>}
+        </Card>
+      </div>
+      <div className="dd-dash-mix">
+        <Card title="Order lifecycle" subtitle="Status of orders placed in the selected period">
+          <div className="dd-progress" aria-hidden="true">{lifecycle.filter(([key]) => statuses[key] > 0).map(([key, , color]) =>
+            <span key={key} style={{ width: statuses[key] / data.orderCount * 100 + '%', '--slice': color }} />)}</div>
+          <CountList items={primaryStates.map(([key, name, color]) => [name, statuses[key], withinPeriod({ status: key }), color])} />
+          <details className="dd-data-details"><summary>All order statuses</summary>
+            <CountList items={otherStates.map(([key, name, color]) => [name, statuses[key], withinPeriod({ status: key }), color])} />
+          </details>
+        </Card>
+        <Card title="Payment mix" subtitle="Payment methods for orders in the selected period">
+          <div className="dd-progress" aria-hidden="true">{Object.entries(methods).filter(([, count]) => count > 0).map(([key, count], index) =>
+            <span key={key} style={{ width: count / data.orderCount * 100 + '%', '--slice': paymentColors[index % paymentColors.length] }} />)}</div>
+          <CountList items={Object.entries(methods).map(([key, count], index) => [
+            paymentName[key] || label(key), count, withinPeriod({ paymentMethod: key }), paymentColors[index % paymentColors.length],
+          ])} />
+          <details className="dd-data-details"><summary>Payment status</summary><CountList items={[
+            ['Online paid', data.onlinePaid],
+            ['Pending payments', payments.PENDING, withinPeriod({ paymentStatus: 'PENDING' })],
+            ['Failed payments', payments.FAILED, withinPeriod({ paymentStatus: 'FAILED' })],
+          ]} /></details>
+        </Card>
+      </div>
+      <Card title="Recent orders" subtitle="Open an order for customer and payment details." action={<Link className="dd-inline-link flex items-center gap-1" to={withinPeriod()}>View orders <FiArrowRight aria-hidden="true" /></Link>}>
+        <OperationsTable label="Recent orders table" rows={recent.slice(0, 6)} columns={orderColumns} resource={resource} empty="No recent orders." />
+      </Card>
+      <div className="dd-dash-mix">
+        <Card title="Inventory snapshot" action={<Link className="dd-inline-link" to="/admin/inventory">View inventory</Link>}>
+          <CountList items={[
+            ['Products with checkout stock', inventory.available, '/admin/inventory', '#059669'],
+            ['Low stock', inventory.low, inventoryLink('low'), '#b45309'],
+            ['Out of stock', inventory.out, inventoryLink('out'), '#b91c1c'],
+            ['Without eligible suppliers', inventory.noSupplier, inventoryLink('no-supplier'), '#7c3aed'],
+            ['Published products', inventory.published, '/admin/products'],
+            ['Active catalogue products', inventory.active, '/admin/products'],
+            ['Awaiting customer pricing', inventory.awaitingPrice, '/admin/products?status=unpriced'],
+          ]} />
+        </Card>
+        <Card title="Recent activity">
+          {activity.length ? <ul className="dd-dash-list">{activity.map((row) => <li key={row._id}>
+            <span className="dd-tile-icon"><FiActivity size={14} aria-hidden="true" /></span>
+            {row.link ? <Link to={row.link}>{row.text}</Link> : <span className="capitalize">{row.text}</span>}
+            <time dateTime={row.createdAt}>{updated(row.createdAt)}</time>
+          </li>)}</ul> : <p className="dd-empty">No recorded activity.</p>}
+        </Card>
+      </div>
+      <Card title="Fulfillment and returns" subtitle="Current operations">
+        <CountList items={[
+          ['Orders received today', data.today, orderLink({ startDate: data.period.today, endDate: data.period.today })],
+          ['Active deliveries', sum(delivery, ['ASSIGNED', 'ACCEPTED', 'PICKED', 'OUT_FOR_DELIVERY']), deliveryOrders('active')],
+          ['Completed deliveries', sum(delivery, ['DELIVERED', 'COMPLETED'])],
+          ['Return requests received in the selected period', data.returnCount, '/admin/returns'],
+          ['Refunds pending', returns.REFUND_PENDING, returnLink('REFUND_PENDING')],
+          ['Completed refunds', returns.REFUNDED, returnLink('REFUNDED')],
+        ]} />
+      </Card>
+    </>}
+  </div>;
+}

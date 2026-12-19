@@ -55,6 +55,20 @@ export function getLegacyDiscountPercent(quantity) {
   return 0;
 }
 
+export function getNextBulkPrice(product, quantity, currentPrice, promotions) {
+  const stock = Math.min(Number(product.stock) || 0, 10000);
+  const tiers = normalizeTiers(product.bulkPricing);
+  const thresholds = [...(tiers.length ? tiers : LEGACY_DISCOUNT_TIERS).map(tier => tier.minQuantity),
+    ...promotions.filter(promotion => promotion.promotionKind === 'BULK').map(promotion => Number(promotion.minimumQuantity))];
+  for (const threshold of [...new Set(thresholds)].filter(value => Number.isInteger(value) && value > quantity && value <= stock).sort((a, b) => a - b)) {
+    const candidate = applyBestProductPromotion(product, threshold, calculateLinePricing(product, threshold), promotions);
+    if (candidate.bulkDiscountAmount > 0 && candidate.unitPrice < currentPrice) {
+      return { quantity: threshold, unitPrice: candidate.unitPrice };
+    }
+  }
+  return null;
+}
+
 /**
  * Calculate line-item pricing for an order/cart item.
  *
@@ -117,6 +131,10 @@ export function applyBestProductPromotion(product, quantity, quantityPricing, pr
     const bulkPromotions = explicitPromotions.filter((promotion) => promotion.promotionKind === 'BULK' && qty >= Number(promotion.minimumQuantity || 1));
 
     const calculatePromotionAmount = (promotion) => {
+      if (promotion.target === 'PRODUCTS' && promotion.discountType === 'PERCENTAGE') {
+        const amount = (promotion.discountApplication === 'PER_UNIT' ? baseTotal : quantityPricing.basePrice) * (Number(promotion.value) / 100);
+        return Math.max(0, Math.min(amount, baseTotal, promotion.maxDiscount ?? Infinity));
+      }
       const raw = promotion.discountType === 'PERCENTAGE'
         ? baseTotal * (Number(promotion.value) / 100)
         : Number(promotion.value);

@@ -61,6 +61,7 @@ const promotionSchema = new mongoose.Schema(
 
     startAt: { type: Date, default: null },
     endAt: { type: Date, default: null },
+    target: { type: String, enum: ['PRODUCTS'] },
     productIds: [{ type: mongoose.Schema.Types.ObjectId, ref: 'Product', index: true }],
     status: {
       type: String,

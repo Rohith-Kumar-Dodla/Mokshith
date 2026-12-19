@@ -43,7 +43,7 @@ router.use(authenticate);
 router.post('/2fa/enable', csrfProtection, controller.enable2FA);
 router.post('/2fa/verify-setup', csrfProtection, validate(enable2FAVerifySchema), controller.verify2FASetup);
 router.post('/2fa/disable', csrfProtection, controller.disable2FA);
-router.post('/change-password', csrfProtection, validate(changePasswordSchema), controller.changePassword);
+router.post('/change-password', csrfProtection, authLimiter, validate(changePasswordSchema), controller.changePassword);
 
 // Session management (protected endpoints)
 router.post('/logout-all', csrfProtection, controller.logoutAll);

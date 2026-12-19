@@ -1,6 +1,7 @@
 const TAB_SESSION_KEY = 'tabSessionId';
 const AUTH_SESSION_PREFIX = 'auth_session_';
 export const AUTH_SESSION_CHANGED = 'auth-session-changed';
+export const AUTH_SESSION_CLEARED = 'auth-session-cleared';
 
 const LEGACY_AUTH_KEYS = [
   'accessToken',
@@ -178,5 +179,8 @@ export function clearAuthStorage() {
   if (canUseSessionStorage()) {
     sessionStorage.removeItem(TAB_SESSION_KEY);
   }
-  if (typeof window !== 'undefined') window.dispatchEvent(new Event(AUTH_SESSION_CHANGED));
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new Event(AUTH_SESSION_CLEARED));
+    window.dispatchEvent(new Event(AUTH_SESSION_CHANGED));
+  }
 }

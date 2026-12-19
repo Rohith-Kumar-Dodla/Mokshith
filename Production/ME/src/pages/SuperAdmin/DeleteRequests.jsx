@@ -1,106 +1,131 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import PageHeader from '../../components/superadmin/PageHeader';
-import DataTable from '../../components/superadmin/DataTable';
-import StatusBadge from '../../components/superadmin/StatusBadge';
+import { useSearchParams } from 'react-router-dom';
+import Modal from '../../components/superadmin/Modal';
+import { readable } from '../../components/superadmin/ManagementView';
+import { dateLabel, FilterSelect, ListState, OperationsHeading, OperationsTable, OpsStatus, Paginator, Summary, useOperationsResource } from '../../components/superadmin/OperationsView';
+import useDebouncedValue from '../../hooks/useDebouncedValue';
 import superAdminService from '../../services/superAdminService';
 import { getUserFacingErrorMessage } from '../../utils/apiResponse';
 
-const input = 'min-h-[44px] rounded-lg border border-gray-300 px-3 py-2 text-sm';
-const pageSize = 20;
+const statuses = ['PENDING', 'APPROVED', 'REJECTED', 'FAILED', 'STALE'];
+const entities = ['PRODUCT', 'CATEGORY', 'WAREHOUSE', 'USER'];
+const unwrap = (response) => response?.data ?? response;
 
 export default function DeleteRequests() {
- const [status, setStatus] = useState('PENDING');
- const [entityType, setEntityType] = useState('');
- const [rows, setRows] = useState([]);
- const [page, setPage] = useState(1);
- const [pages, setPages] = useState(1);
- const [loading, setLoading] = useState(true);
- const [listError, setListError] = useState('');
- const [error, setError] = useState('');
- const requestId = useRef(0);
- const load = useCallback(async () => {
-   const request = ++requestId.current;
-   setLoading(true);
-   setListError('');
-   try {
-     const response = await superAdminService.getDeleteRequests({
-       status: status || undefined, entityType: entityType || undefined, page, limit: pageSize,
-     });
-     if (request !== requestId.current) return;
-     const data = response?.data ?? response;
-     const lastPage = Math.max(1, data.pagination.pages);
-     setPages(lastPage);
-     if (page > lastPage) {
-       setPage(lastPage);
-       return;
-     }
-     setRows(data.requests);
-   } catch (error) {
-     if (request === requestId.current) {
-       setRows([]);
-       setListError(getUserFacingErrorMessage(error, 'Failed to load delete requests'));
-     }
-   } finally {
-     if (request === requestId.current) setLoading(false);
-   }
- }, [status, entityType, page]);
- useEffect(() => {
-   load();
-   return () => { requestId.current++; };
- }, [load]);
- const inFlight = useRef(false);
- const [reviewing, setReviewing] = useState(false);
- const decide = async (submit, fallback) => {
-   if (inFlight.current) return;
-   inFlight.current = true;
-   setReviewing(true);
-   setError('');
-   try { await submit(); await load(); }
-   catch (error) { await load(); setError(getUserFacingErrorMessage(error, fallback)); }
-   finally { inFlight.current = false; setReviewing(false); }
- };
- const approve = row => {
-   if (window.confirm(`Approve deletion of “${row.entityDisplay}”? Existing safety checks will still run.`)) {
-     return decide(() => superAdminService.approveDeleteRequest(row._id), 'Delete approval failed');
-   }
- };
- const reject = row => {
-   const reason = window.prompt('Rejection reason (required)');
-   if (reason?.trim()) return decide(() => superAdminService.rejectDeleteRequest(row._id, reason.trim()), 'Rejection failed');
- };
- const columns=[{key:'createdAt',label:'Created',render:v=>new Date(v).toLocaleString('en-IN')},{key:'requester',label:'Requester',render:v=>`${v?.name||'—'} (${v?.role||'—'})`},{key:'entityType',label:'Entity'},{key:'entityDisplay',label:'Target'},{key:'reason',label:'Reason',render:v=>v||'—'},{key:'status',label:'Status',render:v=><StatusBadge status={String(v).toLowerCase()}/>},{key:'actions',label:'Review',render:(_,row)=>{
-   if (row.status !== 'PENDING') return <span className="text-sm text-gray-500">Reviewed</span>;
-   if (row.decisionClaimedAt) return <span className="text-sm text-gray-500">{row.executionResult?.reconciliationRequired ? 'Needs reconciliation' : 'Decision claimed'}</span>;
-   return <div className="flex gap-2"><button type="button" disabled={reviewing} onClick={()=>approve(row)} className="min-h-[44px] rounded-lg bg-red-600 px-3 text-white disabled:opacity-50">Approve</button><button type="button" disabled={reviewing} onClick={()=>reject(row)} className="min-h-[44px] rounded-lg border px-3 disabled:opacity-50">Reject</button></div>;
- }}];
- return (
-   <div className="space-y-6">
-     <PageHeader title="Delete Requests" subtitle="Review destructive requests. Approval executes the existing protected deletion or deactivation service." />
-     {error && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{error}</p>}
-     <div className="flex flex-wrap gap-3 rounded-xl border bg-white p-4">
-       <select className={input} aria-label="Request status" value={status} disabled={reviewing}
-         onChange={event => { setStatus(event.target.value); setPage(1); setError(''); }}>
-         <option value="">All statuses</option>
-         {['PENDING', 'APPROVED', 'REJECTED', 'FAILED', 'STALE'].map(value => <option key={value}>{value}</option>)}
-       </select>
-       <select className={input} aria-label="Entity type" value={entityType} disabled={reviewing}
-         onChange={event => { setEntityType(event.target.value); setPage(1); setError(''); }}>
-         <option value="">All entity types</option>
-         {['PRODUCT', 'CATEGORY', 'WAREHOUSE', 'USER'].map(value => <option key={value}>{value}</option>)}
-       </select>
-     </div>
-     <div className="overflow-x-auto rounded-xl border bg-white p-4">
-       {loading ? <p role="status">Loading requests…</p> : listError ? (
-         <p role="alert" className="text-red-700">{listError} <button type="button" className="underline" onClick={load}>Retry</button></p>
-       ) : rows.length ? <DataTable columns={columns} data={rows} /> : (
-         <p className="py-10 text-center text-sm text-gray-500">No delete requests found.</p>
-       )}
-     </div>
-     {!listError && <nav aria-label="Delete request pages" className="flex flex-wrap items-center justify-between gap-2">
-       <button type="button" className={input} disabled={loading || reviewing || page <= 1} onClick={() => setPage(page - 1)}>Previous</button>
-       <span aria-live="polite">Page {page} of {pages}</span>
-       <button type="button" className={input} disabled={loading || reviewing || page >= pages} onClick={() => setPage(page + 1)}>Next</button>
-     </nav>}
-   </div>
- );
+  const [params, setParams] = useSearchParams();
+  const reviewId = params.get('requestId');
+  const [status, setStatus] = useState('PENDING');
+  const [entityType, setEntityType] = useState('');
+  const [searchInput, setSearchInput] = useState('');
+  const search = useDebouncedValue(searchInput, 250);
+  const [page, setPage] = useState(1);
+  const [decision, setDecision] = useState('');
+  const [reason, setReason] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState(null);
+  const writing = useRef(false);
+  const load = useCallback(async () => unwrap(await superAdminService.getDeleteRequests({
+    status: status || undefined, entityType: entityType || undefined, page, limit: 20, ...(search.trim() && { search: search.trim() }),
+  })), [status, entityType, page, search]);
+  const loadReview = useCallback(async () => unwrap(await superAdminService.getDeleteRequest(reviewId)), [reviewId]);
+  const queue = useOperationsResource(load, 'Unable to load deletion requests.');
+  const review = useOperationsResource(loadReview, 'This deletion request could not be opened.', Boolean(reviewId));
+  const pages = queue.data?.pagination?.pages;
+  const row = review.data;
+
+  useEffect(() => {
+    if (pages != null && page > Math.max(1, pages)) setPage(Math.max(1, pages));
+  }, [page, pages]);
+
+  function open(id) {
+    setMessage(null);
+    setDecision('');
+    setReason('');
+    setParams(id ? { requestId: id } : {});
+  }
+
+  async function submit(event) {
+    event.preventDefault();
+    if (writing.current || (decision === 'reject' && !reason.trim())) return;
+    writing.current = true;
+    setBusy(true);
+    setMessage(null);
+    try {
+      const result = unwrap(decision === 'approve'
+        ? await superAdminService.approveDeleteRequest(reviewId)
+        : await superAdminService.rejectDeleteRequest(reviewId, reason.trim()));
+      setDecision('');
+      setMessage(result.status === 'FAILED'
+        ? { error: true, text: result.executionResult?.message || 'Deletion could not be executed.' }
+        : { text: result.status === 'APPROVED' ? 'Deletion approved and executed.' : 'Deletion request rejected.' });
+    } catch (failure) {
+      setMessage({ error: true, text: getUserFacingErrorMessage(failure, 'Unable to record the decision.') });
+    } finally {
+      review.refresh();
+      queue.refresh();
+      writing.current = false;
+      setBusy(false);
+    }
+  }
+
+  function filter(value) {
+    setPage(1);
+    setStatus(value);
+  }
+
+  const columns = [
+    { key: 'entityDisplay', label: 'Target', render: (name, item) => <><strong>{name}</strong><p className="text-xs">{readable(item.entityType)}</p></> },
+    { key: 'requester', label: 'Requested by', render: (value) => value?.name || 'Account unavailable' },
+    { key: 'createdAt', label: 'Requested', render: dateLabel },
+    { key: 'status', label: 'Status', render: (value, item) => <>
+      <OpsStatus value={value} />
+      {item.executionResult?.reconciliationRequired && <p className="text-xs">Needs reconciliation</p>}
+      {value === 'PENDING' && item.decisionClaimedAt && !item.executionResult?.reconciliationRequired && <p className="text-xs">Decision claimed</p>}
+    </> },
+    { key: 'actions', label: 'Actions', render: (_, item) => <button className="sa-action" type="button" onClick={() => open(item._id)}>
+      Review<span className="sr-only"> {item.entityDisplay}</span>
+    </button> },
+  ];
+  const statusCounts = queue.data?.counts;
+
+  return <div className="sa-page">
+    <OperationsHeading title="Delete Requests" description="Review Admin requests and see the outcome of each decision." refresh={queue.refresh} loading={queue.loading} />
+    <Summary label="Request summary" items={statuses.slice(0, 3).map((value) => [readable(value), statusCounts?.[value], undefined, () => filter(value)])} />
+    <OperationsTable rows={queue.data?.requests} columns={columns} label="Deletion requests" resource={queue} empty="No delete requests found."
+      toolbar={<div className="sa-ops-toolbar">
+        <label className="sa-query">Search requests<input value={searchInput} placeholder="Target, requester or reason"
+          onChange={(event) => { setPage(1); setSearchInput(event.target.value); }} /></label>
+        <FilterSelect label="Request status" value={status} onChange={filter} options={statuses} />
+        <FilterSelect label="Entity type" value={entityType} onChange={(value) => { setPage(1); setEntityType(value); }} all="All entity types" options={entities} />
+      </div>} pagination={<Paginator page={page} pages={pages} loading={queue.loading} onPage={setPage} />} />
+    <Modal variant="management" isOpen={Boolean(reviewId)} title="Review deletion request" onClose={() => { if (!busy) open(null); }}>
+      {message && <p role={message.error ? 'alert' : 'status'} className={message.error ? 'sa-error' : 'sa-success'}>{message.text}</p>}
+      {!row ? <ListState resource={review} empty="This deletion request is unavailable." /> : <div className="sa-form">
+        <dl className="grid gap-3 break-words text-sm sm:grid-cols-2">
+          <div><dt className="font-semibold">Target</dt><dd>{row.entityDisplay} · {readable(row.entityType)}</dd></div>
+          <div><dt className="font-semibold">Status</dt><dd><OpsStatus value={row.status} /></dd></div>
+          <div><dt className="font-semibold">Requester</dt><dd>{row.requester?.name || 'Account unavailable'}</dd></div>
+          <div><dt className="font-semibold">Requested</dt><dd>{dateLabel(row.createdAt)}</dd></div>
+          <div className="sm:col-span-2"><dt className="font-semibold">Reason</dt><dd>{row.reason || 'No reason provided.'}</dd></div>
+          {row.reviewedAt && <div><dt className="font-semibold">Reviewed</dt><dd>{row.reviewedBy?.name || 'Reviewer unavailable'} · {dateLabel(row.reviewedAt)}</dd></div>}
+          {(row.executionResult?.message || row.rejectionReason) && <div className="sm:col-span-2"><dt className="font-semibold">Outcome</dt>
+            <dd>{row.executionResult?.message || row.rejectionReason}</dd></div>}
+        </dl>
+        {row.status === 'PENDING' && row.dependency && <p className="sa-error">{row.dependency}</p>}
+        {row.executionResult?.reconciliationRequired && <p className="sa-error">Needs reconciliation. Check the audit history before attempting further changes.</p>}
+        {row.status === 'PENDING' && row.decisionClaimedAt && <p>Decision claimed. Check the audit history if processing does not complete.</p>}
+        {row.status === 'PENDING' && !row.decisionClaimedAt && (decision
+          ? <form className="sa-form" onSubmit={submit}>
+            {decision === 'reject' ? <label>Rejection reason<textarea required maxLength={500} value={reason} onChange={(event) => setReason(event.target.value)} /></label>
+              : <p>Confirm approval to execute deletion of <strong>{row.entityDisplay}</strong>. Product records are deactivated to preserve order history.</p>}
+            <div className="sa-form-footer"><button type="button" className="sa-action" disabled={busy} onClick={() => setDecision('')}>Back</button>
+              <button className="sa-button" type="submit" disabled={busy || (decision === 'reject' && !reason.trim())}>
+                {decision === 'reject' ? 'Confirm rejection' : 'Confirm approval'}
+              </button></div>
+          </form>
+          : <div className="sa-form-footer"><button className="sa-action" type="button" onClick={() => setDecision('reject')}>Reject</button>
+            <button className="sa-action" data-danger="true" type="button" disabled={Boolean(row.dependency)} onClick={() => setDecision('approve')}>Approve</button></div>)}
+      </div>}
+    </Modal>
+  </div>;
 }

@@ -1,7 +1,34 @@
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { FiBell, FiX, FiCheck, FiShoppingCart, FiTruck, FiPackage, FiTag } from 'react-icons/fi';
+import { useFocusTrap } from '../../hooks/useFocusTrap';
 
-const NotificationDrawer = ({ isOpen, onClose, notifications = [] }) => {
+const NotificationDrawer = ({ isOpen, onClose, notifications = [], markAllAsRead }) => {
+  const drawerRef = useFocusTrap(isOpen);
+  const close = useRef(onClose);
+  close.current = onClose;
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  async function readAll() {
+    setBusy(true);
+    setError('');
+    try { await markAllAsRead(); }
+    catch { setError('Unable to update notifications.'); }
+    finally { setBusy(false); }
+  }
+
+  useEffect(() => {
+    if (!isOpen) return undefined;
+    const overflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const escape = (event) => { if (event.key === 'Escape') close.current(); };
+    document.addEventListener('keydown', escape);
+    return () => {
+      document.body.style.overflow = overflow;
+      document.removeEventListener('keydown', escape);
+    };
+  }, [isOpen]);
+
   const getNotificationIcon = (type) => {
     switch (type) {
       case 'order_confirmed':
@@ -37,6 +64,7 @@ const NotificationDrawer = ({ isOpen, onClose, notifications = [] }) => {
   };
 
   const unreadCount = notifications.filter(n => !n.read).length;
+  if (!isOpen) return null;
 
   return (
     <>
@@ -45,14 +73,15 @@ const NotificationDrawer = ({ isOpen, onClose, notifications = [] }) => {
         <div
           className="fixed inset-0 bg-black bg-opacity-50 z-40"
           onClick={onClose}
+          aria-hidden="true"
         />
       )}
 
       {/* Drawer */}
       <div
-        className={`fixed top-0 right-0 flex h-full w-full max-w-md flex-col overflow-hidden bg-white shadow-2xl z-50 transform transition-transform duration-300 ease-in-out ${
-          isOpen ? 'translate-x-0' : 'translate-x-full'
-        }`}
+        ref={drawerRef}
+        role="dialog" aria-modal="true" aria-labelledby="vendor-notification-title"
+        className="fixed top-0 right-0 flex h-[100dvh] w-full max-w-md flex-col overflow-hidden bg-white shadow-2xl z-50"
       >
         {/* Header */}
         <div className="flex items-center justify-between p-4 border-b border-gray-200">
@@ -65,11 +94,12 @@ const NotificationDrawer = ({ isOpen, onClose, notifications = [] }) => {
                 </span>
               )}
             </div>
-            <h2 className="text-lg font-semibold text-gray-900">Notifications</h2>
+            <h2 id="vendor-notification-title" className="text-lg font-semibold text-gray-900">Notifications</h2>
           </div>
           <button
+            type="button" aria-label="Close notifications"
             onClick={onClose}
-            className="p-2 hover:bg-gray-100 rounded-lg transition-colors"
+            className="vc-icon"
           >
             <FiX className="w-5 h-5 text-gray-600" />
           </button>
@@ -113,13 +143,13 @@ const NotificationDrawer = ({ isOpen, onClose, notifications = [] }) => {
         </div>
 
         {/* Footer */}
-        {notifications.length > 0 && (
-          <div className="p-4 border-t border-gray-200">
-            <button className="w-full py-2 px-4 text-sm text-blue-600 hover:bg-blue-50 rounded-lg transition-colors font-medium">
-              Mark All as Read
-            </button>
+        {markAllAsRead && <div className="p-4 border-t border-gray-200">
+          {error && <p role="alert">{error}</p>}
+          <div className="vc-post-actions">
+            <Link className="vc-button" to="/vendor/notifications" onClick={onClose}>View all notifications</Link>
+            {unreadCount > 0 && <button className="vc-link" type="button" disabled={busy} onClick={readAll}>Mark All as Read</button>}
           </div>
-        )}
+        </div>}
       </div>
     </>
   );

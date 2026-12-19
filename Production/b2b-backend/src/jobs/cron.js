@@ -1,9 +1,18 @@
 import cron from 'node-cron';
 import { logger } from '../config/logger.js';
 import { reconcilePayments } from './paymentReconcile.job.js';
+import { reportScheduler } from '../services/platformHealth.service.js';
 
 let tasks = [];
 const running = new Set();
+const jobFailures = new Set();
+
+function reportJob(name, failed) {
+  if (failed) jobFailures.add(name);
+  else jobFailures.delete(name);
+  reportScheduler(jobFailures.size ? 'unavailable' : 'healthy',
+    jobFailures.size ? 'One or more scheduled jobs failed on their last run.' : 'Scheduled jobs are registered and no last-run failures are recorded.');
+}
 
 function trackRun(run) {
   return async () => {
@@ -39,6 +48,7 @@ export const startCronJobs = () => {
   // Only run cron jobs in production or when explicitly enabled
   if (process.env.ENABLE_CRON !== 'true' && process.env.NODE_ENV !== 'production') {
     logger.info('⏰ Cron jobs disabled (set ENABLE_CRON=true to enable)');
+    reportScheduler('not_configured', 'Scheduled jobs are disabled.');
     return;
   }
 
@@ -49,7 +59,9 @@ export const startCronJobs = () => {
     logger.info('⏰ Running payment reconciliation job');
     try {
       await reconcilePayments();
+      reportJob('payment reconciliation', false);
     } catch (error) {
+      reportJob('payment reconciliation', true);
       logger.error('❌ Payment reconciliation job failed:', error);
     }
   }));
@@ -60,15 +72,18 @@ export const startCronJobs = () => {
     try {
       const { redisClient } = await import('../config/redis.js');
       const result = await redisClient.cleanupExpiredLocks();
+      reportJob('lock cleanup', false);
       if (result.deleted > 0) {
         logger.info('🔒 Cleaned up expired database locks', result);
       }
     } catch (error) {
+      reportJob('lock cleanup', true);
       logger.error('❌ Database lock cleanup job failed:', error);
     }
   }));
 
   tasks = [paymentTask, lockCleanupTask];
+  reportScheduler('healthy', 'The local scheduler registered its jobs.');
   logger.info('✅ Cron jobs started successfully');
 };
 
@@ -77,4 +92,6 @@ export const stopCronJobs = async () => {
   for (const task of tasks) task.destroy();
   await Promise.allSettled(running);
   tasks = [];
+  jobFailures.clear();
+  reportScheduler('not_configured', 'The local scheduler has stopped.');
 };

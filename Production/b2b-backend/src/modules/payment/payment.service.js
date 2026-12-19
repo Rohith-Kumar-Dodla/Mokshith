@@ -1,11 +1,10 @@
 import { createHash } from 'node:crypto';
 import { withPaymentOperation } from '../order/paymentOperation.js';
-import { finalizeReservation, releaseReservation } from '../inventory/inventory.service.js';
+import { assertActiveInventoryReservation, finalizeReservation, releaseReservation, withInventoryTransaction } from '../inventory/inventory.service.js';
 import * as repo from './payment.repository.js';
 import * as gateway from './payment.gateway.js';
 import AppError from '../../errors/AppError.js';
 import mongoose from 'mongoose';
-import { getTransactionSupport } from '../../config/db.js';
 import { logger } from '../../config/logger.js';
 import { emitToSocketAudience } from '../../config/realtime.js';
 
@@ -18,14 +17,18 @@ import { TEMPLATES } from '../notification/notification.templates.js';
 import { ORDER_STATUS } from '../../constants/orderStatus.js';
 import { PAYMENT_STATUS } from '../../constants/paymentStatus.js';
 import { publishSuperAdminEvent } from '../notification/businessNotification.service.js';
+import { env } from '../../config/env.js';
 
 export const createRazorpayOrder = async (amount, userId, orderId = null) => {
   if (orderId) {
     return withPaymentOperation(orderId, async (order, protectSideEffects) => {
       assertPaymentOwner(order, userId);
       assertAwaitingGatewayPayment(order);
+      assertCheckoutWindow(order);
+      if (order.metadata?.inventoryReservationRequired) await assertActiveInventoryReservation(order._id);
       const pending = await findOpenGatewayPayment(order._id);
-      if (pending) return gatewayFromPayment(pending);
+      if (pending) return await reusableGateway(pending);
+      if (order.paymentMethod === 'HYBRID') throw new AppError('Initialize the credit portion of this order first', 409);
       return createGatewayOrder(order.totalAmount, userId, order, protectSideEffects);
     });
   }
@@ -84,309 +87,96 @@ async function createGatewayOrder(amount, userId, existingOrder, protectSideEffe
 }
 
 export const hybridPayment = async (orderId, user, useCredit, totalAmount, paymentMethod = 'HYBRID') => {
-  if (!mongoose.Types.ObjectId.isValid(orderId)) throw new AppError('Invalid order ID format', 400);
-  return withPaymentOperation(orderId, (order, protectSideEffects) => {
+  if (!mongoose.isValidObjectId(orderId)) throw new AppError('Invalid order ID format', 400);
+  return withPaymentOperation(orderId, async (order, protectSideEffects) => {
     assertPaymentOwner(order, user);
-    return hybridPaymentLocked(orderId, user, useCredit, totalAmount, paymentMethod, protectSideEffects);
-  });
-};
+    assertAwaitingGatewayPayment(order);
+    assertCheckoutWindow(order);
+    if (order.metadata?.inventoryReservationRequired) await assertActiveInventoryReservation(order._id);
 
-async function hybridPaymentLocked(orderId, user, useCredit, totalAmount, paymentMethod, protectSideEffects) {
-  const supportsTransactions = getTransactionSupport();
-  let session = null;
-  let isTransactionStarted = false;
-
-  // 🔒 Distributed lock to prevent race conditions
-  const { redisClient } = await import('../../config/redis.js');
-  const { logger } = await import('../../config/logger.js');
-  const userId = typeof user === 'string' ? user : (user?.id || user?._id);
-  const lockKey = `payment:lock:${orderId}`;
-  const lockValue = `${userId}-${Date.now()}`;
-  
-  // 🔒 PHASE 2 FIX: Detect and clean stale locks before acquisition
-  const staleDetected = await redisClient.detectStaleLock(lockKey);
-  if (staleDetected) {
-    logger.warn('Removed stale payment lock before acquisition', { orderId, userId });
-  }
-  
-  // 🔒 CRITICAL FIX: Retry lock acquisition with exponential backoff
-  let lockAcquired = false;
-  let attempts = 0;
-  const maxAttempts = 3;
-  
-  while (!lockAcquired && attempts < maxAttempts) {
-    lockAcquired = await redisClient.acquireLock(lockKey, lockValue, 60);
-    
-    if (!lockAcquired) {
-      attempts++;
-      if (attempts < maxAttempts) {
-        // Exponential backoff: 100ms, 200ms, 400ms
-        const delay = Math.pow(2, attempts - 1) * 100;
-        logger.warn('Payment lock busy, retrying', { orderId, userId, attempt: attempts, delayMs: delay });
-        await new Promise(resolve => setTimeout(resolve, delay));
+    const existing = await findOpenGatewayPayment(orderId);
+    if (existing) {
+      if (existing.paymentMethod !== 'HYBRID' || paymentMethod !== 'HYBRID') {
+        throw new AppError('An online payment is already pending', 409);
       }
-    }
-  }
-
-  if (!lockAcquired) {
-    logger.error('Payment lock acquisition failed after retries', { orderId, userId, attempts });
-    throw new AppError('Payment already in progress for this order. Please wait.', 409);
-  }
-
-  // 🔒 PHASE 2 FIX: Ensure lock is ALWAYS released using finally block
-  try {
-    if (supportsTransactions) {
-      session = await mongoose.startSession();
-      session.startTransaction({
-        readPreference: 'primary',
-        readConcern: { level: 'snapshot' },
-        writeConcern: { w: 'majority' }
-      });
-      isTransactionStarted = true;
-    }
-
-    const query = Order.findById(orderId);
-    if (isTransactionStarted) query.session(session);
-    const order = await query;
-
-    if (!order) throw new AppError('Order not found', 404);
-
-    if (order.paymentStatus === 'PAID') {
-      throw new AppError('Order is already paid', 400);
-    }
-    if (['FAILED', 'CANCELLED'].includes(order.status)) throw new AppError('Order is no longer awaiting payment', 409);
-    const existing = await repo.findByOrderId(orderId);
-    if (existing?.paymentMethod === 'HYBRID' && ['PENDING', 'INITIATED'].includes(existing.status)) {
-      if (paymentMethod !== 'HYBRID') throw new AppError('A hybrid payment is already pending', 409);
       return {
-        success: true,
-        paidFullyByCredit: false,
-        remainingAmount: existing.amount,
-        creditUsed: existing.metadata?.creditUsed || 0,
-        gateway: { gatewayOrderId: existing.transactionId, amount: Math.round(existing.amount * 100) },
+        success: true, paidFullyByCredit: false, remainingAmount: existing.amount,
+        creditUsed: existing.metadata?.creditUsed || 0, gateway: await reusableGateway(existing),
       };
     }
-
-    // 🔥 HANDLE COD
     if (paymentMethod === 'COD') {
-      if (order.paymentMethod !== 'COD' && order.paymentMethod !== 'CREDIT') {
-        protectSideEffects();
-        await finalizeReservation(String(order._id));
-      }
-      protectSideEffects();
-      order.paymentMethod = 'COD';
-      order.status = 'CONFIRMED';
-      order.paymentStatus = 'PENDING';
-      await order.save({ session: isTransactionStarted ? session : null });
-      
-      if (isTransactionStarted) {
-        await session.commitTransaction();
-        session.endSession();
-      }
-      
-      // Lock will be released in finally block
+      await withInventoryTransaction(async session => {
+        await finalizeReservation(order.id, { session });
+        await Order.updateOne({ _id: order.id }, {
+          $set: { paymentMethod: 'COD', status: ORDER_STATUS.CONFIRMED, paymentStatus: PAYMENT_STATUS.PENDING },
+        }, { session });
+      });
       return { success: true, paymentMethod: 'COD' };
     }
 
-    // 🔒 CRITICAL: Enforce amount validation to prevent payment fraud
-    if (totalAmount && Math.round(order.totalAmount * 100) !== Math.round(totalAmount * 100)) {
-      logger.error('Payment amount mismatch detected - potential fraud', {
-        orderId,
-        expectedAmount: order.totalAmount,
-        receivedAmount: totalAmount,
-        userId
-      });
+    const userId = order.userId;
+    const payableMinor = Math.round(order.totalAmount * 100);
+    if (totalAmount != null && Math.round(totalAmount * 100) !== payableMinor) {
       throw new AppError('Payment amount mismatch. Please refresh and try again.', 400);
     }
-
-    let remainingAmount = order.totalAmount;
-    let creditUsed = 0;
-
-    // 2. Handle Credit deduction
-    if (useCredit) {
-      const credit = await creditRepo.findByUser(userId);
-      if (credit && credit.availableCredit > 0 && credit.status !== 'BLOCKED') {
-        creditUsed = Math.min(credit.availableCredit, remainingAmount);
-        
-        credit.availableCredit -= creditUsed;
-        credit.usedCredit += creditUsed;
-        protectSideEffects();
-        await credit.save({ session: isTransactionStarted ? session : null });
-
-        await creditRepo.addLedger({
-          userId,
-          amount: creditUsed,
-          type: 'DEBIT',
-          description: `Hybrid payment for Order #${orderId}`,
-        }, { session: isTransactionStarted ? session : null });
-
-        remainingAmount -= creditUsed;
-      }
+    const credit = useCredit ? await creditRepo.findByUser(userId) : null;
+    const availableMinor = credit?.status !== 'BLOCKED' ? Math.round((credit?.availableCredit || 0) * 100) : 0;
+    const creditUsed = Math.max(0, Math.min(availableMinor, payableMinor)) / 100;
+    const remainingMinor = payableMinor - Math.round(creditUsed * 100);
+    let providerOrder;
+    if (remainingMinor > 0) {
+      providerOrder = await createRazorpayOrder(remainingMinor / 100, userId);
+      protectSideEffects();
     }
 
-    // 3. Check if fully paid
-    if (remainingAmount <= 0) {
-      protectSideEffects();
-      await finalizeReservation(String(order._id));
-      order.paymentStatus = 'PAID';
-      order.status = 'CONFIRMED';
-      order.paymentMethod = 'HYBRID';
-      order.metadata = { ...order.metadata, creditUsed };
-      await order.save({ session: isTransactionStarted ? session : null });
-
-      if (isTransactionStarted) {
-        await session.commitTransaction();
-        session.endSession();
-      }
-
-      emitToSocketAudience('payment:success', {
-        orderId: order._id,
-        userId: order.userId,
-        amount: order.totalAmount,
-        method: 'HYBRID',
-      }, [order.userId]);
-
-      // 🔒 PHASE 4: Queue-based post-payment processing (replaces setImmediate)
-      const { queuePostPaymentJobs } = await import('../../services/queueManager.service.js');
-      await queuePostPaymentJobs({
-        orderId: order._id.toString(),
-        userId: order.userId.toString(),
-        amount: order.totalAmount,
-        paymentMethod: 'HYBRID',
-      });
-
-      // Lock will be released in finally block
-      return { success: true, paidFullyByCredit: true, creditUsed };
-    }
-
-    // 4. Create Razorpay order for remaining amount
-    let rzpOrder;
-    try {
-      protectSideEffects();
-      rzpOrder = await createRazorpayOrder(remainingAmount, userId);
-    } catch (err) {
-      logger.error('Razorpay order creation failed during hybrid payment', { 
-        orderId, 
-        userId, 
-        remainingAmount, 
-        error: err.message,
-        stack: err.stack 
-      });
-      
-      // 🔒 Protected credit reversal - revert credit deduction if Razorpay order fails
-      if (useCredit && creditUsed > 0) {
-        try {
-          // 🔒 PHASE 3 FIX: Credit reversal idempotency protection
-          const reversalKey = `credit:reversal:${orderId}:${userId}`;
-          const alreadyReversed = await redisClient.get(reversalKey);
-          
-          if (alreadyReversed) {
-            logger.warn('Credit reversal already processed, skipping duplicate', { 
-              orderId, 
-              userId, 
-              creditUsed 
-            });
-          } else {
-            // Mark reversal as in-progress to prevent concurrent attempts
-            await redisClient.setex(reversalKey, 3600, Date.now().toString()); // 1 hour TTL
-            
-            const credit = await creditRepo.findByUser(userId);
-            if (credit) {
-              credit.availableCredit += creditUsed;
-              credit.usedCredit -= creditUsed;
-              await credit.save({ session: isTransactionStarted ? session : null });
-              
-              await creditRepo.addLedger({
-                userId,
-                amount: creditUsed,
-                type: 'CREDIT',
-                description: `Reversal: Razorpay order creation failed for Order #${orderId}`,
-              }, { session: isTransactionStarted ? session : null });
-              
-              logger.info('Credit reversal completed with idempotency', { 
-                orderId, 
-                creditUsed, 
-                reversalKey 
-              });
-            }
-          }
-        } catch (reversalErr) {
-          logger.error('Credit reversal failed', { 
-            orderId, 
-            userId, 
-            creditUsed, 
-            error: reversalErr.message,
-            stack: reversalErr.stack 
-          });
-          // Don't throw - main error is more important
+    await withInventoryTransaction(async session => {
+      if (order.metadata?.inventoryReservationRequired) await assertActiveInventoryReservation(order._id, { session });
+      if (creditUsed > 0) {
+        const balance = await creditRepo.findByUser(userId).session(session);
+        if (!balance || balance.status === 'BLOCKED' || Math.round(balance.availableCredit * 100) < Math.round(creditUsed * 100)) {
+          throw new AppError('Available credit changed before payment initialization.', 409, 'CREDIT_BALANCE_CHANGED');
         }
+        balance.availableCredit = (Math.round(balance.availableCredit * 100) - Math.round(creditUsed * 100)) / 100;
+        balance.usedCredit = (Math.round(balance.usedCredit * 100) + Math.round(creditUsed * 100)) / 100;
+        await balance.save({ session });
+        await creditRepo.addLedger({
+          userId, amount: creditUsed, type: 'DEBIT', description: 'Hybrid payment for Order #' + orderId,
+        }, { session });
       }
-      throw err;
+
+      const state = { paymentMethod: 'HYBRID', 'metadata.creditUsed': creditUsed };
+      if (providerOrder) {
+        await repo.createPayment({
+          orderId, userId, amount: remainingMinor / 100, transactionId: providerOrder.razorpayOrderId,
+          paymentMethod: 'HYBRID', status: 'PENDING', metadata: { creditUsed },
+        }, { session });
+      } else {
+        await finalizeReservation(order.id, { session });
+        state.paymentStatus = PAYMENT_STATUS.PAID;
+        state.status = ORDER_STATUS.CONFIRMED;
+      }
+      await Order.updateOne({ _id: order.id }, { $set: state }, { session });
+    });
+
+    if (providerOrder) {
+      return {
+        success: true, paidFullyByCredit: false, remainingAmount: remainingMinor / 100, creditUsed,
+        gateway: { gatewayOrderId: providerOrder.razorpayOrderId, amount: providerOrder.amount, publicKeyId: providerOrder.publicKeyId },
+      };
     }
 
-    // Track this payment intent
-    const paymentData = {
-      orderId,
-      userId,
-      amount: remainingAmount,
-      transactionId: rzpOrder.gatewayOrderId || rzpOrder.id,
-      paymentMethod: 'HYBRID',
-      status: 'PENDING',
-      metadata: { creditUsed }
-    };
-
+    emitToSocketAudience('payment:success', {
+      orderId: order._id, userId, amount: order.totalAmount, method: 'HYBRID',
+    }, [userId]);
     try {
-      await repo.createPayment(paymentData, { session: isTransactionStarted ? session : null });
-    } catch (err) {
-      logger.error('Failed to record payment record', { orderId, userId, error: err.message, stack: err.stack });
-      // Even if recording fails, we have the rzpOrder, but it's better to fail here
-      throw new AppError('Failed to initialize payment tracking', 500);
+      const { queuePostPaymentJobs } = await import('../../services/queueManager.service.js');
+      await queuePostPaymentJobs({ orderId, userId: String(userId), amount: order.totalAmount, paymentMethod: 'HYBRID' });
+    } catch (error) {
+      logger.error('Post-payment queue job failed', { orderId, error: error.message });
     }
-
-    // Update order with partial credit use info
-    order.metadata = { ...order.metadata, creditUsed };
-    await order.save({ session: isTransactionStarted ? session : null });
-
-    if (isTransactionStarted) {
-      await session.commitTransaction();
-      session.endSession();
-    }
-
-    // Lock will be released in finally block
-    
-    return { 
-      success: true,
-      paidFullyByCredit: false, 
-      remainingAmount,
-      creditUsed,
-      gateway: {
-        gatewayOrderId: rzpOrder.gatewayOrderId,
-        amount: rzpOrder.amount
-      } 
-    };
-  } catch (error) {
-    if (isTransactionStarted && session) {
-      try {
-        await session.abortTransaction();
-      } catch (txErr) {
-        logger.error('Transaction abort failed', { error: txErr.message });
-      }
-    }
-    throw error;
-  } finally {
-    if (session) await session.endSession();
-    // 🔓 Always release lock in finally block
-    try {
-      const released = await redisClient.releaseLock(lockKey, lockValue);
-      if (!released) {
-        logger.warn('Lock release returned false', { orderId });
-      }
-    } catch (unlockError) {
-      logger.error('Failed to release lock', { orderId, error: unlockError.message });
-    }
-  }
-}
-
+    return { success: true, paidFullyByCredit: true, creditUsed };
+  });
+};
 export const initiatePayment = (orderId, user) => withPaymentOperation(orderId, (order, protectSideEffects) =>
   initiatePaymentLocked(order, user, protectSideEffects));
 
@@ -413,8 +203,11 @@ async function initiatePaymentLocked(order, user, protectSideEffects) {
   }
 
   assertAwaitingGatewayPayment(order);
+  assertCheckoutWindow(order);
+  if (order.metadata?.inventoryReservationRequired) await assertActiveInventoryReservation(order._id);
   const pending = await findOpenGatewayPayment(order._id);
-  if (pending) return { payment: pending, gateway: gatewayFromPayment(pending) };
+  if (pending) return { payment: pending, gateway: await reusableGateway(pending) };
+  if (order.paymentMethod === 'HYBRID') throw new AppError('Initialize the credit portion of this order first', 409, 'HYBRID_NOT_INITIALIZED');
 
   const paymentOrder = await gateway.createPaymentOrder({
     amount: order.totalAmount,
@@ -450,6 +243,12 @@ function assertAwaitingGatewayPayment(order) {
   }
 }
 
+function assertCheckoutWindow(order) {
+  if (order.metadata?.inventoryReservationRequired && Date.now() - new Date(order.createdAt).getTime() >= 15 * 60 * 1000) {
+    throw new AppError('The payment window has expired. Check payment status or contact support before trying again.', 409, 'CHECKOUT_RESERVATION_EXPIRED');
+  }
+}
+
 function findOpenGatewayPayment(orderId) {
   return mongoose.model('Payment').findOne({
     orderId, status: { $in: ['PENDING', 'INITIATED'] }, transactionId: { $type: 'string' },
@@ -460,15 +259,23 @@ function gatewayFromPayment(payment) {
   const gatewayOrderId = payment.transactionId;
   return {
     id: gatewayOrderId, order_id: gatewayOrderId, gatewayOrderId, razorpayOrderId: gatewayOrderId,
-    amount: Math.round(payment.amount * 100), currency: 'INR', status: 'created',
+    amount: Math.round(payment.amount * 100), currency: 'INR', status: 'created', publicKeyId: env.RAZORPAY_KEY_ID,
   };
+}
+
+async function reusableGateway(payment) {
+  const attempts = await gateway.fetchOrderPayments(payment.transactionId);
+  if (attempts.some(attempt => ['authorized', 'captured'].includes(attempt.status))) {
+    throw new AppError('This payment is already being processed. Check the order status.', 409, 'PAYMENT_CAPTURE_PENDING');
+  }
+  return gatewayFromPayment(payment);
 }
 
 async function settleGatewayPayment(payment, gatewayPaymentId, { user, orderId, amountMinor } = {}) {
   const targetId = String(payment.orderId);
   if (orderId && String(orderId) !== targetId) throw new AppError('Payment and order do not match', 400);
 
-  return withPaymentOperation(targetId, async (order, protectSideEffects) => {
+  return withPaymentOperation(targetId, async order => {
     if (user) assertPaymentOwner(order, user);
     const current = await repo.findByTransactionId(payment.transactionId);
     if (amountMinor !== undefined && (!Number.isSafeInteger(amountMinor) || amountMinor !== Math.round(current.amount * 100))) {
@@ -483,25 +290,37 @@ async function settleGatewayPayment(payment, gatewayPaymentId, { user, orderId, 
       throw new AppError('Payment is not eligible for automatic settlement', 409);
     }
 
-    // Checkout-created orders require a usable reservation. Legacy orders can lack the marker.
+    let inventoryNeedsReview = false;
+    const writeCapture = async (session, needsReview) => {
+      await repo.updatePayment(current._id, {
+        $set: { status: 'SUCCESS', razorpayPaymentId: gatewayPaymentId },
+      }, { session });
+      const state = { paymentStatus: PAYMENT_STATUS.PAID };
+      if (needsReview) {
+        state['metadata.inventoryNeedsReview'] = true;
+        state['metadata.capturedPaymentNeedsReview'] = true;
+      } else {
+        state.status = ORDER_STATUS.CONFIRMED;
+        state['metadata.capturedPaymentNeedsReview'] = false;
+      }
+      await Order.updateOne({ _id: order._id }, { $set: state }, { session });
+    };
     try {
-      await finalizeReservation(targetId);
-      protectSideEffects();
+      await withInventoryTransaction(async session => {
+        await finalizeReservation(targetId, { session });
+        await writeCapture(session, false);
+      });
     } catch (error) {
-      if (error.code === 'INVENTORY_COMPENSATION_FAILED') protectSideEffects();
-      if (order.metadata?.inventoryReservationRequired || error.code !== 'RESERVATION_UNAVAILABLE') throw error;
-      order.metadata = { ...order.metadata, inventoryNeedsReview: true };
+      if (!['RESERVATION_UNAVAILABLE', 'INVENTORY_COMPENSATION_FAILED'].includes(error.code)) throw error;
+      // The failed stock transaction has rolled back. Preserve the verified capture for reconciliation.
+      await withInventoryTransaction(session => writeCapture(session, true));
+      inventoryNeedsReview = true;
     }
 
-    protectSideEffects();
     current.status = 'SUCCESS';
     current.razorpayPaymentId = gatewayPaymentId;
-    await current.save();
-    order.paymentStatus = PAYMENT_STATUS.PAID;
-    if (!order.metadata?.inventoryNeedsReview) order.status = ORDER_STATUS.CONFIRMED;
-    await order.save();
 
-    if (!order.metadata?.inventoryNeedsReview && process.env.PAYMENT_DISABLE_REDIS !== 'true') {
+    if (!inventoryNeedsReview && process.env.PAYMENT_DISABLE_REDIS !== 'true') {
       try {
         const { queuePostPaymentJobs } = await import('../../services/queueManager.service.js');
         await queuePostPaymentJobs({ orderId: targetId, userId: String(order.userId), amount: order.totalAmount, paymentMethod: current.paymentMethod });
@@ -510,7 +329,8 @@ async function settleGatewayPayment(payment, gatewayPaymentId, { user, orderId, 
       }
     }
     try {
-      await Cart.updateOne({ userId: order.userId }, { $set: { items: [] } });
+      const revision = order.metadata?.cartRevision;
+      if (!inventoryNeedsReview && revision?.updatedAt) await Cart.updateOne({ _id: revision.id, userId: order.userId, updatedAt: revision.updatedAt }, { $set: { items: [] } });
       emitToSocketAudience('payment:success', {
         orderId: targetId, userId: order.userId, amount: order.totalAmount, method: current.paymentMethod,
       }, [order.userId]);
@@ -546,6 +366,27 @@ export const verifyPayment = async (payload, user = null) => {
   return settleGatewayPayment(payment, razorpay_payment_id, { user, orderId, amountMinor: capture.amount });
 };
 
+export async function reconcileGatewayPayment(payment) {
+  const attempts = await gateway.fetchOrderPayments(payment.transactionId);
+  const capture = attempts.find(attempt => attempt.status === 'captured' && attempt.captured === true);
+  if (!capture) return { status: 'PENDING' };
+  if (!capture.id || capture.order_id !== payment.transactionId || capture.currency !== 'INR' || !Number.isSafeInteger(capture.amount)) {
+    throw new AppError('Payment capture does not match the recorded transaction', 409, 'PAYMENT_CAPTURE_MISMATCH');
+  }
+  await settleGatewayPayment(payment, capture.id, { amountMinor: capture.amount });
+  return { status: 'SUCCESS' };
+}
+
+export async function reconcileOrderPayment(orderId, user) {
+  const order = await Order.findById(orderId);
+  if (!order) throw new AppError('Order not found', 404);
+  assertPaymentOwner(order, user);
+  if (order.paymentStatus === PAYMENT_STATUS.PAID) return { status: 'SUCCESS' };
+  assertAwaitingGatewayPayment(order);
+  const payment = await findOpenGatewayPayment(orderId);
+  return payment ? reconcileGatewayPayment(payment) : { status: 'PENDING' };
+}
+
 export const failPayment = (orderId, reason, user = null) => withPaymentOperation(orderId, async (order) => {
   if (user) assertPaymentOwner(order, user);
   if (order.paymentStatus === PAYMENT_STATUS.FAILED) return { status: 'FAILED', orderId };
@@ -555,6 +396,8 @@ export const failPayment = (orderId, reason, user = null) => withPaymentOperatio
   if (await mongoose.model('Payment').exists({ orderId, status: 'SUCCESS' })) {
     throw new AppError('Order already has a successful payment', 409);
   }
+  const pending = await findOpenGatewayPayment(orderId);
+  if (pending) await reusableGateway(pending);
   order.paymentStatus = PAYMENT_STATUS.FAILED;
   order.status = ORDER_STATUS.FAILED;
   order.metadata = { ...order.metadata, failureReason: reason };
@@ -564,12 +407,17 @@ export const failPayment = (orderId, reason, user = null) => withPaymentOperatio
   return { status: 'FAILED', orderId };
 });
 
-export const handleWebhook = async (rawBody, signature) => {
+export const handleWebhook = async (rawBody, signature, eventId) => {
   const secret = process.env.RAZORPAY_WEBHOOK_SECRET;
   if (!secret) throw new AppError('Webhook verification is not configured', 503);
   if (!gateway.verifyWebhookSignature(rawBody, signature, secret)) throw new AppError('Invalid webhook signature', 400);
 
   const event = JSON.parse(rawBody);
+  if (['refund.created', 'refund.processed', 'refund.failed'].includes(event.event)) {
+    const { recordReturnRefundWebhook } = await import('../return/return.service.js');
+    await recordReturnRefundWebhook(event);
+    return { status: 'ok' };
+  }
   if (event.event !== 'payment.captured') return { status: 'ok' };
   const captured = event.payload?.payment?.entity;
   if (!captured?.id || !captured?.order_id || !Number.isSafeInteger(captured.amount)
@@ -577,13 +425,13 @@ export const handleWebhook = async (rawBody, signature) => {
     throw new AppError('Incomplete payment capture event', 400);
   }
   const payment = await repo.findByTransactionId(captured.order_id);
-  if (!payment) return { status: 'ok' };
+  if (!payment) throw new AppError('Payment association is not available yet', 503, 'PAYMENT_ASSOCIATION_PENDING');
   await settleGatewayPayment(payment, captured.id, { amountMinor: captured.amount });
 
   // The database is authoritative. This cache is only for operational visibility.
   const { redisClient } = await import('../../config/redis.js');
-  const key = event.id || createHash('sha256').update(rawBody).digest('hex');
-  await redisClient.setex(`webhook:processed:${key}`, 86400, Date.now().toString());
+  const key = eventId || event.id || createHash('sha256').update(rawBody).digest('hex');
+  await redisClient.setex(`webhook:processed:${key}`, 86400, Date.now().toString()).catch(() => {});
   return { status: 'ok' };
 };
 

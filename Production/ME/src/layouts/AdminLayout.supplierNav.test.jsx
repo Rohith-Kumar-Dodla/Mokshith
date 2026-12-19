@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import AdminLayout from './AdminLayout';
@@ -38,7 +38,11 @@ describe('Admin layout supplier nav isolation', () => {
     expect(screen.queryByRole('link', { name: /^Suppliers$/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: /Compare Suppliers/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: /^Procurement$/i })).not.toBeInTheDocument();
-    expect(screen.queryByRole('link', { name: /^Notifications$/i })).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /^Notifications$/i })).toBeInTheDocument();
+    const sidebar = screen.getByRole('navigation', { name: 'Portal sections' });
+    expect(sidebar.querySelector('a[href="/admin/notifications"]')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Notifications' }));
+    expect(screen.getByRole('link', { name: 'View all notifications' })).toHaveAttribute('href', '/admin/notifications');
+    expect(sidebar.querySelector('a[href="/admin/settings"]')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Profile menu' })).toBeInTheDocument();
   });
 });

@@ -80,9 +80,9 @@ app.get('/uploads/*asset', (req, res, next) => {
 });
 
 const mountHealthRoutes = (basePath) => {
-  app.get(`${basePath}`, healthCheck);
-  app.get(`${basePath}/live`, livenessProbe);
-  app.get(`${basePath}/ready`, readinessProbe);
+  app.get(`${basePath}`, corsConfig, healthCheck);
+  app.get(`${basePath}/live`, corsConfig, livenessProbe);
+  app.get(`${basePath}/ready`, corsConfig, readinessProbe);
 };
 
 // Health probes before DB-touching middleware (Render uses /health/live)
@@ -91,7 +91,7 @@ mountHealthRoutes('/api/health');
 mountHealthRoutes('/api/v1/health');
 
 // Lightweight redis health endpoint
-app.get('/api/v1/health/redis', redisOnlyProbe);
+app.get('/api/v1/health/redis', corsConfig, redisOnlyProbe);
 
 // 🔥 Trust proxy (important for Render / cloud deployments)
 app.set('trust proxy', 1);

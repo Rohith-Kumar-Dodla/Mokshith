@@ -4,13 +4,11 @@ import { MemoryRouter } from 'react-router-dom';
 import AdminDashboard from './Dashboard';
 import Vendors from './Vendors';
 import adminService from '../../services/adminService';
-import deliveryService from '../../services/deliveryService';
-import inventoryService from '../../services/inventoryService';
-import orderService from '../../services/orderService';
+
 
 vi.mock('../../services/adminService', () => ({
   default: {
-    getStats: vi.fn(),
+    getOperationsDashboard: vi.fn(),
     getUsers: vi.fn(),
     approveUser: vi.fn(),
     rejectUser: vi.fn(),
@@ -18,22 +16,8 @@ vi.mock('../../services/adminService', () => ({
   },
 }));
 
-vi.mock('../../services/deliveryService', () => ({
-  default: {
-    getDeliveryQueue: vi.fn(),
-  },
-}));
-
-vi.mock('../../services/inventoryService', () => ({
-  default: {
-    getLowStockItems: vi.fn(),
-  },
-}));
-
-vi.mock('../../services/orderService', () => ({
-  default: {
-    getAllOrders: vi.fn(),
-  },
+vi.mock('../../services/settingsService', () => ({
+  default: { getSettings: vi.fn().mockResolvedValue({}) },
 }));
 
 vi.mock('../../hooks/useNotifications', () => ({
@@ -43,21 +27,13 @@ vi.mock('../../hooks/useNotifications', () => ({
 describe('Admin Dashboard KPI drill-down', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    adminService.getStats.mockResolvedValue({
-      data: {
-        totalOrders: 12,
-        pendingOrders: 4,
-        codOrders: 3,
-        paidOrders: 9,
-        unassignedDeliveries: 2,
-        activeDeliveries: 5,
-        lowStock: 1,
-        deliveryRejections: 1,
-      },
+    adminService.getOperationsDashboard.mockResolvedValue({
+      period: { start: '2026-11-20', end: '2026-11-26', today: '2026-11-26' },
+      updatedAt: '2026-11-26T11:00:00Z',
+      orderCount: 12, statuses: { PENDING: 4 }, methods: {}, payments: {}, orderValue: 4100,
+      inventory: { low: 1 }, unassigned: 2, delivery: { REJECTED: 1 }, returns: {},
+      trend: [], recent: [], changes: [],
     });
-    orderService.getAllOrders.mockResolvedValue({ data: { orders: [], pagination: {} } });
-    deliveryService.getDeliveryQueue.mockResolvedValue({ data: [] });
-    inventoryService.getLowStockItems.mockResolvedValue({ data: [] });
   });
 
   it('links operational Home KPIs to the canonical admin workflows', async () => {
@@ -67,15 +43,23 @@ describe('Admin Dashboard KPI drill-down', () => {
       </MemoryRouter>
     );
 
-    await waitFor(() => {
-      expect(screen.getByRole('link', { name: /Total Orders/i })).toHaveAttribute('href', '/admin/orders');
-    });
-    expect(screen.getByRole('link', { name: /Pending Orders/i })).toHaveAttribute('href', '/admin/orders?status=PENDING');
-    expect(screen.getByRole('link', { name: /Unassigned Deliveries/i })).toHaveAttribute(
+    expect(await screen.findByRole('link', { name: 'Total orders' })).toHaveAttribute('href', '/admin/orders?startDate=2026-11-20&endDate=2026-11-26');
+    expect(screen.getByRole('link', { name: /Pending Orders/i })).toHaveAttribute('href', '/admin/orders?startDate=2026-11-20&endDate=2026-11-26&status=PENDING');
+    expect(screen.getByRole('link', { name: /Awaiting delivery assignment/i })).toHaveAttribute(
       'href',
       '/admin/orders?deliveryFilter=unassigned'
     );
-    expect(screen.getByRole('link', { name: /Low Stock/i })).toHaveAttribute('href', '/admin/inventory');
+    expect(screen.getByRole('link', { name: /Low Stock/i })).toHaveAttribute('href', '/admin/inventory?stock=low');
+  });
+});
+
+describe('Admin dashboard error recovery', () => {
+  it('retries a failed statistics request', async () => {
+    adminService.getOperationsDashboard.mockRejectedValueOnce(new Error('offline'));
+    render(<MemoryRouter><AdminDashboard /></MemoryRouter>);
+    const retry = await screen.findByRole('button', { name: 'Retry' });
+    fireEvent.click(retry);
+    expect(await screen.findByRole('link', { name: 'Total orders' })).toBeInTheDocument();
   });
 });
 

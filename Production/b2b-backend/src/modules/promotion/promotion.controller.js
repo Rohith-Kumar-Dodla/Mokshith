@@ -3,8 +3,12 @@ import * as service from './promotion.service.js';
 import { successResponse } from '../../utils/responseHandler.js';
 
 export const getPromotions = asyncHandler(async (req, res) => {
-  const data = await service.getPromotions();
+  const data = await service.getPromotions(req.query);
   successResponse(res, data);
+});
+
+export const previewPromotion = asyncHandler(async (req, res) => {
+  successResponse(res, await service.previewPromotion(req.body));
 });
 
 export const createPromotion = asyncHandler(async (req, res) => {
@@ -13,7 +17,7 @@ export const createPromotion = asyncHandler(async (req, res) => {
 });
 
 export const updatePromotion = asyncHandler(async (req, res) => {
-  const data = await service.updatePromotion(req.params.id, req.body);
+  const data = await service.updatePromotion(req.params.id, req.body, req.user?._id);
   successResponse(res, data, 'Promotion updated');
 });
 
@@ -23,7 +27,7 @@ export const deletePromotion = asyncHandler(async (req, res) => {
 });
 
 export const togglePromotion = asyncHandler(async (req, res) => {
-  const data = await service.togglePromotion(req.params.id);
+  const data = await service.togglePromotion(req.params.id, req.user?._id);
   successResponse(res, data, 'Promotion status toggled');
 });
 

@@ -1,67 +1,30 @@
-import React from 'react';
-import { Link } from 'react-router-dom';
-import PageHeader from '../../components/vendor/PageHeader';
+import { useState } from 'react';
+import { Link, useOutletContext } from 'react-router-dom';
+import { FiChevronRight } from 'react-icons/fi';
+import CategoryTile from '../../components/vendor/CategoryTile';
+import { StorefrontError, StorefrontSkeleton } from '../../components/vendor/StorefrontFeedback';
+import { parentCategoryId } from '../Home/catalog';
 import useCategories from '../../hooks/useCategories';
 
-const Categories = () => {
-  const { categories, loading, error } = useCategories();
+export default function Categories() {
+  const [query, setQuery] = useState('');
+  const shared = useOutletContext()?.categoryData;
+  const local = useCategories({ autoLoad: !shared });
+  const { categories = [], loading, error, refetch } = shared || local;
+  const filter = query.trim().toLowerCase();
+  const matches = categories.filter(category => filter ? category.name.toLowerCase().includes(filter) : !parentCategoryId(category));
 
-  if (loading) {
-    return (
-      <div className="bg-white rounded-lg border border-gray-200 p-8 sm:p-12 text-center">
-        <p className="text-sm text-gray-600">Loading categories...</p>
-      </div>
-    );
-  }
-
-  if (error) {
-    return (
-      <div className="bg-white rounded-lg border border-gray-200 p-8 sm:p-12 text-center">
-        <h3 className="text-base sm:text-lg font-semibold text-gray-900 mb-2">Failed to load categories</h3>
-        <p className="text-xs sm:text-sm text-gray-600">{error}</p>
-      </div>
-    );
-  }
-
-  return (
-    <div className="space-y-4 sm:space-y-6">
-      <PageHeader
-        title="Categories"
-        subtitle="Browse products by category to find exactly what you need."
-      />
-
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3 sm:gap-6">
-        {categories.map((category) => (
-          <Link
-            key={category.id}
-            to={`/vendor/products?categoryId=${category.id}`}
-            className="bg-white rounded-lg border border-gray-200 overflow-hidden hover:shadow-lg transition-shadow group"
-          >
-            <div className="aspect-video bg-gray-100 overflow-hidden">
-              <img
-                src={category.image}
-                alt={category.name}
-                loading="lazy"
-                className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-              />
-            </div>
-            <div className="p-3 sm:p-4">
-              <h3 className="text-sm sm:text-base font-semibold text-gray-900 mb-1">{category.name}</h3>
-              <p className="text-xs sm:text-sm text-gray-500 mb-2 sm:mb-3">{category.description}</p>
-              <div className="flex items-center justify-between">
-                <span className="text-xs sm:text-sm text-gray-600">
-                  {category.productCount} products
-                </span>
-                <span className="text-xs sm:text-sm font-medium text-blue-600 group-hover:text-blue-700">
-                  View Products →
-                </span>
-              </div>
-            </div>
-          </Link>
-        ))}
-      </div>
-    </div>
-  );
-};
-
-export default Categories;
+  return <div className="vc-flow vc-flow-tight">
+    <nav aria-label="Breadcrumb" className="vc-breadcrumb"><Link to="/vendor/dashboard">Home</Link><FiChevronRight /><span aria-current="page">Categories</span></nav>
+    <div className="vc-heading"><h1>Shop by category</h1><p>Explore ingredients, packaging, and everyday business supplies.</p></div>
+    <div className="vc-search-row"><input className="vc-input" type="search" aria-label="Search categories" placeholder="Search categories"
+      value={query} onChange={(event) => setQuery(event.target.value)} />
+      {query && <button type="button" className="vc-outline" onClick={() => setQuery('')}>Clear</button>}</div>
+    {loading ? <StorefrontSkeleton label="Loading categories" categories count={6} />
+      : error ? <StorefrontError message={error} retry={refetch} />
+      : matches.length > 0 ? <div className="vc-category-grid">{matches.map(category =>
+        <CategoryTile key={category.id} category={category} childrenCategories={filter ? [] : categories} />)}</div>
+      : <div className="vc-panel vc-status"><h2>{filter ? 'No matching categories' : 'No categories available'}</h2>
+        <Link className="vc-link" to="/vendor/products">Browse all products</Link></div>}
+  </div>;
+}

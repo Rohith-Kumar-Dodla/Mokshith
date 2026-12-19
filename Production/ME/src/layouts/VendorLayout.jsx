@@ -1,169 +1,104 @@
-import React, { useState } from 'react';
-import { Outlet, Link, useLocation } from 'react-router-dom';
-import {
-  FiGrid,
-  FiBox,
-  FiFolder,
-  FiShoppingCart,
-  FiTruck,
-  FiFileText,
-  FiHeart,
-  FiUser,
-  FiSettings,
-  FiMenu,
-  FiX,
-  FiBell,
-  FiRotateCcw,
-} from 'react-icons/fi';
+import { useEffect, useState } from 'react';
+import { Outlet, Link, NavLink, useLocation, useNavigationType } from 'react-router-dom';
+import { FiBell, FiFileText, FiGrid, FiHeart, FiHelpCircle, FiHome, FiLogOut, FiMapPin, FiPackage, FiRotateCcw, FiSettings, FiShoppingCart, FiUser } from 'react-icons/fi';
 import NotificationDrawer from '../components/vendor/NotificationDrawer';
-import PortalSidebar from '../components/common/PortalSidebar';
+import CommerceDialog from '../components/vendor/CommerceDialog';
+import CommerceSearch from '../components/vendor/CommerceSearch';
+import { QuickCart } from '../components/vendor/CartReview';
 import { useLogoutConfirm } from '../hooks/useLogoutConfirm';
-import { useMobileSidebar } from '../hooks/useMobileSidebar';
 import useNotifications from '../hooks/useNotifications';
 import useCart from '../hooks/useCart';
 import useWishlist from '../hooks/useWishlist';
+import useCategories from '../hooks/useCategories';
 import { useAuth } from '../context/AuthContext';
+import brand from '../brand.json';
+import './vendor.css';
 
-const VendorLayout = () => {
-  const [sidebarOpen, setSidebarOpen] = useState(true);
-  const [notificationOpen, setNotificationOpen] = useState(false);
+const shopLinks = [['dashboard', 'Home'], ['categories', 'Categories'], ['products', 'All products'], ['orders', 'My orders']];
+const accountLinks = [
+  ['profile', 'Profile', FiUser], ['settings', 'Settings', FiSettings], ['orders', 'Orders', FiPackage],
+  ['returns', 'Returns', FiRotateCcw], ['invoices', 'Invoices', FiFileText], ['wishlist', 'Saved products', FiHeart],
+  ['support', 'Support', FiHelpCircle],
+];
+
+function Count({ amount }) {
+  return amount > 0 ? <span className="vc-count">{amount > 99 ? '99+' : amount}</span> : null;
+}
+
+export default function VendorLayout() {
+  const [panel, setPanel] = useState(null);
   const location = useLocation();
+  const navigationType = useNavigationType();
   const { requestLogout, LogoutConfirmDialog } = useLogoutConfirm();
-  const { mobileMenuOpen, toggleMobileMenu, closeMobileMenu } = useMobileSidebar();
-  const { notifications, unreadCount } = useNotifications();
-  const { itemCount: cartCount } = useCart();
-  const { itemCount: wishlistCount } = useWishlist();
+  const inbox = useNotifications();
+  const shoppingCart = useCart();
+  const { itemCount: cartCount } = shoppingCart;
+  const wishlist = useWishlist();
+  const categoryData = useCategories();
   const { user } = useAuth();
+  const displayName = user?.businessName || user?.name || 'Your account';
+  const initials = displayName.trim().split(/\s+/).slice(0, 2).map((part) => part[0]).join('').toUpperCase();
+  const city = user?.vendorAddress?.city || user?.addresses?.find(address => address.isDefault)?.city;
+  const storefrontHome = /^\/vendor\/dashboard\/?$/.test(location.pathname);
 
-  const displayName = user?.businessName || user?.name || 'Vendor';
-  const initials = displayName
-    .split(' ')
-    .map((part) => part[0])
-    .join('')
-    .slice(0, 2)
-    .toUpperCase() || 'V';
+  useEffect(() => { setPanel(null); }, [location.key]);
+  useEffect(() => {
+    if (navigationType !== 'POP') window.scrollTo(0, 0);
+  }, [location.pathname, navigationType]);
+  const close = () => setPanel(null);
 
-  const menuItems = [
-    { path: '/vendor/dashboard', icon: FiGrid, label: 'Home' },
-    { path: '/vendor/categories', icon: FiFolder, label: 'Categories' },
-    { path: '/vendor/products', icon: FiBox, label: 'Products' },
-    { path: '/vendor/orders', icon: FiTruck, label: 'Orders' },
-    { path: '/vendor/returns', icon: FiRotateCcw, label: 'Returns' },
-    { path: '/vendor/invoices', icon: FiFileText, label: 'Invoices' },
-    { path: '/vendor/wishlist', icon: FiHeart, label: 'Wishlist' },
-    { path: '/vendor/profile', icon: FiUser, label: 'Profile' },
-    { path: '/vendor/settings', icon: FiSettings, label: 'Settings' },
-  ];
-
-  const isActive = (path) => location.pathname === path;
-
-  return (
-    <div className="min-h-screen bg-gray-50 overflow-x-hidden">
-      <PortalSidebar
-        id="vendor-sidebar"
-        menuItems={menuItems}
-        brandSubtitle="Vendor Portal"
-        sidebarOpen={sidebarOpen}
-        mobileMenuOpen={mobileMenuOpen}
-        onMobileClose={closeMobileMenu}
-        onLogoutClick={requestLogout}
-        isActive={isActive}
-      />
-
-      <div className={`transition-all duration-300 ${sidebarOpen ? 'lg:ml-64' : 'lg:ml-20'}`}>
-        <header className="bg-white border-b border-gray-200 sticky top-0 z-30 pt-[env(safe-area-inset-top,0px)]">
-          <div className="flex items-center justify-between px-4 sm:px-6 py-3 sm:py-4 gap-2 sm:gap-4">
-            <div className="flex items-center gap-2 sm:gap-4 min-w-0">
-              <button
-                type="button"
-                onClick={toggleMobileMenu}
-                className="lg:hidden flex-shrink-0 p-2 hover:bg-gray-100 rounded-lg transition-colors min-h-[44px] min-w-[44px] flex items-center justify-center"
-                aria-label="Open menu"
-                aria-hidden={mobileMenuOpen || undefined}
-                tabIndex={mobileMenuOpen ? -1 : undefined}
-                aria-expanded={mobileMenuOpen}
-                aria-controls="vendor-sidebar"
-              >
-                {mobileMenuOpen ? <FiX size={20} className="text-gray-600" /> : <FiMenu size={20} className="text-gray-600" />}
-              </button>
-              <button
-                type="button"
-                onClick={() => setSidebarOpen(!sidebarOpen)}
-                className="hidden lg:flex p-2 hover:bg-gray-100 rounded-lg transition-colors min-h-[44px] min-w-[44px] items-center justify-center"
-                aria-label="Toggle sidebar"
-              >
-                <FiMenu size={20} className="text-gray-600" />
-              </button>
-            </div>
-
-            <div className="flex items-center gap-2 sm:gap-4 flex-shrink-0">
-              <Link
-                to="/vendor/cart"
-                className="relative p-2 sm:p-2 hover:bg-gray-100 rounded-lg transition-colors min-h-[44px] min-w-[44px]"
-                aria-label="Cart"
-              >
-                <FiShoppingCart size={20} className="text-gray-600" />
-                {cartCount > 0 && (
-                  <span className="absolute top-1 right-1 min-w-[18px] h-[18px] px-1 bg-blue-500 text-white text-[10px] rounded-full flex items-center justify-center">
-                    {cartCount > 9 ? '9+' : cartCount}
-                  </span>
-                )}
-              </Link>
-
-              <Link
-                to="/vendor/wishlist"
-                className="relative p-2 sm:p-2 hover:bg-gray-100 rounded-lg transition-colors min-h-[44px] min-w-[44px]"
-                aria-label="Wishlist"
-              >
-                <FiHeart size={20} className="text-gray-600" />
-                {wishlistCount > 0 && (
-                  <span className="absolute top-1 right-1 min-w-[18px] h-[18px] px-1 bg-red-500 text-white text-[10px] rounded-full flex items-center justify-center">
-                    {wishlistCount > 9 ? '9+' : wishlistCount}
-                  </span>
-                )}
-              </Link>
-
-              <button
-                type="button"
-                onClick={() => setNotificationOpen(true)}
-                className="relative p-2 sm:p-2 hover:bg-gray-100 rounded-lg transition-colors min-h-[44px] min-w-[44px]"
-                aria-label="Notifications"
-              >
-                <FiBell size={20} className="text-gray-600" />
-                {unreadCount > 0 && (
-                  <span className="absolute top-1 right-1 min-w-[18px] h-[18px] px-1 bg-red-500 text-white text-[10px] rounded-full flex items-center justify-center">
-                    {unreadCount > 9 ? '9+' : unreadCount}
-                  </span>
-                )}
-              </button>
-
-              <div className="flex items-center gap-3 p-2 min-h-[44px]" aria-label="Signed in user">
-                <div className="w-10 h-10 bg-blue-500 rounded-full flex items-center justify-center text-white font-semibold flex-shrink-0">
-                  {initials}
-                </div>
-                <div className="hidden md:block text-left min-w-0">
-                  <p className="text-sm font-medium text-gray-900 truncate">{displayName}</p>
-                  <p className="text-xs text-gray-500 truncate">Vendor</p>
-                </div>
-              </div>
-            </div>
-          </div>
-        </header>
-
-        <main className="p-4 sm:p-6 min-w-0 overflow-x-hidden">
-          <Outlet />
-        </main>
+  return <div className="vc-shell" data-storefront-home={storefrontHome}>
+    <a className="vc-skip" href="#vendor-main">Skip to content</a>
+    <header className="vc-header">
+      <div className="vc-wrap vc-header-inner">
+        <Link className="vc-brand" to="/vendor/dashboard" aria-label="DailyDropp home">
+          <img src={brand.logo} width="38" height="38" alt="" /> <span>{brand.name}</span>
+        </Link>
+        <nav className="vc-shop-nav" aria-label="Shop">
+          {shopLinks.map(([path, label]) => <NavLink key={path} to={'/vendor/' + path}>{label}</NavLink>)}
+        </nav>
+        <CommerceSearch categories={categoryData.categories} />
+        <div className="vc-header-actions">
+          {city && <span className="vc-location"><FiMapPin aria-hidden="true" /><span className="sr-only">Delivery location </span>{city}</span>}
+          <button type="button" className="vc-icon" title="Notifications" aria-label="Notifications" onClick={() => setPanel('notifications')}>
+            <FiBell aria-hidden="true" /><Count amount={inbox.unreadCount} />
+          </button>
+          <Link className="vc-icon" to="/vendor/wishlist" aria-label="Wishlist" title="Saved products">
+            <FiHeart aria-hidden="true" /><Count amount={wishlist.itemCount} />
+          </Link>
+          <button type="button" className="vc-icon vc-header-cart" onClick={() => setPanel('cart')} aria-label="Open quick cart" aria-haspopup="dialog" title="Quick cart">
+            <FiShoppingCart aria-hidden="true" /><Count amount={cartCount} />
+          </button>
+          <button type="button" className="vc-account-trigger" aria-label="Account" aria-expanded={panel === 'account'} onClick={() => setPanel('account')}>
+            <span className="vc-avatar" aria-hidden="true">{initials}</span>
+          </button>
+        </div>
       </div>
+    </header>
 
-      <NotificationDrawer
-        isOpen={notificationOpen}
-        onClose={() => setNotificationOpen(false)}
-        notifications={notifications}
-      />
+    <main id="vendor-main" className="vc-wrap vc-main"><Outlet context={{ displayName, wishlist, categoryData, shoppingCart }} /></main>
 
-      <LogoutConfirmDialog />
-    </div>
-  );
-};
-
-export default VendorLayout;
+    <nav className="vc-bottom" aria-label="Mobile shopping">
+      <NavLink to="/vendor/dashboard"><FiHome />Home</NavLink>
+      <NavLink to="/vendor/categories"><FiGrid />Categories</NavLink>
+      <NavLink to="/vendor/cart" onClick={event => {
+        if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || location.pathname === '/vendor/cart') return;
+        event.preventDefault();
+        setPanel('cart');
+      }}><FiShoppingCart /><Count amount={cartCount} />Cart</NavLink>
+      <NavLink to="/vendor/orders"><FiPackage />Orders</NavLink>
+      <button type="button" aria-expanded={panel === 'account'} onClick={() => setPanel('account')}><FiUser />Account</button>
+    </nav>
+    {panel === 'cart' && <QuickCart cart={shoppingCart} onClose={close} />}
+    {panel === 'account' && <CommerceDialog title="Your account" onClose={close} variant="vc-account-dialog">
+      <p className="vc-account-name">{displayName}</p>
+      <div className="vc-account-links">
+        {accountLinks.map(([path, label, Icon]) => <Link key={path} to={'/vendor/' + path} onClick={close}><Icon aria-hidden="true" />{label}</Link>)}
+        <Link to="/vendor/notifications" onClick={close}><FiBell aria-hidden="true" />Notifications</Link>
+        <button type="button" onClick={() => { close(); requestLogout(); }}><FiLogOut aria-hidden="true" />Logout</button>
+      </div>
+    </CommerceDialog>}
+    <NotificationDrawer isOpen={panel === 'notifications'} onClose={close} notifications={inbox.notifications} markAllAsRead={inbox.markAllAsRead} />
+    <LogoutConfirmDialog />
+  </div>;
+}

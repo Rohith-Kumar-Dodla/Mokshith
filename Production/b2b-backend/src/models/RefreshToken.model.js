@@ -162,9 +162,10 @@ refreshTokenSchema.statics.revokeAllUserTokens = async function(userId, reason =
 };
 
 // Get active tokens for user (for session management UI)
-refreshTokenSchema.statics.getActiveUserTokens = function(userId) {
+refreshTokenSchema.statics.getActiveUserTokens = function(userId, sessionId) {
   return this.find({
     userId,
+    ...(sessionId !== undefined && { sessionId }),
     isRevoked: false,
     expiresAt: { $gt: new Date() }
   })

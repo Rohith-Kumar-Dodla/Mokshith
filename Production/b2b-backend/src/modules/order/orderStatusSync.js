@@ -1,7 +1,7 @@
 import AppError from '../../errors/AppError.js';
 import { ORDER_STATUS } from '../../constants/orderStatus.js';
 import { DELIVERY_STATUS } from '../../constants/deliveryStatus.js';
-import { validateTransition } from './order.workflow.js';
+import { assertInventoryClearedForFulfilment, validateTransition } from './order.workflow.js';
 import { logger } from '../../config/logger.js';
 import Order from './order.model.js';
 import { emitToSocketAudience } from '../../config/realtime.js';
@@ -102,16 +102,20 @@ export async function applyOrderStatusUpdate(
   orderId,
   newStatus,
   actor = {},
-  { note = '', source = 'admin', logisticsStatus = null, shipmentId = null, deliveryPartnerId = null } = {}
+  { note = '', source = 'admin', logisticsStatus = null, shipmentId = null, deliveryPartnerId = null, expectedStatus } = {}
 ) {
-  const order = await Order.findById(orderId);
+  let order = await Order.findById(orderId);
   if (!order) {
     throw new AppError('Order not found', 404);
   }
 
   const previousStatus = order.status;
+  if (expectedStatus && expectedStatus !== previousStatus) throw new AppError('Order status changed. Refresh and try again.', 409);
   if (previousStatus === newStatus) {
     return order;
+  }
+  if (![ORDER_STATUS.FAILED, ORDER_STATUS.CANCELLED].includes(newStatus)) {
+    assertInventoryClearedForFulfilment(order);
   }
 
   if (source === 'delivery') {
@@ -128,27 +132,30 @@ export async function applyOrderStatusUpdate(
       ? `Delivery status ${logisticsStatus} → ${newStatus}`
       : `Status changed from ${previousStatus} to ${newStatus}`);
 
-  order.status = newStatus;
-  order.statusHistory = order.statusHistory || [];
-  order.statusHistory.push({
-    status: newStatus,
-    changedBy: actor.id || actor._id || null,
-    changedAt: new Date(),
-    note: historyNote,
-  });
-
-  await order.save();
+  const history = {
+    status: newStatus, changedBy: actor.id || actor._id || null, changedAt: new Date(), note: historyNote,
+  };
+  if (source === 'admin') {
+    order = await Order.findOneAndUpdate({ _id: orderId, status: previousStatus }, {
+      $set: { status: newStatus }, $push: { statusHistory: history },
+    }, { returnDocument: 'after', runValidators: true });
+    if (!order) throw new AppError('Order status changed. Refresh and try again.', 409);
+  } else {
+    order.status = newStatus;
+    order.statusHistory.push(history);
+    await order.save();
+  }
 
   try {
     const Audit = (await import('../audit/audit.model.js')).default;
     await Audit.create({
       userId: actor.id || actor._id,
-      userEmail: actor.email,
       role: actor.role,
       action: source === 'delivery' ? 'ORDER_STATUS_SYNCED_FROM_DELIVERY' : 'ORDER_STATUS_UPDATED',
       entity: 'ORDER',
       entityId: order._id,
       details: `Order ${order._id} status: ${previousStatus} → ${newStatus}`,
+      data: { previousStatus, status: newStatus },
       severity: 'INFO',
     });
   } catch (auditError) {

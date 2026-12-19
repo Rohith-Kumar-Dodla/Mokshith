@@ -10,22 +10,26 @@ async function attachProductCounts(categories = []) {
   }
 
   const counts = await Product.aggregate([
-    { $match: CUSTOMER_CATALOG_SCOPE_FILTER },
-    { $group: { _id: '$categoryId', productCount: { $sum: 1 } } },
+    { $match: { ...CUSTOMER_CATALOG_SCOPE_FILTER, categoryId: { $in: categories.map((row) => row._id) } } },
+    { $group: { _id: '$categoryId', productCount: { $sum: 1 },
+      activeProductCount: { $sum: { $cond: [{ $eq: ['$isActive', true] }, 1, 0] } },
+    } },
   ]);
 
   const countByCategoryId = new Map(
-    counts.map(({ _id, productCount }) => [String(_id), productCount])
+    counts.map(({ _id, ...count }) => [String(_id), count])
   );
 
   return categories.map((category) => ({
     ...category,
-    productCount: countByCategoryId.get(String(category._id)) ?? 0,
+    productCount: 0,
+    activeProductCount: 0,
+    ...countByCategoryId.get(String(category._id)),
   }));
 }
 
-export const findAllCategories = async () => {
-  const categories = await Category.find()
+export const findAllCategories = async (filter = {}) => {
+  const categories = await Category.find(filter)
     .populate('parentId', 'name')
     .select('-__v')
     .lean();

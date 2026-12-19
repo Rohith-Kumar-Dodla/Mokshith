@@ -7,6 +7,10 @@ export const ticketIdSchema = Joi.object({
   params: Joi.object({ id: objectId.required() }),
 });
 
+export const markTicketReadSchema = ticketIdSchema.keys({
+  body: Joi.object({ through: Joi.date().iso().required() }).required(),
+});
+
 export const createTicketSchema = Joi.object({
   body: Joi.object({
     subject: Joi.string().trim().max(200).optional().allow(''),
@@ -19,10 +23,10 @@ export const createTicketSchema = Joi.object({
     relatedPayment: objectId.optional(),
     relatedDelivery: objectId.optional(),
     relatedProduct: objectId.optional(),
-    attachments: Joi.array()
+    attachments: Joi.array().max(5)
       .items(
         Joi.object({
-          url: Joi.string().uri().required(),
+          url: Joi.string().uri({ scheme: ['https'] }).max(2048).required(),
           name: Joi.string().optional().allow(''),
           type: Joi.string().optional().allow(''),
         })
@@ -42,10 +46,11 @@ export const replyTicketSchema = Joi.object({
   }),
   body: Joi.object({
     message: Joi.string().trim().min(1).max(5000).required(),
-    attachments: Joi.array()
+    messageKey: Joi.string().guid().optional(),
+    attachments: Joi.array().max(5)
       .items(
         Joi.object({
-          url: Joi.string().uri().required(),
+          url: Joi.string().uri({ scheme: ['https'] }).max(2048).required(),
           name: Joi.string().optional().allow(''),
           type: Joi.string().optional().allow(''),
         })
@@ -62,6 +67,7 @@ export const updateTicketStatusSchema = Joi.object({
     status: Joi.string()
       .valid(...Object.values(SUPPORT_STATUS))
       .required(),
+    resolutionNote: Joi.string().trim().max(1000).optional(),
     priority: Joi.string()
       .valid(...Object.values(SUPPORT_PRIORITY))
       .optional(),
@@ -77,6 +83,7 @@ export const listTicketsSchema = Joi.object({
       .valid('all', ...Object.values(SUPPORT_PRIORITY))
       .optional(),
     search: Joi.string().trim().max(100).optional().allow(''),
+    assignee: objectId.allow('unassigned').optional(),
     page: Joi.number().integer().min(1).optional(),
     limit: Joi.number().integer().min(1).max(100).optional(),
   }),

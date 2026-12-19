@@ -54,10 +54,12 @@ export const getUnreadCount = async (userId) => ({ unreadCount: await repo.getUn
 
 export const markAsRead = async (id, userId) => {
   const notification = await repo.markAsRead(id, userId);
+  if (notification) emitToSocketAudience('notifications:read', { notificationId: id }, [userId]);
   return notification;
 };
 
 export const markAllAsRead = async (userId) => {
   await repo.markAllAsRead(userId);
+  emitToSocketAudience('notifications:read', {}, [userId]);
   return { unreadCount: 0 };
 };

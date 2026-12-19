@@ -105,18 +105,13 @@ test.describe('PF-PROD Section L | Vendor Product Details', () => {
     await details.expectNotFound();
   });
 
-  test('PF-PROD-101 | Product details tabs', async ({ page, vendorCreds }) => {
+  test('PF-PROD-101 | Product details display sourced information', async ({ page, vendorCreds }) => {
     await establishSession(page, 'vendor');
     const details = new VendorProductDetailsPage(page);
     await details.goto(productId);
     await details.waitForLoad();
-    await details.switchTab('Description');
-    const descriptionPanel = page
-      .locator('div')
-      .filter({ has: page.getByRole('heading', { name: 'Product Description' }) })
-      .first();
-    await expect(descriptionPanel.getByText('Functional details test product').first()).toBeVisible();
-    await details.switchTab('Reviews');
-    await expect(page.locator('text=/review|rating/i').first()).toBeVisible();
+    const information = page.getByRole('heading', { name: 'Product information' }).locator('..');
+    await expect(information.getByText('Functional details test product')).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Customer Reviews' })).toHaveCount(0);
   });
 });

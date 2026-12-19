@@ -18,6 +18,21 @@ async function withGatewayDeadline(operation, ms) {
   }
 }
 
+function signaturesMatch(expected, received) {
+  return typeof received === 'string' && /^[0-9a-f]{64}$/i.test(received)
+    && crypto.timingSafeEqual(Buffer.from(expected, 'hex'), Buffer.from(received, 'hex'));
+}
+
+export async function fetchOrderPayments(orderId) {
+  try {
+    const response = await withGatewayDeadline(getRazorpay().orders.fetchPayments(orderId), 10000);
+    if (!Array.isArray(response?.items)) throw new Error('Unexpected gateway response');
+    return response.items;
+  } catch {
+    throw new AppError('Razorpay payment status is temporarily unavailable.', 503, 'PAYMENT_CAPTURE_UNAVAILABLE');
+  }
+}
+
 export async function fetchCapture(paymentId) {
   try {
     return await withGatewayDeadline(getRazorpay().payments.fetch(paymentId), 10000);
@@ -83,6 +98,7 @@ export const createPaymentOrder = async ({ amount, currency = 'INR', receipt }) 
       amount: order.amount,
       currency: order.currency,
       receipt: order.receipt,
+      publicKeyId: env.RAZORPAY_KEY_ID,
       status: order.status
     };
   } catch (error) {
@@ -125,7 +141,7 @@ export const verifyPayment = async ({ razorpay_order_id, razorpay_payment_id, ra
       .update(sign.toString())
       .digest('hex');
 
-    const isValid = expectedSign === razorpay_signature;
+    const isValid = signaturesMatch(expectedSign, razorpay_signature);
 
     if (!isValid) {
       logger.error('Payment signature verification failed', { 
@@ -155,7 +171,7 @@ export const verifyWebhookSignature = (body, signature, secret) => {
       .update(body)
       .digest('hex');
 
-    return expectedSignature === signature;
+    return signaturesMatch(expectedSignature, signature);
   } catch (error) {
     logger.error('Webhook signature verification error', { error: error.message });
     return false;

@@ -15,6 +15,7 @@ import { createProduct as createCanonicalProduct } from '../product/product.serv
 import { getTransactionSupport } from '../../config/db.js';
 import { formatCurrency } from '../../utils/currency.utils.js';
 import { publishSuperAdminEvent } from '../notification/businessNotification.service.js';
+import { createSupplierCategory } from './supplierCategory.service.js';
 
 const UPDATABLE_FIELDS = ['minimumOrderQuantity', 'quantity', 'availabilityStatus', 'notes'];
 
@@ -507,7 +508,31 @@ export const createSupplierProduct = async (supplierId, data, actorId, ip) => {
     productId: product._id,
   });
   if (existing) {
+    if (data.linkCategory && existing.minimumOrderQuantity === minimumOrderQuantity && existing.quantity === Number(data.quantity || 0)
+      && existing.availabilityStatus === (data.availabilityStatus || SUPPLIER_PRODUCT_STATUS.ACTIVE)) {
+      if (data.supplierPrice != null && existing.currentSupplierPrice == null) {
+        await setSupplierProductPrice(supplierId, existing._id, data.supplierPrice, actorId, ip);
+      } else if (data.supplierPrice != null && !pricesEqual(existing.currentSupplierPrice, data.supplierPrice)) {
+        throw new AppError('This product already has a different supplier price. Edit its existing association.', 409);
+      }
+      return serializeMapping(await populateProduct(SupplierProduct.findById(existing._id)));
+    }
     throw new AppError('This product is already mapped to this supplier.', 400);
+  }
+
+  if (data.linkCategory && !data.supplierCategoryId) {
+    const categoryId = product.categoryId?._id || product.categoryId;
+    const filter = { supplierId: supplier._id, categoryId };
+    let category = await SupplierCategory.findOne(filter);
+    if (!category) {
+      try {
+        await createSupplierCategory(supplier._id, { categoryId }, actorId, ip);
+      } catch (error) {
+        if (!await SupplierCategory.exists(filter)) throw error;
+      }
+      category = await SupplierCategory.findOne(filter);
+    }
+    await requireSupplierCategoryForSupplier(supplierId, category._id);
   }
 
   let mapping;
@@ -698,6 +723,8 @@ export const updateSupplierProduct = async (supplierId, mappingId, data, actorId
     entityId: mapping._id,
     details: `Updated supplier product mapping ${mapping._id} for supplier ${supplierId}`,
   });
+  await publishSuperAdminEvent('SUPPLIER_PRODUCT_CHANGED', { entityType: 'SUPPLIER_PRODUCT', entityId: mapping._id, supplierId, actorId,
+    businessKey: String(updated.updatedAt.getTime()), message: 'A supplier product association was updated.' });
 
   return serializeMapping(updated);
 };
@@ -805,11 +832,18 @@ export const listNetworkSupplierProducts = async ({ page = 1, limit = 20, search
 
 export const getSupplierNetworkDashboard = async () => {
   const [totalSuppliers, activeSuppliers, categoryRows, productRows] = await Promise.all([
-    Supplier.countDocuments(), Supplier.countDocuments({ status: SUPPLIER_STATUS.ACTIVE }),
+    Supplier.countDocuments({ isDeleted: { $ne: true } }), Supplier.countDocuments({ status: SUPPLIER_STATUS.ACTIVE, isDeleted: { $ne: true } }),
     SupplierCategory.countDocuments(), SupplierProduct.aggregate([{ $group: { _id: null, total: { $sum: 1 }, quantity: { $sum: { $ifNull: ['$quantity', 0] } }, averagePrice: { $avg: '$currentSupplierPrice' }, suppliers: { $addToSet: '$supplierId' } } }]),
   ]);
   const summary = productRows[0] || { total: 0, quantity: 0, averagePrice: null, suppliers: [] };
-  return { totalSuppliers, activeSuppliers, totalSupplierCategories: categoryRows, totalSupplierProducts: summary.total, totalSupplierProductQuantity: summary.quantity, averageSupplierPrice: summary.averagePrice, suppliersWithProducts: summary.suppliers.length, suppliersWithoutProducts: Math.max(0, totalSuppliers - summary.suppliers.length) };
+  const [categoryIds, productIds] = await Promise.all([
+    SupplierCategory.distinct('categoryId'), SupplierProduct.distinct('productId'),
+  ]);
+  const [uniqueProcurementCategories, uniqueProcurementProducts] = await Promise.all([
+    Category.countDocuments({ $or: [{ _id: { $in: categoryIds } }, { procurementOnly: true }] }),
+    Product.countDocuments({ $or: [{ _id: { $in: productIds } }, { catalogScope: CATALOG_SCOPE.SUPPLIER_ONLY }] }),
+  ]);
+  return { totalSuppliers, activeSuppliers, totalSupplierCategories: categoryRows, totalSupplierProducts: summary.total, totalSupplierProductQuantity: summary.quantity, averageSupplierPrice: summary.averagePrice, suppliersWithProducts: summary.suppliers.length, suppliersWithoutProducts: Math.max(0, totalSuppliers - summary.suppliers.length), uniqueProcurementCategories, uniqueProcurementProducts };
 };
 
 /**
@@ -985,6 +1019,10 @@ export const compareSuppliersForProduct = async (productId) => {
     })
     .lean();
 
+  return compareSupplierMappings(product, mappings);
+};
+
+export function compareSupplierMappings(product, mappings) {
   const activeRows = [];
   for (const mapping of mappings) {
     const supplier = mapping.supplierId;
@@ -1002,6 +1040,7 @@ export const compareSuppliersForProduct = async (productId) => {
       companyName: supplier.companyName,
       mappingId: mapping._id,
       minimumOrderQuantity: mapping.minimumOrderQuantity,
+      quotedQuantity: mapping.quantity,
       currentSupplierPrice,
       availabilityStatus: mapping.availabilityStatus,
       isLowestPrice: false,

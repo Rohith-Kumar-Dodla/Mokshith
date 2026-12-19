@@ -67,15 +67,19 @@ test.describe('Mobile Hamburger Navigation', () => {
     });
   }
 
-  test('closes menu when backdrop is clicked', async ({ page }) => {
+  test('closes the Vendor account sheet when its backdrop is clicked', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await mockNotifications(page);
     const { dashboardRoute } = await seedAuthenticatedSession(page, 'vendor');
     await page.goto(dashboardRoute);
 
-    await page.getByRole('button', { name: 'Open menu' }).click();
-    await page.getByTestId('portal-menu-backdrop').click({ position: { x: 376, y: 300 } });
-    await expect(page.getByRole('button', { name: 'Open menu' })).toBeVisible();
+    const account = page.getByRole('navigation', { name: 'Mobile shopping' }).getByRole('button', { name: 'Account' });
+    await account.click();
+    const sheet = page.getByRole('dialog', { name: 'Your account' });
+    await expect(sheet).toBeVisible();
+    await page.mouse.click(376, 40);
+    await expect(sheet).not.toBeVisible();
+    await expect(account).toBeFocused();
   });
 
   test('closes menu on route change', async ({ page }) => {

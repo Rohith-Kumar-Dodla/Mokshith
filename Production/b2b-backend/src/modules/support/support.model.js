@@ -32,6 +32,7 @@ const messageSchema = new mongoose.Schema(
       trim: true,
       maxlength: 5000,
     },
+    messageKey: { type: String, maxlength: 100 },
     attachments: [
       {
         url: String,
@@ -97,6 +98,9 @@ const supportSchema = new mongoose.Schema(
       type: Date,
       default: Date.now,
     },
+    lastCustomerMessageAt: Date,
+    staffRead: { type: Map, of: Date },
+    resolutionNote: { type: String, trim: true, maxlength: 1000 },
     assignedAdmin: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'User',
@@ -116,6 +120,7 @@ const supportSchema = new mongoose.Schema(
 
 supportSchema.index({ status: 1, createdAt: -1 });
 supportSchema.index({ userId: 1, createdAt: -1 });
+supportSchema.index({ assignedAdmin: 1, updatedAt: -1 });
 
 supportSchema.pre('save', function generateTicketId() {
   if (!this.ticketId) {

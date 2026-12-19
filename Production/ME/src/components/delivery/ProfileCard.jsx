@@ -3,7 +3,7 @@ import { FiUser, FiPhone, FiMail, FiMapPin, FiCalendar, FiShield, FiTruck } from
 
 const ProfileCard = ({ profile, onEdit }) => {
   return (
-    <div className="bg-white rounded-xl border border-gray-200 overflow-hidden">
+    <div className="op-panel overflow-hidden">
       {/* Header */}
       <div className="bg-gradient-to-r from-blue-600 to-blue-700 p-4 sm:p-6 text-white">
         <div className="flex items-center gap-3 sm:gap-4">
@@ -98,7 +98,7 @@ const ProfileCard = ({ profile, onEdit }) => {
         {onEdit && (
           <button
             onClick={onEdit}
-            className="w-full mt-3 sm:mt-4 px-4 sm:px-6 py-2.5 h-10 sm:h-12 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors text-xs sm:text-sm font-medium"
+            className="sa-button w-full mt-3 sm:mt-4 px-4 sm:px-6 py-2.5 h-10 sm:h-12 transition-colors text-xs sm:text-sm font-medium"
           >
             Edit Profile
           </button>

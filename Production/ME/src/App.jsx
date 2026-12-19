@@ -1,6 +1,7 @@
 import { lazy, Suspense } from 'react';
-import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
+import { BrowserRouter as Router, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { AuthProvider } from './context/AuthContext';
+import { AppearanceProvider } from './context/AppearanceContext';
 import { MaintenanceProvider } from './context/MaintenanceContext';
 import MaintenanceBanner from './components/common/MaintenanceBanner';
 import ProtectedRoute from './routes/ProtectedRoute';
@@ -11,6 +12,14 @@ const PageLoader = () => (
     <div className="animate-pulse text-sm text-gray-600">Loading...</div>
   </div>
 );
+
+function UserManagementRedirect({ tab, onboarding = false }) {
+  const { search, hash } = useLocation();
+  const params = new URLSearchParams(search);
+  const requested = params.get('tab');
+  params.set('tab', onboarding && ['admins', 'delivery', 'suppliers'].includes(requested) ? requested : tab);
+  return <Navigate to={{ pathname: '/super-admin/user-management', search: params.toString(), hash }} replace />;
+}
 
 const Home = lazy(() => import('./pages/Home/Home'));
 const Login = lazy(() => import('./pages/Auth/Login'));
@@ -23,14 +32,14 @@ const SuperAdminDashboard = lazy(() => import('./pages/SuperAdmin/Dashboard'));
 const Platform = lazy(() => import('./pages/SuperAdmin/Platform'));
 const UserManagement = lazy(() => import('./pages/SuperAdmin/UserManagement'));
 const SuperAdminOrders = lazy(() => import('./pages/SuperAdmin/Orders'));
+const SuperAdminReturns = lazy(() => import('./pages/SuperAdmin/Returns'));
+const SuperAdminAllocation = lazy(() => import('./pages/SuperAdmin/Allocation'));
 const SuperAdminAnalytics = lazy(() => import('./pages/SuperAdmin/Analytics'));
 const SuperAdminSettings = lazy(() => import('./pages/SuperAdmin/Settings'));
 const SystemSettings = lazy(() => import('./pages/SuperAdmin/SystemSettings'));
-const StaffOnboarding = lazy(() => import('./pages/SuperAdmin/StaffOnboarding'));
 const SuperAdminPayments = lazy(() => import('./pages/SuperAdmin/Payments'));
 const CompanyDocuments = lazy(() => import('./pages/SuperAdmin/CompanyDocuments'));
 const DeleteRequests = lazy(() => import('./pages/SuperAdmin/DeleteRequests'));
-const OtherRoles = lazy(() => import('./pages/SuperAdmin/OtherRoles'));
 const SuperAdminNotifications = lazy(() => import('./pages/SuperAdmin/Notifications'));
 const SuperAdminSuppliers = lazy(() => import('./pages/SuperAdmin/Suppliers'));
 const SuperAdminSupplierComparison = lazy(() => import('./pages/SuperAdmin/SupplierComparison'));
@@ -48,23 +57,25 @@ const SupplierProducts = lazy(() => import('./pages/SupplierDashboard/SupplierPr
 const SupplierNetworkCategories = lazy(() => import('./pages/SupplierDashboard/Categories'));
 const SupplierNetworkProducts = lazy(() => import('./pages/SupplierDashboard/Products'));
 const SupplierDashboardSettings = lazy(() => import('./pages/SupplierDashboard/Settings'));
+const SupplierOperations = lazy(() => import('./pages/SupplierDashboard/Operations'));
+const SupplierProductDetails = lazy(() => import('./pages/SupplierDashboard/ProductDetails'));
 
 const AdminLayout = lazy(() => import('./layouts/AdminLayout'));
 const AdminDashboard = lazy(() => import('./pages/Admin/Dashboard'));
 const Products = lazy(() => import('./pages/Admin/Products'));
-const ReturnsPage = lazy(() => import('./pages/Returns/ReturnsPage'));
+const ReturnsPage = lazy(() => import('./pages/Vendor/Returns'));
 const Categories = lazy(() => import('./pages/Admin/Categories'));
-const Inventory = lazy(() => import('./pages/Admin/Inventory'));
+const AdminCatalogue = lazy(() => import('./pages/Admin/Catalogue'));
 const AdminDiscounts = lazy(() => import('./pages/Admin/Discounts'));
 const AdminNotifications = lazy(() => import('./pages/Admin/Notifications'));
-const AdminProfile = lazy(() => import('./pages/Admin/Profile'));
+
 const AdminVendors = lazy(() => import('./pages/Admin/Vendors'));
 const AdminOrders = lazy(() => import('./pages/Admin/Orders'));
 const DeliveryAssignment = lazy(() => import('./pages/Admin/DeliveryAssignment'));
 const Reports = lazy(() => import('./pages/Admin/Reports'));
 const AdminAnalytics = lazy(() => import('./pages/Admin/Analytics'));
 const AdminSettings = lazy(() => import('./pages/Admin/Settings'));
-const SupplierAllocation = lazy(() => import('./pages/Shared/SupplierAllocation'));
+
 
 const VendorLayout = lazy(() => import('./layouts/VendorLayout'));
 const VendorDashboard = lazy(() => import('./pages/Vendor/Dashboard'));
@@ -83,6 +94,7 @@ const VendorWishlist = lazy(() => import('./pages/Vendor/Wishlist'));
 const VendorProfile = lazy(() => import('./pages/Vendor/Profile'));
 const VendorSettings = lazy(() => import('./pages/Vendor/Settings'));
 const VendorSupport = lazy(() => import('./pages/Vendor/Support'));
+const VendorNotifications = lazy(() => import('./pages/Vendor/Notifications'));
 const AdminSupport = lazy(() => import('./pages/Admin/Support'));
 
 const DeliveryLayout = lazy(() => import('./layouts/DeliveryLayout'));
@@ -98,6 +110,7 @@ const DeliverySettings = lazy(() => import('./pages/DeliveryPartner/Settings'));
 function App() {
   return (
     <AuthProvider>
+      <AppearanceProvider>
       <MaintenanceProvider>
       <Router>
         <ErrorBoundary>
@@ -118,7 +131,12 @@ function App() {
                 <Route path="suppliers/:supplierId/products" element={<SupplierProducts />} />
                 <Route path="suppliers/:supplierId/categories/:categoryId" element={<SupplierCategoryProducts />} />
                 <Route path="categories" element={<SupplierNetworkCategories />} />
+                <Route path="categories/:categoryId" element={<SupplierNetworkCategories />} />
                 <Route path="products" element={<SupplierNetworkProducts />} />
+                <Route path="products/:productId" element={<SupplierProductDetails />} />
+                <Route path="requests" element={<SupplierOperations key="requests" mode="requests" />} />
+                <Route path="receiving" element={<SupplierOperations key="receiving" mode="receiving" />} />
+                <Route path="payments" element={<SupplierOperations key="payments" mode="payments" />} />
                 <Route path="settings" element={<SupplierDashboardSettings />} />
               </Route>
 
@@ -129,12 +147,12 @@ function App() {
                 <Route path="catalog/products" element={<Products canDelete />} />
                 <Route path="catalog/categories" element={<Categories canDelete />} />
                 <Route path="catalog/discounts" element={<AdminDiscounts canDelete />} />
-                <Route path="admin-approvals" element={<Navigate to="/super-admin/user-management?tab=approvals" replace />} />
-                <Route path="vendors" element={<Navigate to="/super-admin/user-management?tab=vendors" replace />} />
-                <Route path="delivery-partners" element={<Navigate to="/super-admin/user-management?tab=delivery" replace />} />
+                <Route path="admin-approvals" element={<UserManagementRedirect tab="approvals" />} />
+                <Route path="vendors" element={<UserManagementRedirect tab="vendors" />} />
+                <Route path="delivery-partners" element={<UserManagementRedirect tab="delivery" />} />
                 <Route path="user-management" element={<UserManagement />} />
-                <Route path="staff-onboarding" element={<StaffOnboarding />} />
-                <Route path="other-roles" element={<OtherRoles />} />
+                <Route path="staff-onboarding" element={<UserManagementRedirect tab="admins" onboarding />} />
+                <Route path="other-roles" element={<UserManagementRedirect tab="other-roles" />} />
                 <Route path="payments" element={<SuperAdminPayments />} />
                 <Route path="company-documents" element={<CompanyDocuments />} />
                 <Route path="delete-requests" element={<DeleteRequests />} />
@@ -147,11 +165,11 @@ function App() {
                 <Route path="procurement/purchase-requests/:id" element={<SuperAdminPurchaseRequests />} />
                 <Route path="procurement/purchase-requests" element={<SuperAdminPurchaseRequests />} />
                 <Route path="orders" element={<SuperAdminOrders />} />
-                <Route path="returns" element={<ReturnsPage superAdmin />} />
-                <Route path="returns/:id" element={<ReturnsPage superAdmin />} />
+                <Route path="returns" element={<SuperAdminReturns />} />
+                <Route path="returns/:id" element={<SuperAdminReturns />} />
                 <Route path="delivery-assignment" element={<DeliveryAssignment />} />
-                <Route path="supplier-allocation" element={<SupplierAllocation />} />
-                <Route path="payment-verifications" element={<Navigate to="/super-admin/orders" replace />} />
+                <Route path="supplier-allocation" element={<SuperAdminAllocation />} />
+                <Route path="payment-verifications" element={<Navigate to="/super-admin/payments?tab=customer" replace />} />
                 <Route path="analytics" element={<SuperAdminAnalytics />} />
                 <Route path="report-analysis" element={<Navigate to="/super-admin/analytics" replace />} />
                 <Route path="settings" element={<SuperAdminSettings />} />
@@ -161,22 +179,22 @@ function App() {
               <Route path="/admin/*" element={<ProtectedRoute requiredRole="admin"><AdminLayout /></ProtectedRoute>}>
                 <Route index element={<Navigate to="/admin/dashboard" replace />} />
                 <Route path="dashboard" element={<AdminDashboard />} />
-                <Route path="categories" element={<Categories />} />
-                <Route path="products" element={<Products />} />
-                <Route path="inventory" element={<Inventory />} />
+                <Route path="categories" element={<Categories canRequestDelete />} />
+                <Route path="products" element={<AdminCatalogue key="products" />} />
+                <Route path="inventory" element={<AdminCatalogue key="inventory" inventory />} />
                 <Route path="discounts" element={<AdminDiscounts />} />
                 <Route path="vendors" element={<AdminVendors />} />
                 <Route path="orders" element={<AdminOrders />} />
-                <Route path="returns" element={<ReturnsPage admin />} />
-                <Route path="returns/:id" element={<ReturnsPage admin />} />
-                <Route path="supplier-allocation" element={<SupplierAllocation />} />
+                <Route path="returns" element={<SuperAdminReturns />} />
+                <Route path="returns/:id" element={<SuperAdminReturns />} />
+                <Route path="supplier-allocation" element={<SuperAdminAllocation allocationOnly />} />
                 <Route path="delivery-assignment" element={<DeliveryAssignment />} />
                 <Route path="reports" element={<Reports />} />
                 <Route path="analytics" element={<AdminAnalytics />} />
                 <Route path="support" element={<AdminSupport />} />
                 <Route path="notifications" element={<AdminNotifications />} />
                 <Route path="settings" element={<AdminSettings />} />
-                <Route path="profile" element={<AdminProfile />} />
+                <Route path="profile" element={<Navigate to="/admin/settings?tab=profile" replace />} />
               </Route>
 
               <Route path="/vendor/*" element={<ProtectedRoute requiredRole="vendor"><VendorLayout /></ProtectedRoute>}>
@@ -197,6 +215,7 @@ function App() {
                 <Route path="invoices/:orderId" element={<VendorInvoiceDetails />} />
                 <Route path="wishlist" element={<VendorWishlist />} />
                 <Route path="support" element={<VendorSupport />} />
+                <Route path="notifications" element={<VendorNotifications />} />
                 <Route path="profile" element={<VendorProfile />} />
                 <Route path="settings" element={<VendorSettings />} />
               </Route>
@@ -220,6 +239,7 @@ function App() {
         </ErrorBoundary>
       </Router>
       </MaintenanceProvider>
+      </AppearanceProvider>
     </AuthProvider>
   );
 }

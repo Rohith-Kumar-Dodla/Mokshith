@@ -1,291 +1,134 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { FiMessageCircle, FiPhone, FiSend, FiArrowLeft } from 'react-icons/fi';
+﻿import { useCallback, useEffect, useRef, useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
+import { FiArrowLeft, FiArrowRight, FiMail, FiMessageCircle, FiPhone } from 'react-icons/fi';
+import AccountSections from '../../components/vendor/AccountSections';
 import supportService from '../../services/supportService';
+import { useRealtimeRefresh } from '../../hooks/useOrderStatusSync';
+import { getUserFacingErrorMessage } from '../../utils/apiResponse';
+import { purchaseDate, purchaseLabel } from '../../utils/postPurchase';
 
-const STATUS_LABELS = {
-  OPEN: 'Open',
-  IN_PROGRESS: 'In Progress',
-  WAITING_FOR_VENDOR: 'Waiting For Vendor',
-  RESOLVED: 'Resolved',
-  CLOSED: 'Closed',
+const topics = {
+  closure: 'Account closure request',
+  contact: 'Registered contact change',
+  documents: 'Business document enquiry',
 };
+const events = ['support:created', 'support:updated', 'support:message'];
 
-function formatPhoneDisplay(phone) {
-  const digits = String(phone || '').replace(/\D/g, '');
-  if (digits.length === 10) {
-    return `+91 ${digits.slice(0, 5)} ${digits.slice(5)}`;
-  }
-  if (digits.length === 12 && digits.startsWith('91')) {
-    return `+91 ${digits.slice(2, 7)} ${digits.slice(7)}`;
-  }
-  return phone || 'Not configured';
+export default function Support() {
+  const [params, setParams] = useSearchParams();
+  const ticketId = params.get('ticketId');
+  const topic = topics[params.get('topic')];
+  const reference = params.get('reference')?.trim().slice(0, 100);
+  const [data, setData] = useState({ loading: true, tickets: [], contact: {} });
+  const [record, setRecord] = useState(null);
+  const [ticketError, setTicketError] = useState('');
+  const currentTicket = useRef(0);
+  const refresh = useCallback(async () => {
+    const [tickets, contact] = await Promise.allSettled([supportService.getMyTickets(), supportService.getContactInfo()]);
+    setData({
+      loading: false,
+      tickets: tickets.status === 'fulfilled' && Array.isArray(tickets.value) ? tickets.value : [],
+      contact: contact.status === 'fulfilled' ? contact.value || {} : {},
+      error: tickets.status === 'rejected' ? getUserFacingErrorMessage(tickets.reason, 'Unable to load your support cases.') : '',
+    });
+  }, []);
+  const loadTicket = useCallback(async () => {
+    if (!ticketId) return;
+    const attempt = ++currentTicket.current;
+    setTicketError('');
+    try {
+      const result = await supportService.getTicketById(ticketId);
+      if (attempt === currentTicket.current) setRecord(result);
+    } catch (failure) {
+      if (attempt === currentTicket.current) setTicketError(getUserFacingErrorMessage(failure, 'Unable to open this case.'));
+    }
+  }, [ticketId]);
+  useEffect(() => { refresh(); }, [refresh]);
+  useEffect(() => { loadTicket(); return () => { currentTicket.current += 1; }; }, [loadTicket]);
+  useRealtimeRefresh(events, () => { refresh(); loadTicket(); });
+
+  const select = id => setParams({ ticketId: id });
+  const newCase = params.get('new') === '1' || Boolean(topic || reference);
+  const selected = ticketId && record?._id === ticketId ? record : null;
+  const phone = data.contact.supportPhone?.replace(/[^+0-9]/g, '');
+
+  return <div className="vc-purchase vc-post">
+    <header className="vc-heading vc-post-head"><h1>Support</h1><p>Get help with a purchase or your DailyDropp account.</p></header>
+    <AccountSections />
+    {ticketId ? !selected ? <section className="vc-panel vc-post-section">
+      {ticketError ? <><p role="alert">{ticketError}</p><button className="vc-outline" onClick={loadTicket}>Try again</button></> : <p role="status">Loading conversation…</p>}
+      <Link className="vc-link" to="/vendor/support">All support cases</Link>
+    </section> : <Conversation key={ticketId} ticket={selected} onReply={value => { setRecord(value); refresh(); }} />
+      : newCase ? <Conversation key={topic || reference || 'new'} subject={topic || (reference ? 'Help with order ' + reference : '')}
+        onCreate={value => { setRecord(value); select(value._id); refresh(); }} />
+      : <div className="vc-purchase-layout">
+        <section className="vc-panel vc-post-section">
+          <div className="vc-post-row"><h2>Your support cases</h2><Link className="vc-button" to="?new=1"><FiMessageCircle aria-hidden="true" /> New support case</Link></div>
+          {data.loading ? <p role="status">Loading support cases…</p> : data.error ? <p role="alert">{data.error} <button type="button" className="vc-link" onClick={refresh}>Try again</button></p>
+            : !data.tickets.length ? <p>No support cases yet.</p>
+            : <ul className="vc-post-lines">{data.tickets.map(ticket => <li key={ticket._id}>
+              <div><strong>{ticket.subject}</strong><p>{[ticket.ticketId, purchaseDate(ticket.updatedAt)].filter(Boolean).join(' · ')}</p></div>
+              <span className="vc-purchase-tag">{purchaseLabel(ticket.status)}</span>
+              <Link className="vc-link" to={'?ticketId=' + ticket._id} aria-label={'Open ' + ticket.subject}>Open case <FiArrowRight aria-hidden="true" /></Link>
+            </li>)}</ul>}
+        </section>
+        <aside className="vc-panel vc-post-section">
+          <h2>Contact support</h2>
+          {phone && <a href={'tel:' + phone} className="vc-link"><FiPhone aria-hidden="true" /> Call {data.contact.supportPhone}</a>}
+          {data.contact.supportEmail && <a href={'mailto:' + data.contact.supportEmail} className="vc-link"><FiMail aria-hidden="true" /> Email support</a>}
+          {!phone && !data.contact.supportEmail && <p>Open a support case to reach the team.</p>}
+        </aside>
+      </div>}
+  </div>;
 }
 
-const VendorSupport = () => {
-  const [mode, setMode] = useState(null);
-  const [contact, setContact] = useState({ supportPhone: '', supportEmail: '' });
-  const [tickets, setTickets] = useState([]);
-  const [selectedTicket, setSelectedTicket] = useState(null);
+function Conversation({ ticket, subject: initialSubject = '', onCreate, onReply }) {
+  const [subject, setSubject] = useState(initialSubject);
   const [message, setMessage] = useState('');
-  const [subject, setSubject] = useState('');
-  const [loading, setLoading] = useState(true);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState('');
-  const [success, setSuccess] = useState('');
+  const inFlight = useRef(false);
+  const replyKey = useRef(null);
+  const closed = ['CLOSED', 'RESOLVED'].includes(ticket?.status);
+  const history = ticket?.messages?.length ? ticket.messages : ticket?.message ? [{ message: ticket.message, senderRole: 'VENDOR', createdAt: ticket.createdAt }] : [];
 
-  const loadData = useCallback(async () => {
-    setLoading(true);
-    setError('');
-    try {
-      const [contactInfo, myTickets] = await Promise.all([
-        supportService.getContactInfo(),
-        supportService.getMyTickets(),
-      ]);
-      setContact(contactInfo || {});
-      setTickets(Array.isArray(myTickets) ? myTickets : []);
-    } catch (loadError) {
-      setError(loadError?.response?.data?.message || loadError.message || 'Failed to load support');
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    loadData();
-  }, [loadData]);
-
-  const openTicket = async (ticketId) => {
-    setError('');
-    try {
-      const ticket = await supportService.getTicketById(ticketId);
-      setSelectedTicket(ticket);
-      setMode('chat');
-    } catch (openError) {
-      setError(openError?.response?.data?.message || openError.message || 'Failed to open ticket');
-    }
-  };
-
-  const handleCreateOrReply = async (event) => {
+  async function send(event) {
     event.preventDefault();
-    if (!message.trim()) return;
-
-    setSending(true);
-    setError('');
-    setSuccess('');
+    const text = message.trim();
+    if (!text || inFlight.current) return;
+    inFlight.current = true;
+    setSending(true); setError('');
     try {
-      if (selectedTicket?._id) {
-        const updated = await supportService.replyToTicket(selectedTicket._id, {
-          message: message.trim(),
-        });
-        setSelectedTicket(updated);
-        setMessage('');
-        setSuccess('Message sent');
+      if (ticket) {
+        replyKey.current ??= globalThis.crypto.randomUUID();
+        onReply(await supportService.replyToTicket(ticket._id, { message: text, messageKey: replyKey.current }));
       } else {
-        const created = await supportService.createTicket({
-          subject: subject.trim() || 'Support Request',
-          message: message.trim(),
-        });
-        setSelectedTicket(created);
-        setSubject('');
-        setMessage('');
-        setSuccess('Support request submitted');
+        onCreate(await supportService.createTicket({ subject: subject.trim(), message: text }));
       }
-      await loadData();
-    } catch (sendError) {
-      setError(sendError?.response?.data?.message || sendError.message || 'Failed to send message');
-    } finally {
-      setSending(false);
-    }
-  };
-
-  const phoneHref = useMemo(() => {
-    const digits = String(contact.supportPhone || '').replace(/\D/g, '');
-    return digits ? `tel:+${digits.startsWith('91') ? digits : `91${digits}`}` : null;
-  }, [contact.supportPhone]);
-
-  if (loading) {
-    return <p className="text-sm text-gray-500">Loading support center...</p>;
+      replyKey.current = null;
+      setMessage('');
+    } catch (failure) { setError(getUserFacingErrorMessage(failure, 'The message could not be sent. Try again.')); }
+    finally { inFlight.current = false; setSending(false); }
   }
 
-  return (
-    <div className="space-y-4 sm:space-y-6">
-      <div>
-        <h1 className="text-xl sm:text-2xl font-bold text-gray-900">Support</h1>
-        <p className="text-sm text-gray-500 mt-1">Contact platform support without leaving the app</p>
-      </div>
-
-      {error ? (
-        <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div>
-      ) : null}
-      {success ? (
-        <div className="rounded-lg border border-green-200 bg-green-50 px-4 py-3 text-sm text-green-700">{success}</div>
-      ) : null}
-
-      {!mode ? (
-        <>
-          <div className="bg-white rounded-xl border border-gray-200 p-4 sm:p-6">
-            <h2 className="text-base font-semibold text-gray-900 mb-4">Contact Support</h2>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <button
-                type="button"
-                onClick={() => {
-                  setSelectedTicket(null);
-                  setMode('chat');
-                }}
-                className="flex items-center gap-3 rounded-xl border border-gray-200 p-4 text-left hover:border-blue-300 hover:bg-blue-50 transition-colors min-h-[72px]"
-              >
-                <span className="p-2 rounded-lg bg-blue-100 text-blue-700">
-                  <FiMessageCircle size={20} />
-                </span>
-                <span>
-                  <span className="block font-medium text-gray-900">Chat Support</span>
-                  <span className="text-xs text-gray-500">Message the support team</span>
-                </span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setMode('call')}
-                className="flex items-center gap-3 rounded-xl border border-gray-200 p-4 text-left hover:border-green-300 hover:bg-green-50 transition-colors min-h-[72px]"
-              >
-                <span className="p-2 rounded-lg bg-green-100 text-green-700">
-                  <FiPhone size={20} />
-                </span>
-                <span>
-                  <span className="block font-medium text-gray-900">Call Support</span>
-                  <span className="text-xs text-gray-500">Speak with an agent</span>
-                </span>
-              </button>
-            </div>
-          </div>
-
-          <div className="bg-white rounded-xl border border-gray-200 p-4 sm:p-6">
-            <h2 className="text-base font-semibold text-gray-900 mb-3">Your Tickets</h2>
-            {tickets.length === 0 ? (
-              <p className="text-sm text-gray-500">No support tickets yet.</p>
-            ) : (
-              <div className="space-y-2">
-                {tickets.map((ticket) => (
-                  <button
-                    key={ticket._id}
-                    type="button"
-                    onClick={() => openTicket(ticket._id)}
-                    className="w-full text-left rounded-lg border border-gray-200 px-3 py-3 hover:bg-gray-50"
-                  >
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="min-w-0">
-                        <p className="text-sm font-medium text-gray-900 truncate">
-                          {ticket.subject || 'Support Request'}
-                        </p>
-                        <p className="text-xs text-gray-500 mt-1 truncate">{ticket.lastMessage || ticket.message}</p>
-                      </div>
-                      <span className="text-[11px] px-2 py-1 rounded-full bg-gray-100 text-gray-700 shrink-0">
-                        {STATUS_LABELS[ticket.status] || ticket.status}
-                      </span>
-                    </div>
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-        </>
-      ) : null}
-
-      {mode === 'call' ? (
-        <div className="bg-white rounded-xl border border-gray-200 p-4 sm:p-6 space-y-4">
-          <button type="button" onClick={() => setMode(null)} className="inline-flex items-center gap-2 text-sm text-gray-600">
-            <FiArrowLeft /> Back
-          </button>
-          <h2 className="text-base font-semibold text-gray-900">Call Support</h2>
-          <p className="text-sm text-gray-600">Support Phone Number</p>
-          <p className="text-2xl font-bold text-gray-900">{formatPhoneDisplay(contact.supportPhone)}</p>
-          {phoneHref ? (
-            <a
-              href={phoneHref}
-              className="inline-flex items-center gap-2 rounded-lg bg-green-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-green-700 min-h-[44px]"
-            >
-              <FiPhone /> Call Now
-            </a>
-          ) : (
-            <p className="text-sm text-amber-700">Support phone number is not configured yet.</p>
-          )}
-        </div>
-      ) : null}
-
-      {mode === 'chat' ? (
-        <div className="bg-white rounded-xl border border-gray-200 p-4 sm:p-6 space-y-4">
-          <button
-            type="button"
-            onClick={() => {
-              setMode(null);
-              setSelectedTicket(null);
-              setMessage('');
-              setSubject('');
-            }}
-            className="inline-flex items-center gap-2 text-sm text-gray-600"
-          >
-            <FiArrowLeft /> Back
-          </button>
-
-          <h2 className="text-base font-semibold text-gray-900">
-            {selectedTicket ? `Ticket ${selectedTicket.ticketId || ''}` : 'New Chat Support'}
-          </h2>
-
-          {selectedTicket ? (
-            <div className="space-y-3 max-h-80 overflow-y-auto border border-gray-100 rounded-lg p-3 bg-gray-50">
-              {(selectedTicket.messages?.length
-                ? selectedTicket.messages
-                : [{ message: selectedTicket.message, senderRole: 'VENDOR', createdAt: selectedTicket.createdAt }]
-              ).map((entry, index) => {
-                const isVendor = String(entry.senderRole || '').includes('VENDOR') || String(entry.senderRole || '').includes('B2B');
-                return (
-                  <div
-                    key={entry._id || index}
-                    className={`rounded-lg px-3 py-2 text-sm max-w-[85%] ${
-                      isVendor ? 'ml-auto bg-blue-600 text-white' : 'mr-auto bg-white border border-gray-200 text-gray-800'
-                    }`}
-                  >
-                    <p className="whitespace-pre-wrap">{entry.message}</p>
-                    <p className={`text-[10px] mt-1 ${isVendor ? 'text-blue-100' : 'text-gray-400'}`}>
-                      {entry.createdAt ? new Date(entry.createdAt).toLocaleString('en-IN') : ''}
-                    </p>
-                  </div>
-                );
-              })}
-            </div>
-          ) : (
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">Subject (optional)</label>
-              <input
-                value={subject}
-                onChange={(e) => setSubject(e.target.value)}
-                className="w-full rounded-lg border border-gray-300 px-3 py-2.5 text-sm min-h-[44px]"
-                placeholder="Brief subject"
-              />
-            </div>
-          )}
-
-          <form onSubmit={handleCreateOrReply} className="space-y-3">
-            <label className="block text-sm font-medium text-gray-700">Message</label>
-            <textarea
-              value={message}
-              onChange={(e) => setMessage(e.target.value)}
-              rows={4}
-              required
-              className="w-full rounded-lg border border-gray-300 px-3 py-2.5 text-sm"
-              placeholder="Describe your issue..."
-            />
-            <button
-              type="submit"
-              disabled={sending || !message.trim()}
-              className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-60 min-h-[44px]"
-            >
-              <FiSend /> {sending ? 'Sending...' : selectedTicket ? 'Send Reply' : 'Send'}
-            </button>
-          </form>
-        </div>
-      ) : null}
-    </div>
-  );
-};
-
-export default VendorSupport;
+  return <section className="vc-panel vc-post-section">
+    <Link className="vc-link" to="/vendor/support"><FiArrowLeft aria-hidden="true" /> All support cases</Link>
+    <div className="vc-post-row"><h2>{ticket?.subject || 'New support case'}</h2>{ticket && <span className="vc-purchase-tag">{purchaseLabel(ticket.status)}</span>}</div>
+    {ticket?.ticketId && <p>Case reference {ticket.ticketId}</p>}
+    {!!history.length && <ol className="vc-account-inbox" aria-label="Conversation history" aria-live="polite">
+      {history.map((entry, index) => <li key={entry._id || index} data-unread={['VENDOR', 'B2B_CUSTOMER', 'B2C_CUSTOMER'].includes(entry.senderRole)}>
+        <div className="vc-post-row"><strong>{['ADMIN', 'SUPER_ADMIN'].includes(entry.senderRole) ? 'DailyDropp support' : 'You'}</strong>
+          <time dateTime={entry.createdAt}>{purchaseDate(entry.createdAt)}</time></div>
+        <p className="whitespace-pre-wrap">{entry.message}</p>
+      </li>)}
+    </ol>}
+    {closed ? <p>This conversation is closed. Open a new support case if you still need help.</p> : <form className="vc-post-form" onSubmit={send}>
+      {!ticket && <label>Subject <input className="vc-input" maxLength={200} value={subject} onChange={event => setSubject(event.target.value)} /></label>}
+      <label>{ticket ? 'Reply' : 'Message'}
+        <textarea className="vc-input" rows={4} required maxLength={5000} value={message} onChange={event => { setMessage(event.target.value); replyKey.current = null; }} />
+      </label>
+      {error && <p className="vc-cart-alert" role="alert">{error}</p>}
+      <div><button className="vc-button" type="submit" disabled={sending || !message.trim()}>{sending ? 'Sending…' : ticket ? 'Send reply' : 'Submit support case'}</button></div>
+    </form>}
+  </section>;
+}

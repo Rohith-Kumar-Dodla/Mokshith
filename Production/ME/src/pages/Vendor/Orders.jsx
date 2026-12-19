@@ -1,190 +1,77 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
-import PageHeader from '../../components/vendor/PageHeader';
-import OrderCard from '../../components/vendor/OrderCard';
-import SearchBar from '../../components/vendor/SearchBar';
-import useOrders from '../../hooks/useOrders';
-import orderService from '../../services/orderService';
-import StatsCard from '../../components/vendor/StatsCard';
-import { Package, Clock, Check, Loader2, Truck, CheckCircle, DollarSign } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
+import { FiArrowRight, FiPackage, FiSearch } from 'react-icons/fi';
+import CatalogImage from '../Home/CatalogImage';
+import { resolveUploadUrl } from '../../utils/bankTransferUtils';
+import usePurchaseHistory from '../../hooks/usePurchaseHistory';
+import { canCheckPayment, orderMoney, purchaseDate, purchaseMethod, purchasePayment, purchaseState } from '../../utils/postPurchase';
 
-const STATUS_OPTIONS = [
-  { value: 'all', label: 'All' },
-  { value: 'pending', label: 'Pending' },
-  { value: 'confirmed', label: 'Confirmed' },
-  { value: 'processing', label: 'Processing' },
-  { value: 'dispatched', label: 'Dispatched' },
-  { value: 'delivered', label: 'Delivered' },
-  { value: 'completed', label: 'Completed' },
-  { value: 'cancelled', label: 'Cancelled' },
-];
+const filters = [['all', 'All orders'], ['active', 'Active'], ['delivered', 'Delivered'], ['cancelled', 'Cancelled']];
 
-const Orders = () => {
-  const navigate = useNavigate();
-  const [searchParams, setSearchParams] = useSearchParams();
-  const statusFromUrl = searchParams.get('status');
-  const initialStatus = STATUS_OPTIONS.some((option) => option.value === statusFromUrl)
-    ? statusFromUrl
-    : 'all';
-  const [filterStatus, setFilterStatus] = useState(initialStatus);
-  const [searchTerm, setSearchTerm] = useState('');
-  const { loading, error, orders, stats } = useOrders();
+function PurchaseCard({ order }) {
+  const to = `/vendor/orders/${order.id}`;
+  const tracking = ['packed', 'assigned', 'picked_up', 'shipped', 'dispatched', 'accepted'].includes(order.status);
+  return <article className="vc-panel vc-purchase-card">
+    <div className="vc-post-row"><div><p>{purchaseDate(order.createdAt)}</p><h2><Link to={to}>{order.orderNumber}</Link></h2></div>
+      <span className="vc-purchase-tag">{purchaseState(order)}</span></div>
+    <ul className="vc-purchase-products">{order.items.slice(0, 3).map((item, index) => <li key={item.id || index}>
+      {item.image && <div className="vc-purchase-thumb"><CatalogImage src={resolveUploadUrl(item.image)} alt="" /></div>}
+      <span>{item.productName}</span><small>× {item.quantity}</small>
+    </li>)}</ul>
+    {order.items.length > 3 && <p>+{order.items.length - 3} more products</p>}
+    <div className="vc-post-row"><p>{purchaseMethod(order.paymentMethod)} · <span className="vc-purchase-payment">{purchasePayment(order)}</span></p><strong>{orderMoney(order.amount)}</strong></div>
+    <div className="vc-post-actions">
+      {canCheckPayment(order) && <Link className="vc-button" to={order.paymentMethod === 'BANK_TRANSFER' ? `/vendor/orders/${order.id}/payment` : `/vendor/order-success?orderId=${order.id}`}>Check payment</Link>}
+      {tracking && <Link className="vc-outline" to={`${to}#tracking`}>Track order</Link>}
+      <Link className="vc-link" to={to}>Order details <FiArrowRight aria-hidden="true" /></Link>
+    </div>
+  </article>;
+}
 
-  useEffect(() => {
-    const next = searchParams.get('status');
-    if (STATUS_OPTIONS.some((option) => option.value === next)) {
-      setFilterStatus(next);
-    } else if (!next) {
-      setFilterStatus('all');
-    }
-  }, [searchParams]);
+export default function Orders() {
+  const [params, update] = useSearchParams();
+  const [draft, setDraft] = useState(params.get('q') ?? '');
+  const view = filters.some(([id]) => id === params.get('view')) ? params.get('view') : 'all';
+  const page = Math.max(1, Number(params.get('page')) || 1);
+  const search = params.get('q') ?? '';
+  const status = params.get('status') ?? '';
+  const startDate = params.get('from') || '';
+  const endDate = params.get('to') || '';
+  useEffect(() => setDraft(search), [search]);
+  const { orders, pages, loading, error, load } = usePurchaseHistory({ view, page, search, status, startDate, endDate });
 
-  const statusCounts = useMemo(() => ({
-    all: stats.totalOrders,
-    pending: stats.pendingOrders,
-    confirmed: stats.confirmedOrders,
-    processing: stats.processingOrders,
-    dispatched: stats.dispatchedOrders,
-    delivered: stats.deliveredOrders,
-    completed: orders.filter((order) => order.status === 'completed').length,
-    cancelled: stats.cancelledOrders,
-  }), [stats, orders]);
-
-  const filteredOrders = useMemo(() => {
-    let result = filterStatus === 'all'
-      ? orders
-      : orders.filter((order) => order.status === filterStatus);
-
-    const query = searchTerm.trim().toLowerCase();
-    if (query) {
-      result = result.filter((order) =>
-        order.id.toLowerCase().includes(query) ||
-        order.orderNumber?.toLowerCase().includes(query) ||
-        order.items.some((item) => item.productName?.toLowerCase().includes(query))
-      );
-    }
-
-    return result;
-  }, [orders, filterStatus, searchTerm]);
-
-  const handleStatusChange = (value) => {
-    setFilterStatus(value);
-    const next = new URLSearchParams(searchParams);
-    if (value === 'all') next.delete('status');
-    else next.set('status', value);
-    setSearchParams(next, { replace: true });
-  };
-
-  const handleDownloadInvoice = useCallback(async (order) => {
-    try {
-      const response = await orderService.downloadInvoice(order.id);
-      const blob = new Blob([response.data], { type: 'application/pdf' });
-      const url = window.URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = `invoice-${order.id}.pdf`;
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      window.URL.revokeObjectURL(url);
-    } catch {
-      navigate(`/vendor/orders/${order.id}`);
-    }
-  }, [navigate]);
-
-  if (loading) {
-    return (
-      <div className="bg-white rounded-lg border border-gray-200 p-8 sm:p-12 text-center">
-        <p className="text-sm text-gray-600">Loading orders...</p>
-      </div>
-    );
+  function change(values) {
+    const next = new URLSearchParams(params);
+    Object.entries(values).forEach(([key, value]) => value ? next.set(key, value) : next.delete(key));
+    update(next);
   }
 
-  return (
-    <div className="space-y-4 sm:space-y-6 min-w-0 overflow-x-hidden">
-      <PageHeader
-        title="My Orders"
-        subtitle="Track and manage all your orders."
-      />
-
-      {error && (
-        <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
-          {error}
-        </div>
-      )}
-
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-7 gap-3 sm:gap-4">
-        <StatsCard title="Total Orders" value={stats.totalOrders} icon={<Package size={18} />} />
-        <StatsCard title="Pending" value={stats.pendingOrders} icon={<Clock size={18} />} />
-        <StatsCard title="Confirmed" value={stats.confirmedOrders} icon={<Check size={18} />} />
-        <StatsCard title="Processing" value={stats.processingOrders} icon={<Loader2 size={18} />} />
-        <StatsCard title="Dispatched" value={stats.dispatchedOrders} icon={<Truck size={18} />} />
-        <StatsCard title="Delivered" value={stats.deliveredOrders} icon={<CheckCircle size={18} />} />
-        <StatsCard title="Revenue" value={`₹${stats.revenue ?? 0}`} icon={<DollarSign size={18} />} />
+  return <div className="vc-purchase vc-post">
+    <header className="vc-heading vc-post-head"><h1>My Orders</h1><p>Track deliveries and manage past purchases.</p></header>
+    <div className="vc-panel vc-post-tools">
+      <form className="vc-post-search" role="search" aria-label="Order history" onSubmit={event => { event.preventDefault(); change({ q: draft.trim(), page: null }); }}>
+        <input className="vc-input" aria-label="Search orders" placeholder="Order reference or product" value={draft} maxLength={200} onChange={event => setDraft(event.target.value)} />
+        <button className="vc-outline" type="submit"><FiSearch aria-hidden="true" /> Search</button>
+      </form>
+      <div className="vc-post-actions" role="group" aria-label="Order status">
+        {filters.map(([id, label]) => <button key={id} className="vc-outline" aria-pressed={!status && view === id} onClick={() => change({ view: id === 'all' ? null : id, page: null, status: null })}>{label}</button>)}
+        <Link className="vc-link" to="/vendor/returns">Returns <FiArrowRight aria-hidden="true" /></Link>
+        <Link className="vc-link" to="/vendor/invoices">Invoices <FiArrowRight aria-hidden="true" /></Link>
       </div>
-
-      <div className="bg-white rounded-lg border border-gray-200 p-3 sm:p-4 space-y-3 min-w-0">
-        <div className="flex flex-col sm:flex-row sm:items-center gap-3">
-          <SearchBar
-            onSearch={setSearchTerm}
-            placeholder="Search orders..."
-            className="flex-1 min-w-0"
-          />
-          <div className="flex-shrink-0 w-full sm:w-auto sm:min-w-[160px]">
-            <label htmlFor="order-status-filter" className="sr-only">Filter by status</label>
-            <select
-              id="order-status-filter"
-              value={filterStatus}
-              onChange={(e) => handleStatusChange(e.target.value)}
-              className="w-full h-10 sm:h-12 px-3 sm:px-4 border border-gray-300 rounded-lg text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 bg-white"
-            >
-              {STATUS_OPTIONS.map((option) => (
-                <option key={option.value} value={option.value}>
-                  {option.label} ({statusCounts[option.value] ?? 0})
-                </option>
-              ))}
-            </select>
-          </div>
+      <details className="vc-post-dates" open={startDate || endDate ? true : undefined}>
+        <summary>Filter by order date</summary>
+        <div className="vc-post-actions">
+          <label>From <input className="vc-input" type="date" max={endDate || undefined} value={startDate} onChange={event => change({ from: event.target.value, page: null })} /></label>
+          <label>To <input className="vc-input" type="date" min={startDate || undefined} value={endDate} onChange={event => change({ to: event.target.value, page: null })} /></label>
+          {(startDate || endDate) && <button className="vc-link" onClick={() => change({ from: null, to: null, page: null })}>Clear dates</button>}
         </div>
-
-        <div className="hidden md:flex flex-wrap gap-2">
-          {Object.keys(statusCounts).map((status) => (
-            <button
-              key={status}
-              type="button"
-              onClick={() => handleStatusChange(status)}
-              className={`px-3 sm:px-4 py-2 h-10 rounded-lg text-xs sm:text-sm font-medium transition-colors ${
-                filterStatus === status
-                  ? 'bg-blue-600 text-white'
-                  : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
-              }`}
-            >
-              {status.charAt(0).toUpperCase() + status.slice(1)} ({statusCounts[status]})
-            </button>
-          ))}
-        </div>
-      </div>
-
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
-        {filteredOrders.map((order) => (
-          <OrderCard
-            key={order.id}
-            order={order}
-            onViewDetails={(selectedOrder) => navigate(`/vendor/orders/${selectedOrder.id}`)}
-            onDownloadInvoice={handleDownloadInvoice}
-            onTrack={(selectedOrder) => navigate(`/vendor/orders/${selectedOrder.id}`)}
-            onViewInvoice={(selectedOrder) => navigate(`/vendor/invoices?orderId=${selectedOrder.id}`)}
-          />
-        ))}
-      </div>
-
-      {filteredOrders.length === 0 && (
-        <div className="bg-white rounded-lg border border-gray-200 p-8 sm:p-12 text-center">
-          <p className="text-xs sm:text-sm text-gray-600">No orders found for the selected filter.</p>
-        </div>
-      )}
+      </details>
     </div>
-  );
-};
-
-export default Orders;
+    {error && <p role="alert" className="vc-cart-alert">{error} <button className="vc-link" onClick={() => load()}>Try again</button></p>}
+    {loading ? <div className="vc-post-grid" aria-busy="true" aria-label="Loading orders"><div className="vc-skeleton" /><div className="vc-skeleton" /></div>
+      : orders.length ? <div className="vc-post-grid">{orders.map(order => <PurchaseCard key={order.id} order={order} />)}</div>
+      : !error && <section className="vc-panel vc-status"><FiPackage size={28} aria-hidden="true" /><h2>No matching orders</h2>
+        {search || view !== 'all' || status || startDate || endDate ? <button className="vc-link" onClick={() => change({ q: null, view: null, page: null, status: null, from: null, to: null })}>Clear filters</button> : <Link className="vc-link" to="/vendor/products">Browse products</Link>}</section>}
+    {pages > 1 && <nav className="vc-post-row" aria-label="Order pages"><button className="vc-outline" disabled={page <= 1} onClick={() => change({ page: page - 1 })}>Previous</button><span>Page {page} of {pages}</span><button className="vc-outline" disabled={page >= pages} onClick={() => change({ page: page + 1 })}>Next</button></nav>}
+  </div>;
+}

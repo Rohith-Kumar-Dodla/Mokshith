@@ -16,47 +16,55 @@ import { sendNotification } from '../notification/notification.service.js';
 import { onOrderCreated } from './order.events.js';
 import { trackOrder } from '../analytics/analytics.events.js';
 
-import { checkStock, reduceStock, reserveInventory, releaseReservation } from '../inventory/inventory.service.js';
+import { checkStock, reduceStock, reserveInventory, releaseReservation, withInventoryTransaction } from '../inventory/inventory.service.js';
 import { deductCredit } from '../credit/credit.service.js';
 import { fetchSetting } from '../settings/settings.service.js';
 import { vendorAddressToShippingAddress } from '../../utils/vendorAddress.utils.js';
+import { idFromOrderReference, withOrderReference } from '../../utils/orderReference.js';
 
 import { ORDER_STATUS } from '../../constants/orderStatus.js';
 import { PAYMENT_STATUS } from '../../constants/paymentStatus.js';
 import { logger } from '../../config/logger.js';
 import { calculateLinePricing } from '../../utils/bulkPricing.utils.js';
+import { getAllowedNextStatuses, needsInventoryReview } from './order.workflow.js';
+import Category from '../category/category.model.js';
+import SupplierAllocation from '../procurement/supplierAllocation.model.js';
 import { applyBestProductPromotion } from '../../utils/bulkPricing.utils.js';
 import { getEligiblePromotions } from '../promotion/promotion.service.js';
-import { publishSuperAdminEvent } from '../notification/businessNotification.service.js';
+import { notifyAssignedAdmin, publishSuperAdminEvent } from '../notification/businessNotification.service.js';
 import { calculateLineTax, money, normalizeGstRate } from '../../utils/tax.utils.js';
 
 import mongoose from 'mongoose';
-import { getTransactionSupport } from '../../config/db.js';
 import path from 'path';
+import { receivingForOrders } from '../procurement/orderReceiving.js';
 import { fileURLToPath } from 'url';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 export const createOrder = async (userId, data) => {
-  const { paymentMethod = 'COD', shippingAddress, items: requestItems, idempotencyKey } = data;
+  const { paymentMethod = 'COD', shippingAddress, items: requestItems, idempotencyKey, expectedTotalMinor } = data;
   const start = Date.now();
   logger.debug('START createOrder', { userId, idempotencyKey, paymentMethod, items: Array.isArray(requestItems) ? requestItems.length : undefined });
 
   // 🔥 0. Idempotency Check
   if (idempotencyKey) {
     const existingOrder = await Order.findOne({ idempotencyKey, userId }).lean();
-    if (existingOrder) return existingOrder;
+    if (existingOrder) {
+      if (expectedTotalMinor != null && (existingOrder.paymentMethod !== paymentMethod.toUpperCase() || Math.round(existingOrder.totalAmount * 100) !== expectedTotalMinor)) {
+        throw new AppError('This cart already has an order. Open My Orders to continue.', 409, 'CHECKOUT_ALREADY_CREATED');
+      }
+      return existingOrder;
+    }
   }
 
   // 🔥 0. Validation
+  if (!mongoose.Types.ObjectId.isValid(userId)) throw new AppError('Invalid user ID', 400);
+  const buyer = await User.findById(userId).lean();
+  if (!buyer) throw new AppError('User not found', 404);
   let resolvedShippingAddress = shippingAddress;
   if (!resolvedShippingAddress) {
-    const user = await User.findById(userId).lean();
-    if (!user) {
-      throw new AppError('User not found', 404);
-    }
-    resolvedShippingAddress = vendorAddressToShippingAddress(user);
+    resolvedShippingAddress = vendorAddressToShippingAddress(buyer);
     if (!resolvedShippingAddress) {
       throw new AppError(
         'Delivery address not found. Please complete your business address in vendor settings.',
@@ -65,7 +73,6 @@ export const createOrder = async (userId, data) => {
     }
   }
 
-  if (!mongoose.Types.ObjectId.isValid(userId)) throw new AppError('Invalid user ID', 400);
 
   // 🔥 Check Order Cutoff Time
   const cutoffSetting = await fetchSetting('orderCutoffTime');
@@ -90,7 +97,7 @@ export const createOrder = async (userId, data) => {
   }
 
   // 🔥 Check Credit System availability
-  if (paymentMethod.toUpperCase() === 'CREDIT') {
+  if (['CREDIT', 'HYBRID'].includes(paymentMethod.toUpperCase())) {
     const creditFlag = await fetchSetting('creditSystem');
     if (creditFlag?.value === false) {
       throw new AppError('Credit system is currently disabled.', 403);
@@ -98,12 +105,14 @@ export const createOrder = async (userId, data) => {
   }
 
   let finalItems = [];
+  let cartRevision;
   if (requestItems && requestItems.length > 0) {
     finalItems = requestItems;
   } else {
     const cart = await cartRepo.findCartByUser(userId);
     if (!cart || cart.items.length === 0) throw new AppError('Cart is empty', 400);
     finalItems = cart.items;
+    cartRevision = { id: cart._id, updatedAt: cart.updatedAt };
   }
 
   if (finalItems.length === 0) {
@@ -113,7 +122,7 @@ export const createOrder = async (userId, data) => {
   // 🔥 1. Bulk fetch all products at once (Performance optimization)
   const productIds = finalItems.map(item => item.productId || item.id || item.productId?._id);
   const products = await Product.find({ _id: { $in: productIds } })
-    .select('_id name sku price basePrice weight minOrderQty moq gst isActive catalogScope bulkPricing')
+    .select('_id name sku price basePrice weight unit packSize minOrderQty moq gst isActive catalogScope bulkPricing categoryId')
     .lean();
   
   if (products.length !== productIds.length) {
@@ -122,7 +131,12 @@ export const createOrder = async (userId, data) => {
 
   // Create a map for quick lookup
   const productMap = new Map(products.map(p => [p._id.toString(), p]));
-  const promotions = await getEligiblePromotions(products.map((product) => product._id));
+  const [promotions, hiddenCategoryIds] = await Promise.all([
+    getEligiblePromotions(products.map((product) => product._id)),
+    Category.distinct('_id', { _id: { $in: products.map((product) => product.categoryId).filter(Boolean) },
+      $or: [{ isActive: false }, { procurementOnly: true }] }),
+  ]);
+  const hiddenCategories = new Set(hiddenCategoryIds.map(String));
 
   let totalAmount = 0;
   let totalDiscountAmount = 0;
@@ -139,7 +153,7 @@ export const createOrder = async (userId, data) => {
     
     if (!product) throw new AppError(`Product not found`, 404);
 
-    if (product.isActive === false) {
+    if (product.isActive === false || hiddenCategories.has(String(product.categoryId))) {
       throw new AppError(`Product ${product.name} is not available`, 400);
     }
 
@@ -180,6 +194,8 @@ export const createOrder = async (userId, data) => {
     items.push({
       productId: product._id,
       name: product.name,
+      unit: product.unit,
+      packSize: product.packSize,
       price: productPrice,
       quantity: item.quantity,
       discountPercent: linePricing.discountPercent,
@@ -197,6 +213,9 @@ export const createOrder = async (userId, data) => {
 
   const tax = totalTaxAmount;
   const finalTotal = money(totalAmount + tax);
+  if (expectedTotalMinor != null && expectedTotalMinor !== Math.round(finalTotal * 100)) {
+    throw new AppError('Your order total changed. Review the updated cart before confirming again.', 409, 'CHECKOUT_TOTAL_CHANGED');
+  }
 
   // 🔥 Calculate Commission
   const commissionSetting = await fetchSetting('commissionRate');
@@ -223,7 +242,8 @@ export const createOrder = async (userId, data) => {
     paymentStatus: PAYMENT_STATUS.PENDING,
     requiresHeavyVehicle: totalWeight > 100,
     idempotencyKey,
-    metadata: { inventoryReservationRequired: !['COD', 'CREDIT'].includes(paymentMethod.toUpperCase()) },
+    metadata: { inventoryReservationRequired: !['COD', 'CREDIT'].includes(paymentMethod.toUpperCase()), cartRevision },
+    warehouseReceiptRequired: ['VENDOR', 'B2B_CUSTOMER'].includes(buyer.role),
   };
 
   // 🔥 4. Status Mapping based on Payment Method
@@ -238,72 +258,16 @@ export const createOrder = async (userId, data) => {
   }
 
   // 🔥 5. Atomic Order Creation + Stock Deduction using Transactions
-  const supportsTransactions = getTransactionSupport();
-  let session = null;
-  let order;
-
-  try {
-    if (supportsTransactions) {
-      session = await mongoose.startSession();
-      session.startTransaction();
-    }
-
-    // 🔥 Feature 4: Handle Credit Payment
-    if (paymentMethod.toUpperCase() === 'CREDIT') {
-      await deductCredit(userId, finalTotal, { session });
-    }
-
-    // Create order
-    const startCreateOrderDb = Date.now();
-    order = await orderRepo.createOrder(orderData, { session });
-    const dbDuration = Date.now() - startCreateOrderDb;
-    if (dbDuration > 1000) {
-      logger.warn('Slow DB operation: createOrder (orderRepo.createOrder) >1s', { userId, orderId: order?._id, durationMs: dbDuration });
-    }
-    
-    // 🔒 CRITICAL FIX: Use different stock handling based on payment method
-    // COD & CREDIT: Immediate deduction
-    // NON-COD: Reserve only
-    if (paymentMethod.toUpperCase() === 'COD' || paymentMethod.toUpperCase() === 'CREDIT') {
-      // Immediate stock deduction
-      for (const item of items) {
-        const s = Date.now();
-        await reduceStock(item.productId, item.quantity, { session });
-        const d = Date.now() - s;
-        if (d > 1000) {
-          logger.warn('Slow DB operation: reduceStock took >1s', { productId: item.productId, quantity: item.quantity, durationMs: d, orderId: order?._id });
-        }
-      }
+  const order = await withInventoryTransaction(async session => {
+    if (paymentMethod === 'CREDIT') await deductCredit(userId, finalTotal, { session });
+    const created = await orderRepo.createOrder(orderData, { session });
+    if (orderData.metadata.inventoryReservationRequired) {
+      await reserveInventory(created._id, items, 900, { session });
     } else {
-      // Reserve inventory for pending payment (15 min TTL)
-      // Actual deduction happens in payment verification
-      const reservationItems = items.map(item => ({
-        productId: item.productId,
-        quantity: item.quantity
-      }));
-      const sReserve = Date.now();
-      await reserveInventory(order._id.toString(), reservationItems, 900);
-      const dReserve = Date.now() - sReserve;
-      if (dReserve > 1000) {
-        logger.warn('Slow operation: reserveInventory took >1s', { orderId: order._id, durationMs: dReserve });
-      }
+      for (const item of items) await reduceStock(item.productId, item.quantity, { session });
     }
-
-    if (supportsTransactions) {
-      await session.commitTransaction();
-      session.endSession();
-    }
-  } catch (err) {
-    if (supportsTransactions && session) {
-      await session.abortTransaction();
-      session.endSession();
-    } else {
-      // Manual rollback if transactions not supported
-      if (order) await Order.findByIdAndDelete(order._id);
-    }
-    
-    throw new AppError(err.message || 'Order placement failed', err.statusCode || 500);
-  }
+    return created;
+  });
 
   // 🔥 6. Post-Order Processing
   try {
@@ -311,12 +275,8 @@ export const createOrder = async (userId, data) => {
     const isAutoConfirmed = ['COD', 'CREDIT'].includes(paymentMethod.toUpperCase());
     
     if (isAutoConfirmed) {
-      if (!requestItems || requestItems.length === 0) {
-        const cart = await cartRepo.findCartByUser(userId);
-        if (cart) {
-          cart.items = [];
-          await cart.save();
-        }
+      if (cartRevision?.updatedAt) {
+        await mongoose.model('Cart').updateOne({ _id: cartRevision.id, userId, updatedAt: cartRevision.updatedAt }, { $set: { items: [] } });
       }
       
       // Generate Invoice & Notification
@@ -362,7 +322,7 @@ async function enrichOrdersWithDeliveryPartner(orders) {
   if (!orders?.length) return orders;
 
   const orderIds = orders.map((order) => order._id);
-  const shipments = await Logistics.find({ orderId: { $in: orderIds } })
+  const shipments = await Logistics.find({ orderId: { $in: orderIds }, contextType: { $ne: 'RETURN_PICKUP' } })
     .populate('deliveryPartnerId', 'name email mobile')
     .lean();
 
@@ -438,10 +398,14 @@ export const getOrders = async (user, query = {}) => {
     paymentCompleted,
     deliveryStatus,
     deliveryFilter,
+    allocation,
+    sort,
   } = query;
 
   const filter = {};
   const andConditions = [];
+  const customerView = query.customerView;
+  const customerRequest = user.role !== 'ADMIN' && user.role !== 'SUPER_ADMIN';
 
   if (user.role !== 'ADMIN' && user.role !== 'SUPER_ADMIN') {
     filter.userId = user.id;
@@ -452,6 +416,18 @@ export const getOrders = async (user, query = {}) => {
 
   if (status && status !== 'all') {
     filter.status = status.toUpperCase();
+  }
+  if (customerRequest && customerView) {
+    if (customerView === 'all') {
+      if (!status || status === 'all') delete filter.status;
+    } else if (customerView === 'active') {
+      filter.status = { $nin: ['CANCELLED', 'FAILED', 'REJECTED', 'DELIVERY_FAILED', 'DELIVERED', 'COMPLETED', 'RETURNED', 'REFUNDED'] };
+    } else if (customerView === 'cancelled') {
+      filter.status = { $in: ['CANCELLED', 'FAILED', 'REJECTED', 'DELIVERY_FAILED'] };
+    } else {
+      filter.status = { $in: ['DELIVERED', 'COMPLETED'] };
+      if (customerView === 'eligible') filter.paymentStatus = PAYMENT_STATUS.PAID;
+    }
   }
 
   const isAdmin = user.role === 'ADMIN' || user.role === 'SUPER_ADMIN';
@@ -468,8 +444,13 @@ export const getOrders = async (user, query = {}) => {
     andConditions.push(buildPaymentCompletedFilter());
   }
 
+  if (isAdmin && allocation) {
+    const assignedIds = await SupplierAllocation.distinct('customerOrderId', { status: 'ACTIVE' });
+    andConditions.push({ _id: allocation === 'assigned' ? { $in: assignedIds } : { $nin: assignedIds } });
+  }
+
   if (isAdmin && (deliveryStatus || deliveryFilter)) {
-    const deliveryFilterQuery = {};
+    const deliveryFilterQuery = { contextType: { $ne: 'RETURN_PICKUP' } };
     if (deliveryStatus) {
       deliveryFilterQuery.status = String(deliveryStatus).toUpperCase();
     } else if (deliveryFilter === 'active') {
@@ -477,7 +458,7 @@ export const getOrders = async (user, query = {}) => {
         $in: ['ASSIGNED', 'ACCEPTED', 'PICKED', 'OUT_FOR_DELIVERY'],
       };
     } else if (deliveryFilter === 'attention') {
-      deliveryFilterQuery.status = 'REJECTED';
+      deliveryFilterQuery.status = { $in: ['REJECTED', 'FAILED'] };
     } else if (deliveryFilter === 'unassigned') {
       deliveryFilterQuery.$or = [
         { deliveryPartnerId: { $exists: false } },
@@ -490,7 +471,7 @@ export const getOrders = async (user, query = {}) => {
     const matchingOrderIds = matchingLogistics.map((shipment) => shipment.orderId);
 
     if (deliveryFilter === 'unassigned') {
-      const linkedOrderIds = await Logistics.find({}).distinct('orderId');
+      const linkedOrderIds = await Logistics.distinct('orderId', { contextType: { $ne: 'RETURN_PICKUP' } });
       andConditions.push({
         $or: [
           { _id: { $in: matchingOrderIds } },
@@ -502,7 +483,12 @@ export const getOrders = async (user, query = {}) => {
     }
   }
 
-  if (search) {
+  if (search && customerRequest && customerView) {
+    const exact = idFromOrderReference(search) || (/^[a-f0-9]{24}$/i.test(search) ? search : null);
+    const literal = search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    filter.$or = [{ orderNumber: { $regex: literal, $options: 'i' } }, { 'items.name': { $regex: literal, $options: 'i' } }];
+    if (exact) filter.$or.push({ _id: exact });
+  } else if (search) {
     // Sanitize search input to prevent ReDoS / regex injection
     const sanitized = String(search).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     filter.$or = [{ _id: search.match(/^[0-9a-fA-F]{24}$/) ? search : undefined }].filter(Boolean);
@@ -513,10 +499,11 @@ export const getOrders = async (user, query = {}) => {
 
   if (startDate || endDate) {
     filter.createdAt = {};
-    if (startDate) filter.createdAt.$gte = new Date(startDate);
+    const dateOnly = /^\d{4}-\d{2}-\d{2}$/;
+    if (startDate) filter.createdAt.$gte = new Date(dateOnly.test(startDate) ? startDate + 'T00:00:00+05:30' : startDate);
     if (endDate) {
-      const end = new Date(endDate);
-      end.setHours(23, 59, 59, 999);
+      const end = new Date(dateOnly.test(endDate) ? endDate + 'T23:59:59.999+05:30' : endDate);
+      if (!dateOnly.test(endDate)) end.setHours(23, 59, 59, 999);
       filter.createdAt.$lte = end;
     }
   }
@@ -542,7 +529,7 @@ export const getOrders = async (user, query = {}) => {
       .select('_id')
       .lean();
     const userIds = matchingUsers.map((u) => u._id);
-    filter.$or = [{ userId: { $in: userIds } }];
+    filter.$or = [{ userId: { $in: userIds } }, { orderNumber: { $regex: sanitizedSearch, $options: 'i' } }];
     if (matchingProducts.length) {
       filter.$or.push({ 'items.productId': { $in: matchingProducts.map((product) => product._id) } });
     }
@@ -556,15 +543,20 @@ export const getOrders = async (user, query = {}) => {
     : filter;
 
   const [orders, total] = await Promise.all([
-    orderRepo.findOrders(finalFilter, { skip, limit: limitNum }),
+    orderRepo.findOrders(finalFilter, { skip, limit: limitNum, sort: {
+      oldest: { createdAt: 1, _id: 1 },
+      amountHigh: { totalAmount: -1, _id: -1 },
+      amountLow: { totalAmount: 1, _id: 1 },
+    }[sort] || { createdAt: -1, _id: -1 } }),
     orderRepo.countOrders(finalFilter),
   ]);
 
   const enriched = await enrichOrdersWithDeliveryPartner(orders);
 
   if (isAdmin) {
+    const receiving = query.receiving === 'true' || query.receiving === true ? await receivingForOrders(enriched) : null;
     return {
-      orders: enriched,
+      orders: receiving ? enriched.map((order) => ({ ...order, receiving: receiving.get(String(order._id)) })) : enriched,
       pagination: {
         page: pageNum,
         limit: limitNum,
@@ -574,7 +566,9 @@ export const getOrders = async (user, query = {}) => {
     };
   }
 
-  return enriched;
+  const customerOrders = enriched.map(withOrderReference);
+  if (customerView) return { orders: customerOrders, pagination: { page: pageNum, limit: limitNum, total, pages: Math.ceil(total / limitNum) || 1 } };
+  return customerOrders;
 };
 
 export const getOrderById = async (id) => {
@@ -595,7 +589,17 @@ export const getOrderByIdWithUser = async (id, user) => {
   }
 
   const [enriched] = await enrichOrdersWithDeliveryPartner([order]);
-  return enriched;
+  if (role === 'SUPER_ADMIN' || role === 'ADMIN') {
+    enriched.receiving = (await receivingForOrders([enriched])).get(String(enriched._id));
+    const next = [ORDER_STATUS.PROCESSING, ORDER_STATUS.PACKED, ORDER_STATUS.READY_TO_DISPATCH];
+    if (order.paymentMethod === 'COD' || order.paymentStatus === PAYMENT_STATUS.PAID) next.push(ORDER_STATUS.CONFIRMED);
+    if (order.paymentStatus === PAYMENT_STATUS.PENDING && order.metadata?.inventoryReservationRequired) next.push(ORDER_STATUS.CANCELLED);
+    enriched.operationalTransitions = needsInventoryReview(order)
+      ? []
+      : getAllowedNextStatuses(order.status).filter((status) => next.includes(status));
+    return enriched;
+  }
+  return withOrderReference(enriched);
 };
 
 export const downloadInvoice = async (orderId, user) => {
@@ -672,8 +676,8 @@ export const markOrderAsFailedWithUser = async (id, user) => {
   });
 };
 
-export const updateOrderStatus = async (orderId, newStatus, actor = {}, note = '') => {
-  const applyStatus = () => applyOrderStatusUpdate(orderId, newStatus, actor, { source: 'admin', note });
+export const updateOrderStatus = async (orderId, newStatus, actor = {}, note = '', expectedStatus) => {
+  const applyStatus = () => applyOrderStatusUpdate(orderId, newStatus, actor, { source: 'admin', note, expectedStatus });
   const isTerminal = [ORDER_STATUS.CANCELLED, ORDER_STATUS.FAILED].includes(newStatus);
   const order = isTerminal ? await withPaymentOperation(orderId, async (current) => {
     const updated = await applyStatus();
@@ -686,6 +690,12 @@ export const updateOrderStatus = async (orderId, newStatus, actor = {}, note = '
   const eventType = newStatus === ORDER_STATUS.CANCELLED ? 'ORDER_CANCELLED' : newStatus === ORDER_STATUS.FAILED ? 'ORDER_FAILED' : 'ORDER_STATUS_CHANGED';
   await publishSuperAdminEvent(eventType, { entityType: 'ORDER', entityId: order._id, actorId: actor?._id || actor?.id, businessKey: `${newStatus}:${order.updatedAt?.getTime?.() || Date.now()}`, status: newStatus, message: `Order #${order._id} changed to ${newStatus}.` });
 
+  if (actor?.role === 'ADMIN') {
+    await notifyAssignedAdmin(actor._id || actor.id, { type: 'ORDER', category: 'ORDER', eventType,
+      entityType: 'ORDER', entityId: order._id, title: 'Order status updated', message: 'Order moved to ' + newStatus.toLowerCase().replaceAll('_', ' ') + '.',
+      actionUrl: '/admin/orders?orderId=' + order._id, eventKey: eventType + ':' + order._id + ':' + order.updatedAt.getTime(),
+    }, { optionalOrderUpdate: true });
+  }
   const [enriched] = await enrichOrdersWithDeliveryPartner([order.toObject()]);
   return enriched || order;
 };

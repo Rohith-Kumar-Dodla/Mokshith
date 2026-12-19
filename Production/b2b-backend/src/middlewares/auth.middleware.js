@@ -62,7 +62,7 @@ export const protect = async (req, res, next) => {
     
     // 🔥 Fetch user to check status and existence
     const user = await findUserById(decoded.id);
-    if (!user) {
+    if (!user || user.isDeleted) {
       return next(new AppError('User no longer exists', 401));
     }
 

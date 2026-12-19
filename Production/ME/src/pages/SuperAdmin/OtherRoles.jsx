@@ -1,17 +1,144 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { FiPlus } from 'react-icons/fi';
-import PageHeader from '../../components/superadmin/PageHeader';
-import DataTable from '../../components/superadmin/DataTable';
-import StatusBadge from '../../components/superadmin/StatusBadge';
 import Modal from '../../components/superadmin/Modal';
+import { ManagementView, RecordDetails, RowActions, contactColumn, formatDate, readable, statusColumn } from '../../components/superadmin/ManagementView';
 import superAdminService from '../../services/superAdminService';
 import { getUserFacingErrorMessage } from '../../utils/apiResponse';
 
-const ROLES=['EXECUTIVE','SWEEPER','CLEANING_STAFF','ACCOUNTANT','STORE_STAFF','WAREHOUSE_STAFF','SECURITY','OTHER']; const input='w-full min-h-[44px] rounded-lg border border-gray-300 px-3 py-2 text-sm';
-const empty={name:'',email:'',mobile:'',internalRole:'EXECUTIVE',department:'',joiningDate:'',notes:'',status:'ACTIVE'};
-export default function OtherRoles(){const[rows,setRows]=useState([]),[loading,setLoading]=useState(true),[error,setError]=useState(''),[search,setSearch]=useState(''),[status,setStatus]=useState('all'),[open,setOpen]=useState(false),[saving,setSaving]=useState(false),[form,setForm]=useState(empty);
- const load=useCallback(async()=>{setLoading(true);setError('');try{const r=await superAdminService.getInternalStaff({search:search||undefined,status});const p=r?.data??r;setRows(p?.users||[]);}catch(e){setError(getUserFacingErrorMessage(e,'Failed to load internal staff'));}finally{setLoading(false);}},[search,status]);useEffect(()=>{const id=setTimeout(load,250);return()=>clearTimeout(id);},[load]);
- const submit=async e=>{e.preventDefault();setSaving(true);setError('');try{await superAdminService.createInternalStaff(form);setForm(empty);setOpen(false);await load();}catch(err){setError(getUserFacingErrorMessage(err,'Unable to onboard internal staff'));}finally{setSaving(false);}};
- const toggle=async row=>{try{await superAdminService.updateInternalStaff(row._id,{status:row.status==='ACTIVE'?'INACTIVE':'ACTIVE'});await load();}catch(e){setError(getUserFacingErrorMessage(e,'Unable to update status'));}};
- const columns=[{key:'name',label:'Name'},{key:'internalRole',label:'Role',render:v=>String(v||'').replaceAll('_',' ')},{key:'email',label:'Contact',render:(v,r)=><><div>{v}</div><div className="text-xs text-gray-500">{r.mobile}</div></>},{key:'status',label:'Status',render:v=><StatusBadge status={v.toLowerCase()}/>},{key:'createdAt',label:'Created',render:v=>new Date(v).toLocaleDateString('en-IN')},{key:'access',label:'Access',render:()=> <span className="text-xs text-gray-500">Internal Staff — No platform portal access</span>},{key:'actions',label:'Actions',render:(_,r)=><button type="button" onClick={()=>toggle(r)} className="min-h-[44px] rounded-lg border px-3 text-sm">{r.status==='ACTIVE'?'Deactivate':'Activate'}</button>}];
- return <div className="space-y-6"><PageHeader title="Other Roles" subtitle="Onboard and manage internal staff without granting platform portal permissions." actions={<button type="button" onClick={()=>setOpen(true)} className="inline-flex min-h-[44px] items-center gap-2 rounded-lg bg-blue-600 px-4 text-white"><FiPlus/> Onboard Other Role</button>}/>{error&&<div className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">{error}</div>}<div className="flex flex-col gap-3 rounded-xl border bg-white p-4 sm:flex-row"><input className={`${input} flex-1`} placeholder="Search staff" value={search} onChange={e=>setSearch(e.target.value)}/><select className={input} value={status} onChange={e=>setStatus(e.target.value)}><option value="all">All status</option><option>ACTIVE</option><option>INACTIVE</option></select></div><div className="overflow-x-auto rounded-xl border bg-white p-4">{loading?<p className="text-sm text-gray-500">Loading internal staff…</p>:rows.length?<DataTable columns={columns} data={rows}/>:<p className="py-10 text-center text-sm text-gray-500">No internal staff found.</p>}</div><Modal isOpen={open} onClose={()=>setOpen(false)} title="Onboard Other Role"><form onSubmit={submit} className="space-y-3">{[['name','Name'],['email','Email'],['mobile','Mobile'],['department','Department (optional)']].map(([k,l])=><input key={k} required={k!=='department'} type={k==='email'?'email':'text'} className={input} placeholder={l} value={form[k]} onChange={e=>setForm({...form,[k]:e.target.value})}/>)}<select className={input} value={form.internalRole} onChange={e=>setForm({...form,internalRole:e.target.value})}>{ROLES.map(x=><option key={x}>{x}</option>)}</select><label className="text-sm">Joining date<input className={input} type="date" value={form.joiningDate} onChange={e=>setForm({...form,joiningDate:e.target.value})}/></label><textarea className={input} placeholder="Notes (optional)" value={form.notes} onChange={e=>setForm({...form,notes:e.target.value})}/><button disabled={saving} className="min-h-[44px] w-full rounded-lg bg-blue-600 text-white disabled:opacity-50">{saving?'Saving…':'Onboard staff'}</button></form></Modal></div>}
+const roles = ['EXECUTIVE', 'SWEEPER', 'CLEANING_STAFF', 'ACCOUNTANT', 'STORE_STAFF', 'WAREHOUSE_STAFF', 'SECURITY', 'OTHER'];
+const empty = { name: '', email: '', mobile: '', internalRole: 'EXECUTIVE', department: '', joiningDate: '', notes: '', status: 'ACTIVE' };
+const fields = [
+  ['name', 'Name', 'text', true], ['email', 'Email', 'email', true], ['mobile', 'Mobile', 'tel', true],
+  ['department', 'Department (optional)', 'text'], ['joiningDate', 'Joining date', 'date'],
+];
+
+export default function OtherRoles() {
+  const [result, setResult] = useState(null);
+  const [search, setSearch] = useState('');
+  const [status, setStatus] = useState('all');
+  const [page, setPage] = useState(1);
+  const [revision, setRevision] = useState(0);
+  const [modal, setModal] = useState(null);
+  const [saving, setSaving] = useState(false);
+  const [form, setForm] = useState(empty);
+  const [formError, setFormError] = useState('');
+  const [actionError, setActionError] = useState('');
+  const [success, setSuccess] = useState('');
+  const inFlight = useRef(false);
+  const refresh = () => setRevision((value) => value + 1);
+  const query = JSON.stringify([page, search.trim(), status, revision]);
+  const loading = result?.query !== query;
+
+  useEffect(() => {
+    let active = true;
+    const timer = setTimeout(async () => {
+      try {
+        const response = await superAdminService.getInternalStaff({ search: search.trim() || undefined, status, page, limit: 10 });
+        const payload = response?.data ?? response;
+        if (!active) return;
+        const pages = payload?.pagination?.pages || 1;
+        if (page > pages) {
+          setPage(pages);
+          return;
+        }
+        setResult({ query, rows: payload?.users || [], pages });
+      } catch (err) {
+        if (active) setResult({ query, error: getUserFacingErrorMessage(err, 'Unable to load internal staff.') });
+      }
+    }, search.trim() ? 200 : 0);
+    return () => { active = false; clearTimeout(timer); };
+  }, [query, page, search, status]);
+
+  async function save(action, message, onError) {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    setSaving(true);
+    setSuccess('');
+    setActionError('');
+    try {
+      await action();
+      setModal(null);
+      setSuccess(message);
+      refresh();
+    } catch (err) {
+      onError(getUserFacingErrorMessage(err, 'Unable to save the staff record.'));
+    } finally {
+      inFlight.current = false;
+      setSaving(false);
+    }
+  }
+
+  function submit(event) {
+    event.preventDefault();
+    setFormError('');
+    const mobile = form.mobile.replace(/\D/g, '');
+    if (!/^\d{10}$/.test(mobile)) {
+      setFormError('Phone must be 10 digits.');
+      return;
+    }
+    return save(() => superAdminService.createInternalStaff({ ...form, mobile, joiningDate: form.joiningDate || undefined }), 'Staff member added.', setFormError);
+  }
+
+  const columns = [
+    { key: 'name', label: 'Staff Name' },
+    { key: 'internalRole', label: 'Assigned Role', render: readable },
+    contactColumn,
+    { key: 'joiningDate', label: 'Joined Date', render: formatDate },
+    { ...statusColumn, label: 'Status' },
+    { key: 'actions', label: 'Actions', render: (_, row) => {
+      const next = row.status === 'ACTIVE' ? 'INACTIVE' : 'ACTIVE';
+      const label = next === 'ACTIVE' ? 'Activate' : 'Deactivate';
+      return <RowActions primary={
+        <button type="button" className="sa-action" onClick={() => setModal({ row })}>View<span className="sr-only"> {row.name}</span></button>
+      }>
+        <button type="button" className="sa-action" data-danger={next === 'INACTIVE'} disabled={saving} onClick={() => {
+          if (window.confirm(`${label} ${row.name}?`)) {
+            save(() => superAdminService.updateInternalStaff(row._id || row.id, { status: next }), 'Staff status updated.', setActionError);
+          }
+        }}>{label}<span className="sr-only"> {row.name}</span></button>
+      </RowActions>;
+    } },
+  ];
+
+  const row = modal?.row;
+  const close = () => { if (!inFlight.current) setModal(null); };
+  const bind = (name) => ({
+    name, value: form[name], onChange: (event) => setForm({ ...form, [name]: event.target.value }),
+  });
+
+  return (
+    <>
+      <ManagementView title="Other Roles" description="Onboard and manage internal staff without platform portal access."
+        primary={<button type="button" className="sa-button" onClick={() => {
+          setForm(empty);
+          setFormError('');
+          setModal({ create: true });
+        }}><FiPlus aria-hidden="true" /> Add Staff</button>}
+        search={search} onSearch={(value) => { setPage(1); setSearch(value); }} searchLabel="Search internal staff"
+        filter={status} onFilter={(value) => { setPage(1); setStatus(value); }} options={['ACTIVE', 'INACTIVE']}
+        onRefresh={refresh} page={page} pages={result?.pages || 1} onPage={setPage}
+        data={result?.rows || []} columns={columns} loading={loading} error={actionError || (!loading && result?.error)} success={success}
+        empty={search || status !== 'all' ? 'No staff match your search or filters.' : 'No internal staff found.'} />
+      <Modal variant="management" isOpen={Boolean(modal)} onClose={close} title={row ? 'Staff Details' : 'Add Staff'}>
+        {row ? <RecordDetails fields={[
+          ['Staff ID', row._id || row.id], ['Name', row.name], ['Role', readable(row.internalRole)],
+          ['Department', row.department || '—'], ['Email', row.email], ['Mobile', row.mobile],
+          ['Joined', formatDate(row.joiningDate)], ['Status', readable(row.status)],
+          ['Access', 'Internal staff, no platform portal access'], ['Notes', row.staffNotes || '—'],
+        ]} /> : modal?.create && <form className="sa-form" onSubmit={submit}>
+          {formError && <p className="sa-error" role="alert">{formError}</p>}
+          <div className="sa-form-fields">
+            {fields.map(([name, label, type, required]) => <label key={name}>{label}<input {...bind(name)} type={type} required={required} /></label>)}
+            <label>Assigned role<select {...bind('internalRole')}>{roles.map((role) => <option key={role} value={role}>{readable(role)}</option>)}</select></label>
+            <label>Status<select {...bind('status')}><option value="ACTIVE">Active</option><option value="INACTIVE">Inactive</option></select></label>
+          </div>
+          <label>Notes (optional)<textarea {...bind('notes')} rows={3} /></label>
+          <div className="sa-form-footer">
+            <button type="button" className="sa-action" disabled={saving} onClick={close}>Cancel</button>
+            <button type="submit" className="sa-button" disabled={saving}>{saving ? 'Saving…' : 'Save'}</button>
+          </div>
+        </form>}
+      </Modal>
+    </>
+  );
+}

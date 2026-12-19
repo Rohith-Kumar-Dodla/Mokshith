@@ -77,6 +77,7 @@ router.patch(
 router.patch(
   '/:id/status',
   authenticate,
+  csrfProtection,
   requireRole(ROLES.ADMIN, ROLES.SUPER_ADMIN),
   validate(updateStatusSchema),
   controller.updateStatus

@@ -1,130 +1,134 @@
-import React, { useEffect, useState } from 'react';
-import { getUserFacingErrorMessage } from '../../utils/apiResponse';
-import { Link } from 'react-router-dom';
-import { FiActivity, FiUsers, FiTruck, FiPackage, FiDollarSign, FiTrendingUp, FiServer, FiDatabase, FiWifi, FiShield } from 'react-icons/fi';
-import PageHeader from '../../components/superadmin/PageHeader';
-import DashboardCard from '../../components/superadmin/DashboardCard';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { FiRefreshCw } from 'react-icons/fi';
 import superAdminService from '../../services/superAdminService';
 
-const formatRevenue = (amount) => {
-  if (!amount) return '₹0';
-  if (amount >= 100000) return `₹${(amount / 100000).toFixed(1)}L`;
-  if (amount >= 1000) return `₹${(amount / 1000).toFixed(1)}K`;
-  return `₹${amount}`;
+const services = [
+  ['api', 'Backend API'], ['database', 'MongoDB'], ['redis', 'Redis'], ['queues', 'Background queues'],
+  ['jobs', 'Scheduled jobs'], ['memory', 'Node.js memory'], ['systemMemory', 'Host memory'], ['disk', 'Local storage'],
+  ['s3', 'S3 storage'], ['cloudinary', 'Cloudinary storage'], ['security', 'Security auditing'],
+];
+
+const labels = {
+  healthy: ['Healthy', 'good'], degraded: ['Degraded', 'warning'], unavailable: ['Unavailable', 'bad'],
+  not_configured: ['Not configured', ''], unknown: ['Unknown', ''], checking: ['Checking', ''],
 };
+const time = (value) => value && !Number.isNaN(Date.parse(value))
+  ? new Date(value).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'medium' }) + ' IST'
+  : 'Unavailable';
+const pct = (value) => Number.isFinite(value) ? value.toFixed(1) + '%' : 'Unavailable';
+const mib = (value) => Number.isFinite(value) ? (value / 1048576).toFixed(1) + ' MiB' : 'Unavailable';
 
-const Platform = () => {
-  const [stats, setStats] = useState(null);
-  const [metrics, setMetrics] = useState(null);
+function uptime(seconds) {
+  if (!Number.isFinite(seconds) || seconds < 0) return 'Monitoring unavailable';
+  const minutes = Math.floor(seconds / 60);
+  if (minutes === 0) return 'Under one minute';
+  const days = Math.floor(minutes / 1440);
+  const hours = Math.floor(minutes % 1440 / 60);
+  return [days && days + 'd', hours && hours + 'h', minutes % 60 + 'm'].filter(Boolean).join(' ');
+}
+
+function HealthBadge({ status }) {
+  const [label, tone] = labels[status] || labels.unknown;
+  return <span className="sa-health-badge" data-tone={tone}>{label}</span>;
+}
+
+export default function Platform() {
+  const request = useRef(null);
+  const [attempt, setAttempt] = useState(null);
+  const [snapshot, setSnapshot] = useState(null);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
+  const [failed, setFailed] = useState(false);
 
-  useEffect(() => {
-    const loadPlatformData = async () => {
-      setLoading(true);
-      setError('');
-      try {
-        const [statsResponse, metricsResponse] = await Promise.all([
-          superAdminService.getStats(),
-          superAdminService.getMetrics(),
-        ]);
-        setStats(statsResponse.data ?? statsResponse);
-        setMetrics(metricsResponse.data ?? metricsResponse);
-      } catch (err) {
-        setError(getUserFacingErrorMessage(err, 'Failed to load platform data'));
-      } finally {
+  const refresh = useCallback(async () => {
+    if (request.current) return;
+    const controller = new AbortController();
+    request.current = controller;
+    setLoading(true);
+    setAttempt(new Date().toISOString());
+    try {
+      const data = await superAdminService.getHealth({ signal: controller.signal });
+      if (!data || !Object.hasOwn(labels, data.status) || !data.checks) throw new Error('Invalid monitoring response.');
+      if (!controller.signal.aborted) {
+        setSnapshot(data);
+        setFailed(false);
+      }
+    } catch {
+      if (!controller.signal.aborted) setFailed(true);
+    } finally {
+      if (request.current === controller) {
+        request.current = null;
         setLoading(false);
       }
-    };
-
-    loadPlatformData();
+    }
   }, []);
 
-  const platformStats = [
-    { title: 'Total Vendors', value: String(stats?.vendors ?? metrics?.activeVendors ?? 0), icon: FiUsers, color: 'blue', to: '/super-admin/user-management?tab=vendors' },
-    { title: 'Delivery Partners', value: String(stats?.deliveryPartners ?? 0), icon: FiTruck, color: 'purple', to: '/super-admin/user-management?tab=delivery' },
-    { title: 'Total Products', value: String(stats?.products ?? 0), icon: FiPackage, color: 'orange', to: '/super-admin/catalog/products' },
-    { title: 'Total Orders', value: String(stats?.orders ?? 0), icon: FiTrendingUp, color: 'teal', to: '/super-admin/orders' },
-    { title: 'Total Revenue', value: formatRevenue(stats?.revenue ?? 0), icon: FiDollarSign, color: 'green' },
-    { title: 'Pending Approvals', value: String(stats?.pendingApprovals ?? metrics?.pendingApprovals ?? 0), icon: FiActivity, color: 'blue', to: '/super-admin/user-management?tab=approvals' },
+  useEffect(() => {
+    void refresh();
+    return () => {
+      request.current?.abort();
+      request.current = null;
+    };
+  }, [refresh]);
+
+  const reading = snapshot?.checks.memory;
+  const memory = reading?.metrics;
+  const items = [
+    ['Heap used', mib(memory?.heapUsedBytes)], ['Heap allocated', mib(memory?.heapAllocatedBytes)], ['V8 heap limit', mib(memory?.heapLimitBytes)],
+    ['Heap used / allocated', pct(memory?.heapAllocatedPercent)], ['Heap used / V8 limit', pct(memory?.heapLimitPercent)],
+    ['Process RSS', mib(memory?.rssBytes)], ['RSS / memory capacity', pct(memory?.rssCapacityPercent)],
+    ['External memory', mib(memory?.externalBytes)], ['Array buffers', mib(memory?.arrayBuffersBytes)],
+    ['Host memory used', pct(memory?.systemUsedPercent)], ['Host total memory', mib(memory?.systemTotalBytes)],
+    ['Host free memory', mib(memory?.systemFreeBytes)], ['Process memory available', mib(memory?.processAvailableBytes)],
+    ...(memory?.containerLimitBytes ? [['Container memory limit', mib(memory.containerLimitBytes)]] : []),
   ];
-
-  // Cosmetic / non-authoritative health tiles — intentionally non-clickable
-  const healthMetrics = [
-    { title: 'System Status', value: 'Operational', icon: FiActivity, color: 'green' },
-    { title: 'Server Uptime', value: 'Monitoring unavailable', icon: FiServer, color: 'blue' },
-    { title: 'Database Status', value: 'Connected', icon: FiDatabase, color: 'green' },
-    { title: 'API Response', value: metrics ? 'Healthy' : 'Unavailable', icon: FiWifi, color: 'green' },
-    { title: 'Security Status', value: 'Protected', icon: FiShield, color: 'green' },
-    { title: 'Orders Today', value: String(metrics?.ordersToday ?? 0), icon: FiPackage, color: 'orange', to: '/super-admin/orders' },
-  ];
-
-  if (loading) {
-    return <p className="text-sm text-gray-500">Loading platform monitoring...</p>;
-  }
-
-  return (
-    <div className="space-y-6 sm:space-y-8 min-w-0 overflow-x-hidden">
-      <PageHeader
-        title="Platform Monitoring"
-        subtitle="Live platform metrics from backend services."
-      />
-
-      {error && (
-        <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
-          {error}
-        </div>
-      )}
-
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-4 sm:gap-6">
-        {platformStats.map((stat) => (
-          <DashboardCard
-            key={stat.title}
-            title={stat.title}
-            value={stat.value}
-            growth={0}
-            icon={stat.icon}
-            color={stat.color}
-            to={stat.to}
-          />
-        ))}
-      </div>
-
-      <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-4 sm:p-6 min-w-0">
-        <h2 className="text-base sm:text-lg font-semibold text-gray-900 mb-4 sm:mb-6">Platform Health</h2>
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-4 sm:gap-6">
-          {healthMetrics.map((item) => {
-            const body = (
-              <>
-                <div className="p-3 sm:p-4 bg-gray-50 rounded-xl inline-block mb-2 sm:mb-3">
-                  <item.icon className="text-gray-600" size={24} />
-                </div>
-                <p className="text-sm sm:text-base font-bold text-gray-900 leading-snug">{item.value}</p>
-                <p className="text-xs sm:text-sm text-gray-500 mt-1">{item.title}</p>
-              </>
-            );
-            if (item.to) {
-              return (
-                <Link
-                  key={item.title}
-                  to={item.to}
-                  aria-label={`View ${item.title}`}
-                  className="text-center min-w-0 rounded-xl p-2 hover:bg-gray-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 block"
-                >
-                  {body}
-                </Link>
-              );
-            }
-            return (
-              <div key={item.title} className="text-center min-w-0">
-                {body}
+  return <div className="sa-page">
+    <header className="sa-page-heading">
+      <div><h1>Platform Monitoring</h1><p>Check availability and technical service health.</p></div>
+      <button className="sa-action" type="button" disabled={loading} onClick={refresh}>
+        <FiRefreshCw aria-hidden="true" /> {loading ? 'Checking...' : 'Refresh'}
+      </button>
+    </header>
+    {failed && <p className="sa-error" role="alert">Monitoring data is currently unavailable.{snapshot && ' Showing the last successful check.'}</p>}
+    <section className="sa-panel sa-panel-pad" aria-labelledby="health-title" aria-busy={loading}>
+      <div className="sa-section-heading"><h2 id="health-title">System status</h2><div className="flex flex-wrap gap-2">
+        <HealthBadge status={loading ? 'checking' : snapshot?.status} />
+        {failed && snapshot && <span className="sa-health-badge" data-tone="warning">Stale</span>}
+      </div></div>
+      <dl className="sa-counts sa-counts-two">
+        <div><dt>Last successful check</dt><dd>{time(snapshot?.timestamp)}</dd></div>
+        <div><dt>Last attempted check</dt><dd>{time(attempt)}</dd></div>
+        <div><dt>Server uptime</dt><dd>{uptime(snapshot?.uptime)}</dd></div>
+        <div><dt>Environment</dt><dd>{snapshot?.environment || 'Unavailable'}</dd></div>
+        <div><dt>Version</dt><dd>{snapshot?.version || 'Unavailable'}</dd></div>
+        <div><dt>Monitoring response time</dt><dd>{Number.isFinite(snapshot?.responseTimeMs) ? snapshot.responseTimeMs + ' ms' : 'Unavailable'}</dd></div>
+      </dl>
+    </section>
+    <section className="sa-panel sa-panel-pad" aria-labelledby="service-title">
+      <div className="sa-section-heading"><h2 id="service-title">Service health</h2></div>
+      <dl className="sa-attention">
+        {services.map(([key, name]) => {
+          const check = snapshot?.checks[key];
+          return <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-200 py-3 text-sm last:border-b-0" key={key}>
+            <dt className="font-medium">{name}</dt>
+            <dd className="min-w-0 max-w-full flex-1 text-right">
+              <div className="flex flex-wrap items-center justify-end gap-2">
+                {Number.isFinite(check?.latencyMs) && <span className="sa-timestamp">{check.latencyMs} ms</span>}
+                <HealthBadge status={check?.status || (loading ? 'checking' : 'unknown')} />
               </div>
-            );
-          })}
-        </div>
-      </div>
-    </div>
-  );
-};
-
-export default Platform;
+              {check?.message && <p className="mt-1 break-words text-slate-600">{check.message}</p>}
+            </dd>
+          </div>;
+        })}
+      </dl>
+    </section>
+    {memory && <section className="sa-panel sa-panel-pad" aria-labelledby="memory-title">
+      <div className="sa-section-heading"><h2 id="memory-title">Memory measurements</h2></div>
+      <p className="text-sm text-slate-600">{reading.sampledAt ? 'Sampled ' + time(reading.sampledAt) : 'Current process reading. Scheduled trend pending.'}</p>
+      <dl className="sa-counts sa-counts-two">{items.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
+      {reading.trend && <p className="mt-3 text-sm text-slate-600">
+        Over {Math.round(reading.trend.windowMs / 60000)} minutes, RSS changed by {mib(reading.trend.rssChangeBytes)} and heap used changed by {mib(reading.trend.heapChangeBytes)}.
+        {' '}{reading.trend.rssRising && 'RSS rose across most samples. '}{reading.trend.heapRising && 'Heap use rose across most samples.'}
+      </p>}
+    </section>}
+  </div>;
+}

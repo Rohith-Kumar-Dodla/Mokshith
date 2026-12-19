@@ -1,6 +1,7 @@
 function unwrapList(payload) {
   if (Array.isArray(payload)) return payload;
-  return payload?.data ?? [];
+  const data = payload?.data ?? payload;
+  return Array.isArray(data) ? data : data?.shipments || data?.items || [];
 }
 
 function getOrderFromShipment(shipment) {
@@ -29,6 +30,14 @@ export function mapAdminDeliveryQueue(payload) {
       area: order?.address?.city || order?.shippingAddress?.city || shipment.address || '—',
       items: order?.items?.length || 0,
       amount: Number(order?.totalAmount || 0),
+      paymentMethod: order?.paymentMethod,
+      paymentStatus: order?.paymentStatus,
+      location: shipment.currentLocation,
+      locationUpdatedAt: shipment.locationUpdatedAt,
+      updatedAt: shipment.updatedAt,
+      completedAt: shipment.completedAt || shipment.deliveredAt,
+      orderStatus: order?.status,
+      contextType: shipment.contextType,
       status: isRejectedAssignment ? 'delivery_partner_rejected' : backendStatus.toLowerCase(),
       backendStatus,
       deliveryPartnerId: partnerId,
@@ -58,7 +67,7 @@ export function mapAdminDeliveryQueue(payload) {
 export function mapAdminDeliveryHistory(payload) {
   return mapAdminDeliveryQueue(payload).map((item) => ({
     ...item,
-    status: 'delivered',
+    status: item.backendStatus.toLowerCase(),
   }));
 }
 
@@ -75,9 +84,11 @@ export function mapAdminDeliveryPartners(users, queue = []) {
     name: user.name || 'Partner',
     vehicle: user.vehicleType || user.vehicleNumber || '—',
     status: String(user.status || 'ACTIVE').toLowerCase() === 'active' ? 'active' : 'inactive',
-    currentDeliveries: workload[String(user._id || user.id)] || 0,
-    rating: user.rating || 4.5,
-    area: user.addresses?.[0]?.city || '—',
-    totalDeliveries: user.completedDeliveries || 0,
+    currentDeliveries: user.currentDeliveries ?? workload[String(user._id || user.id)] ?? 0,
+    area: user.serviceArea || user.addresses?.[0]?.city || '—',
+    phone: user.mobile || user.phone,
+    profileImage: user.profileImage,
+    totalDeliveries: user.completedDeliveries,
+    failedDeliveries: user.failedDeliveries,
   }));
 }

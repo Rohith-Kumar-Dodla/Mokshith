@@ -4,6 +4,7 @@ import { successResponse } from '../../utils/responseHandler.js';
 import { replaceStoredImage, applyUploadedImage } from '../../utils/imageUpload.utils.js';
 import { logger } from '../../config/logger.js';
 import AppError from '../../errors/AppError.js';
+import { ROLES } from '../../constants/roles.js';
 import { compareSuppliersForProduct } from '../supplier/supplierProduct.service.js';
 
 /**
@@ -79,7 +80,7 @@ export const getProducts = asyncHandler(async (req, res) => {
 });
 
 export const getProductById = asyncHandler(async (req, res) => {
-  const product = await service.getProductById(req.params.id);
+  const product = await service.getProductById(req.params.id, { customer: true });
   successResponse(res, product);
 });
 
@@ -87,9 +88,13 @@ export const updateProduct = asyncHandler(async (req, res) => {
   logger.debug('Product update request', { id: req.params.id, hasFile: !!req.file });
 
   const existingProduct = req.product || (await service.getProductById(req.params.id));
+  const body = normalizeProductBody(req.body);
+  if (req.user.role === ROLES.ADMIN && existingProduct.isActive !== false && body.isActive === false) {
+    throw new AppError('Submit a deletion request for Super Admin approval.', 403, 'DELETE_APPROVAL_REQUIRED');
+  }
   const data = await replaceStoredImage(
     existingProduct,
-    normalizeProductBody(req.body),
+    body,
     req.file,
     'mokshith/products'
   );
@@ -116,6 +121,9 @@ export const updateStock = asyncHandler(async (req, res) => {
 
 export const updateStatus = asyncHandler(async (req, res) => {
   const { isActive } = req.body;
+  if (req.user.role === ROLES.ADMIN && !isActive) {
+    throw new AppError('Submit a deletion request for Super Admin approval.', 403, 'DELETE_APPROVAL_REQUIRED');
+  }
   const product = await service.updateStatus(req.params.id, isActive);
   successResponse(res, product, 'Product status updated successfully');
 });

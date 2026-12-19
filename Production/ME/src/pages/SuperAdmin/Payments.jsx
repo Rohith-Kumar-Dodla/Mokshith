@@ -1,26 +1,174 @@
+import { useCallback, useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
 import PaymentProofDownload from '../../components/common/PaymentProofDownload';
 import BankProofReview from '../../components/superadmin/BankProofReview';
-import { useCallback, useEffect, useState } from 'react';
-import { FiEye, FiRefreshCw, FiX } from 'react-icons/fi';
-import PageHeader from '../../components/superadmin/PageHeader';
-import DataTable from '../../components/superadmin/DataTable';
-import StatusBadge from '../../components/superadmin/StatusBadge';
+import Modal from '../../components/superadmin/Modal';
+import { RecordDetails, readable } from '../../components/superadmin/ManagementView';
+import { dateLabel, FilterSelect, idOf, inr, OperationsHeading, OperationsTable, OpsStatus, Paginator, reference, Summary, useOperationsResource } from '../../components/superadmin/OperationsView';
+import orderService from '../../services/orderService';
 import superAdminService from '../../services/superAdminService';
-import { getUserFacingErrorMessage } from '../../utils/apiResponse';
+import useDebouncedValue from '../../hooks/useDebouncedValue';
 
-const money = (value) => new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' }).format(Number(value || 0));
-const today = () => new Date().toLocaleDateString('en-CA');
-const input = 'min-h-[44px] rounded-lg border border-gray-300 px-3 py-2 text-sm';
+const paymentMethods = ['ONLINE', 'COD', 'CREDIT', 'HYBRID', 'BANK_TRANSFER'];
+const supplierStatuses = ['PENDING', 'ASSIGNED', 'SENT', 'ACKNOWLEDGED', 'CONFIRMED', 'PROCESSING', 'READY', 'COLLECTED', 'RECEIVED_AT_WAREHOUSE', 'REJECTED', 'CANCELLED'];
+const emptyFilters = { method: '', status: '', search: '', supplier: '', order: '' };
+const person = (user) => user?.businessName || user?.companyName || user?.name || '—';
+const customerRef = (row) => reference(row.order?.orderNumber, idOf(row.order));
+const received = (item, row) => row.status === 'RECEIVED_AT_WAREHOUSE' ? item.quantity : item.receivedQuantity || 0;
+const receivingLabel = (row) => row.status === 'RECEIVED_AT_WAREHOUSE' ? 'Fully received'
+  : row.items?.some((item) => item.receivedQuantity > 0) ? 'Partially received'
+  : ['CANCELLED', 'REJECTED'].includes(row.status) ? readable(row.status) : 'Awaiting products';
 
 export default function Payments() {
-  const [type,setType]=useState('customer'),[date,setDate]=useState(today()),[method,setMethod]=useState(''),[status,setStatus]=useState(''),[search,setSearch]=useState(''),[supplier,setSupplier]=useState(''),[order,setOrder]=useState('');
-  const [data,setData]=useState(null),[loading,setLoading]=useState(true),[error,setError]=useState(''),[selected,setSelected]=useState(null);
-  const load=useCallback(async()=>{setLoading(true);setError('');try{const response=await superAdminService.getTransactions({type,startDate:date,endDate:date,method:type==='customer'?method||undefined:undefined,status:status||undefined,customer:type==='customer'?search||undefined:undefined,supplier:type==='supplier'?supplier||undefined:undefined,order:type==='supplier'?order||undefined:undefined});setData(response?.data??response);}catch(e){setError(getUserFacingErrorMessage(e,'Failed to load transactions'));}finally{setLoading(false);}},[type,date,method,status,search,supplier,order]);
-  useEffect(()=>{const id=setTimeout(load,250);return()=>clearTimeout(id);},[load]);
-  const summary=data?.summary||{},rows=data?.transactions||[];
-  const customerColumns=[{key:'createdAt',label:'Date / Time',render:v=>new Date(v).toLocaleString('en-IN')},{key:'userId',label:'Customer',render:v=>v?.name||'—'},{key:'order',label:'Order',render:v=>v?._id?`…${String(v._id).slice(-8)}`:'—'},{key:'paymentMethod',label:'Method'},{key:'amount',label:'Amount',render:money},{key:'status',label:'Status',render:v=><StatusBadge status={String(v).toLowerCase()}/>},{key:'actions',label:'Actions',render:(_,row)=><button type="button" onClick={()=>setSelected(row)} className="inline-flex min-h-[44px] items-center gap-1 text-blue-600"><FiEye/> View Details</button>}];
-  const supplierColumns=[{key:'createdAt',label:'Requested',render:v=>new Date(v).toLocaleString('en-IN')},{key:'supplier',label:'Supplier',render:v=>v?.supplierName||v?.companyName||'—'},{key:'order',label:'Customer Order',render:v=>v?._id?`…${String(v._id).slice(-8)}`:'—'},{key:'items',label:'Products / Qty',render:(items=[])=>items.map(item=>`${item.productNameSnapshot} × ${item.quantity}`).join(', ')},{key:'amount',label:'Procurement Amount',render:money},{key:'requestedBy',label:'Requested By',render:v=>v?.name||'—'},{key:'status',label:'Request Status',render:v=><StatusBadge status={String(v).toLowerCase()}/>},{key:'actions',label:'Actions',render:(_,row)=><button type="button" onClick={()=>setSelected(row)} className="inline-flex min-h-[44px] items-center gap-1 text-blue-600"><FiEye/> View Details</button>}];
-  const details=type==='supplier'?[['Supplier',selected?.supplier?.supplierName||selected?.supplier?.companyName],['Customer order',selected?.order?._id],['Products',selected?.items?.map(item=>`${item.productNameSnapshot} × ${item.quantity}`).join(', ')],['Procurement amount',money(selected?.amount)],['Requested by',selected?.requestedBy?.name],['Status',selected?.status],['Created',selected?.createdAt&&new Date(selected.createdAt).toLocaleString('en-IN')]]:[['Customer',selected?.userId?.name],['Order',selected?.order?._id],['Invoice',selected?.invoice?.invoiceNumber],['Amount',money(selected?.amount)],['Method',selected?.paymentMethod],['Status',selected?.status],['Created',selected?.createdAt&&new Date(selected.createdAt).toLocaleString('en-IN')],['Transaction ID',selected?.transactionId],['Razorpay ID',selected?.razorpayPaymentId],['Bank UTR',selected?.paymentProof?.utrNumber],['Proof status',selected?.paymentProof?.status],['COD collected',selected?.cod?.collectedAt?new Date(selected.cod.collectedAt).toLocaleString('en-IN'):null],['Delivery partner',selected?.logistics?.deliveryPartnerId?.name],['Refunds',selected?.refunds?.length?`${selected.refunds.length} (${money(selected.refunds.reduce((s,r)=>s+r.amount,0))})`:null]];
-  const cards=type==='supplier'?[['Requests',summary.totalTransactions],['Committed',money(summary.totalAmount)],['Pending',money(summary.pendingAmount)],['Completed',money(summary.completedAmount)],['Rejected',money(summary.rejectedAmount)],['Paid','Not recorded']]:[['Transactions',summary.totalTransactions],['Total',money(summary.totalAmount)],['Paid',money(summary.paidAmount)],['Pending',money(summary.pendingAmount)],['Failed',money(summary.failedAmount)],['Refunded',money(summary.refundedAmount)]];
-  return <div className="space-y-6"><PageHeader title="Payments / Transactions" subtitle="Customer payments and clearly separated supplier procurement requests from authoritative records." actions={<button type="button" onClick={load} className="inline-flex min-h-[44px] items-center gap-2 rounded-lg border px-4"><FiRefreshCw/> Refresh</button>}/>{error&&<div className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">{error}</div>}<div className="flex flex-wrap gap-3 rounded-xl border bg-white p-4"><select className={input} value={type} onChange={e=>{setType(e.target.value);setStatus('');setSelected(null);}} aria-label="Payment type"><option value="customer">Customer Payments</option><option value="supplier">Supplier Requests / Procurement</option></select><input className={input} type="date" value={date} onChange={e=>setDate(e.target.value)} aria-label="Transaction date"/>{type==='customer'?<><select className={input} value={method} onChange={e=>setMethod(e.target.value)}><option value="">All methods</option>{['ONLINE','COD','CREDIT','HYBRID','BANK_TRANSFER'].map(x=><option key={x}>{x}</option>)}</select><select className={input} value={status} onChange={e=>setStatus(e.target.value)}><option value="">All statuses</option>{['SUCCESS','PENDING','INITIATED','FAILED'].map(x=><option key={x}>{x}</option>)}</select><input className={`${input} flex-1`} placeholder="Search customer" value={search} onChange={e=>setSearch(e.target.value)}/></>:<><select className={input} value={status} onChange={e=>setStatus(e.target.value)}><option value="">All request statuses</option>{['ASSIGNED','SENT','ACKNOWLEDGED','REJECTED','COLLECTED','RECEIVED_AT_WAREHOUSE'].map(x=><option key={x}>{x}</option>)}</select><input className={input} placeholder="Supplier ID" value={supplier} onChange={e=>setSupplier(e.target.value.trim())}/><input className={input} placeholder="Customer order ID" value={order} onChange={e=>setOrder(e.target.value.trim())}/></>}</div><div className="grid grid-cols-2 gap-3 lg:grid-cols-6">{cards.map(([label,value])=><div key={label} className="rounded-xl border bg-white p-4"><p className="text-xs text-gray-500">{label}</p><p className="mt-1 text-lg font-semibold">{value??0}</p></div>)}</div>{type==='customer' && <BankProofReview onDecision={load} />}{type==='supplier'&&<div className="rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm text-blue-800">These are supplier requests and procurement commitments, not proof of supplier payment.</div>}<div className="overflow-x-auto rounded-xl border bg-white p-4">{loading?<p className="text-sm text-gray-500">Loading transactions…</p>:rows.length?<DataTable columns={type==='supplier'?supplierColumns:customerColumns} data={rows}/>:<p className="py-10 text-center text-sm text-gray-500">No {type==='supplier'?'supplier requests':'customer payments'} found for this date.</p>}</div>{selected&&<div className="fixed inset-0 z-50 flex justify-end bg-black/40" role="dialog" aria-modal="true"><div className="h-full w-full max-w-lg overflow-y-auto bg-white p-6"><div className="flex items-center justify-between"><h2 className="text-xl font-semibold">{type==='supplier'?'Supplier request details':'Payment details'}</h2><button type="button" onClick={()=>setSelected(null)} className="min-h-[44px] min-w-[44px]"><FiX/></button></div><dl className="mt-6 grid grid-cols-2 gap-4 text-sm">{details.map(([k,v])=><div key={k}><dt className="text-gray-500">{k}</dt><dd className="mt-1 break-words font-medium">{v||'—'}</dd></div>)}</dl>{type==='customer' && (selected.paymentProof?.screenshot || selected.cod?.proof) && <PaymentProofDownload orderId={selected.order?._id} cod={Boolean(selected.cod?.proof)} className="mt-6 min-h-[44px] text-blue-600" />}</div></div>}</div>;
+  const [params, setParams] = useSearchParams();
+  const type = (params.get('tab') || params.get('type')) === 'supplier' ? 'supplier' : 'customer';
+  const supplierTab = type === 'supplier';
+  const [date, setDate] = useState(params.get('startDate') || '');
+  const [filters, setFilters] = useState(emptyFilters);
+  const [page, setPage] = useState(1);
+  const [selected, setSelected] = useState(null);
+  const [proofCount, setProofCount] = useState(null);
+  const [invoiceError, setInvoiceError] = useState('');
+  const search = useDebouncedValue(filters.search, 250);
+  const order = useDebouncedValue(filters.order, 250);
+  const supplier = useDebouncedValue(filters.supplier, 250);
+  const validId = (value) => !value || /^[a-f\d]{24}$/i.test(value);
+  const invalid = supplierTab && (!validId(order) || !validId(supplier));
+  const { method, status } = filters;
+  const load = useCallback(async () => {
+    if (invalid) return null;
+    const response = await superAdminService.getTransactions({
+      type, scope: date ? undefined : 'all', startDate: date || undefined, endDate: date || undefined, page, limit: 20, status: status || undefined,
+      ...(type === 'supplier' ? { supplier: supplier || undefined, order: order || undefined, includeSupplierReceiving: true }
+        : { method: method || undefined, customer: search || undefined, includeCodCollections: true, combineCodCollections: true }),
+    });
+    return response?.data ?? response;
+  }, [type, date, page, status, method, search, supplier, order, invalid]);
+  const resource = useOperationsResource(load, 'Unable to load transactions.');
+  const stats = resource.data?.summary || {};
+
+  function changeTab(tab) {
+    const next = new URLSearchParams(params);
+    next.set('tab', tab);
+    if (next.has('type')) next.set('type', tab);
+    setParams(next);
+    setFilters(emptyFilters); setPage(1); setSelected(null);
+  }
+
+  function update(key, value) {
+    setPage(1);
+    setFilters((current) => ({ ...current, [key]: value }));
+  }
+
+  async function downloadInvoice() {
+    setInvoiceError('');
+    try {
+      const response = await orderService.downloadInvoice(idOf(selected.order));
+      const url = URL.createObjectURL(response.data);
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = `invoice-${idOf(selected.order)}.pdf`;
+      anchor.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch {
+      setInvoiceError('Unable to download this invoice.');
+    }
+  }
+
+  const common = [
+    { key: 'order', label: 'Customer Order', render: (_, row) => customerRef(row) },
+  ];
+  const actions = { key: 'actions', label: 'Actions', render: (_, row) => <button type="button" className="sa-action" onClick={() => {
+    setInvoiceError(''); setSelected(row);
+  }}>View details</button> };
+  const columns = supplierTab ? [
+    { key: 'supplierOrderNumber', label: 'Procurement Request' }, { key: 'supplier', label: 'Supplier', render: (record) => record?.supplierName || record?.companyName || '—' },
+    ...common, { key: 'createdAt', label: 'Request Date', render: dateLabel }, { key: 'items', label: 'Product Lines', render: (items) => items?.length },
+    { key: 'receiving', label: 'Receiving', render: (_, row) => receivingLabel(row) },
+    { key: 'amount', label: 'Procurement Amount', render: inr },
+    { key: 'paymentStatus', label: 'Payment Status', render: () => 'Unavailable' }, actions,
+  ] : [
+    { key: 'transactionId', label: 'Transaction', render: (value, row) => reference(value || row.razorpayPaymentId || row.paymentProof?.utrNumber, row._id) },
+    ...common, { key: 'userId', label: 'Vendor', render: person }, { key: 'amount', label: 'Amount', render: inr },
+    { key: 'paymentMethod', label: 'Method', render: readable }, { key: 'status', label: 'Status', render: (value) => <OpsStatus value={value} /> },
+    { key: 'createdAt', label: 'Transaction Date', render: dateLabel }, actions,
+  ];
+
+  return <div className="sa-page">
+    <OperationsHeading title="Payments" description="Review customer collections and supplier procurement obligations." refresh={resource.refresh} loading={resource.loading} />
+    <nav className="sa-tabs" aria-label="Payments views">
+      {['customer', 'supplier'].map((tab) => <button type="button" key={tab} aria-current={type === tab ? 'page' : undefined}
+        className="sa-payment-tab" onClick={() => changeTab(tab)}>{tab === 'customer' ? 'Customer Payments' : 'Supplier Payments'}</button>)}
+    </nav>
+    <Summary label={supplierTab ? 'Supplier procurement summary' : 'Customer payments summary'} items={supplierTab ? [
+      ['Procurement commitments', inr(stats.totalAmount == null ? null : stats.totalAmount - (stats.rejectedAmount || 0)), 'Request snapshots, excluding cancelled and rejected requests'],
+      ['Awaiting collection or receipt', inr(stats.pendingAmount), 'Procurement status'],
+      ['Verified receipt value', inr(stats.verifiedReceiptValue), 'Recorded quantities × agreed procurement prices'],
+      ['Recorded supplier payments', 'Unavailable', 'Supplier settlement records are unavailable'],
+    ] : [
+      ['Total Collections', inr(stats.totalCollections ?? stats.paidAmount), 'Successful payments and recorded COD collections'],
+      ['Pending Collection', inr(stats.pendingAmount), 'Pending and initiated transactions'],
+      ['Refunded Amount', inr(stats.refundedAmount), 'Successful refunds linked to matching transactions'],
+      ['Awaiting Verification', proofCount, 'All dates'],
+    ]} />
+    {!supplierTab && <BankProofReview onDecision={resource.refresh} onCount={setProofCount} />}
+    <OperationsTable label={supplierTab ? 'Supplier procurement transactions' : 'Customer payment transactions'} rows={resource.data?.transactions} columns={columns} resource={resource}
+      pagination={<Paginator page={page} pages={resource.data?.pagination?.pages} loading={resource.loading} onPage={setPage} />}
+      empty={invalid ? 'Enter a full supplier or customer order ID.' : 'No records match these filters.'}
+      toolbar={<div className="sa-ops-toolbar">
+        <label>Transaction date (IST)<input type="date" value={date} onChange={(event) => {
+          setPage(1); setDate(event.target.value);
+        }} /></label>
+        {date && <button type="button" className="sa-action" onClick={() => {
+          setPage(1); setDate('');
+          const next = new URLSearchParams(params); next.delete('startDate'); setParams(next, { replace: true });
+        }}>Clear date</button>}
+        {supplierTab ? <>
+          <label>Supplier ID<input value={filters.supplier} onChange={(event) => update('supplier', event.target.value.trim())} /></label>
+          <label>Customer order ID<input value={filters.order} onChange={(event) => update('order', event.target.value.trim())} /></label>
+        </> : <>
+          <label className="sa-query">Search payments<input value={filters.search} onChange={(event) => update('search', event.target.value)} placeholder="Vendor, order ID or transaction reference" /></label>
+          <FilterSelect label="Payment method" value={method} onChange={(value) => update('method', value)} options={paymentMethods} all="All methods" />
+        </>}
+        <FilterSelect label={supplierTab ? 'Request status' : 'Payment status'} value={status} onChange={(value) => update('status', value)}
+          options={supplierTab ? supplierStatuses : ['INITIATED', 'PENDING', 'SUCCESS', 'FAILED']} />
+        {Object.values(filters).some(Boolean) && <button type="button" className="sa-action" onClick={() => { setPage(1); setFilters(emptyFilters); }}>Clear filters</button>}
+        <p className="sa-ops-muted w-full">{date ? `Date scope: ${date} (IST)` : 'Date scope: All time'}{!supplierTab && method === 'COD' && !['PENDING', 'FAILED', 'INITIATED'].includes(status) ? ' · COD uses the collection date.' : ''}</p>
+      </div>}
+    />
+    <Modal variant="management" size="lg" isOpen={Boolean(selected)} onClose={() => setSelected(null)} title={supplierTab ? 'Supplier procurement details' : 'Customer payment details'}>
+      {selected && (supplierTab ? <>
+        <RecordDetails fields={[
+          ['Procurement request', selected.supplierOrderNumber], ['Request date', dateLabel(selected.createdAt)],
+          ['Supplier', selected.supplier?.supplierName], ['Company', selected.supplier?.companyName],
+          ['Contact', selected.supplier?.contactPerson], ['Email', selected.supplier?.email], ['Phone', selected.supplier?.phone],
+          ['Customer order ID', idOf(selected.order)], ['Requested by', selected.requestedBy?.name], ['Request status', readable(selected.status)],
+          ['Receiving', receivingLabel(selected)], ['Procurement amount', inr(selected.amount)], ['Verified receipt value', inr(selected.verifiedReceiptValue)], ['Payment records', 'Unavailable'],
+        ]} />
+        <section className="sa-ops-section"><h3>Procurement items</h3>
+          <ul className="grid gap-2 mt-2 text-sm">{selected.items?.map((item) => <li key={item._id}>
+            {item.productNameSnapshot} · {received(item, selected)} of {item.quantity} received · {inr(item.unitSupplierPrice)} per unit · {inr(item.subtotal)}
+          </li>)}</ul>
+        </section>
+        {selected.order && <Link className="sa-link" to={`/super-admin/supplier-allocation?orderId=${idOf(selected.order)}`}>Open allocation</Link>}
+      </> : <>
+        <RecordDetails fields={[
+          ['Customer', person(selected.userId)], ['Order ID', idOf(selected.order)], ['Invoice', selected.invoice?.invoiceNumber],
+          ['Amount', inr(selected.amount)], ['Order amount', inr(selected.order?.totalAmount)], ['Method', readable(selected.paymentMethod)],
+          ['Status', readable(selected.status)], ['Date', dateLabel(selected.createdAt)], ['Transaction reference', selected.transactionId],
+          ['Provider reference', selected.razorpayPaymentId], ['Bank UTR', selected.paymentProof?.utrNumber], ['Bank proof status', selected.paymentProof?.status && readable(selected.paymentProof.status)],
+          ['COD collected', selected.cod?.collectedAt && dateLabel(selected.cod.collectedAt)], ['Delivery partner', selected.logistics?.deliveryPartnerId?.name],
+        ]} />
+        {!!selected.refunds?.length && <section className="sa-ops-section"><h3>Refunds</h3>
+          {selected.refunds.map((row) => <p key={row._id} className="sa-ops-muted mt-1">{inr(row.amount)} · {readable(row.status)}</p>)}
+        </section>}
+        <div className="sa-row-actions mt-3">
+          {selected.invoice && <button type="button" className="sa-action" onClick={downloadInvoice}>Download invoice</button>}
+          {selected.paymentProof?.screenshot && <PaymentProofDownload className="sa-action" orderId={idOf(selected.order)} />}
+          {selected.cod?.proof && <PaymentProofDownload className="sa-action" orderId={idOf(selected.order)} cod />}
+        </div>
+        {invoiceError && <p role="alert" className="sa-error mt-2">{invoiceError}</p>}
+      </>)}
+    </Modal>
+  </div>;
 }

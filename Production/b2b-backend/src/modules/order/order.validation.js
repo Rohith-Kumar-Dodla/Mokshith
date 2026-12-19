@@ -7,7 +7,7 @@ const objectIdPattern = /^[0-9a-fA-F]{24}$/;
 export const createOrderSchema = Joi.object({
   body: Joi.object({
     paymentMethod: Joi.string()
-      .valid('COD', 'ONLINE', 'CREDIT', 'RAZORPAY', 'UPI', 'CARD', 'BANK_TRANSFER')
+      .valid('COD', 'ONLINE', 'CREDIT', 'RAZORPAY', 'UPI', 'CARD', 'HYBRID', 'BANK_TRANSFER')
       .required(),
     items: Joi.array().items(
       Joi.object({
@@ -31,6 +31,7 @@ export const createOrderSchema = Joi.object({
       }).optional(),
     }).optional(),
     idempotencyKey: Joi.string().pattern(/^[a-zA-Z0-9_-]+$/).max(255).optional(),
+    expectedTotalMinor: Joi.number().integer().min(0).max(Number.MAX_SAFE_INTEGER).optional(),
   }).unknown(true),
 });
 
@@ -40,6 +41,7 @@ export const updateOrderStatusSchema = Joi.object({
       .valid(...Object.values(ORDER_STATUS))
       .required(),
     note: Joi.string().trim().max(500).optional().allow(''),
+    expectedStatus: Joi.string().valid(...Object.values(ORDER_STATUS)).optional(),
   }),
   params: Joi.object({
     id: Joi.string().pattern(objectIdPattern).required(),
@@ -71,6 +73,10 @@ export const getOrdersQuerySchema = Joi.object({
     paymentCompleted: Joi.alternatives()
       .try(Joi.boolean(), Joi.string().valid('true', 'false', '1', '0'))
       .optional(),
+    receiving: Joi.boolean().optional(),
+    allocation: Joi.string().valid('assigned', 'unallocated'),
+    customerView: Joi.string().valid('all', 'active', 'delivered', 'cancelled', 'eligible'),
+    sort: Joi.string().valid('newest', 'oldest', 'amountHigh', 'amountLow'),
     deliveryStatus: Joi.string()
       .uppercase()
       .valid('PENDING', 'ASSIGNED', 'ACCEPTED', 'PICKED', 'OUT_FOR_DELIVERY', 'DELIVERED', 'COMPLETED', 'CANCELLED', 'FAILED', 'REJECTED')

@@ -1,15 +1,20 @@
 import mongoose from 'mongoose';
-import { MongoMemoryServer } from 'mongodb-memory-server';
+import { MongoMemoryReplSet, MongoMemoryServer } from 'mongodb-memory-server';
 import Redis from 'ioredis-mock';
 
 let mongoServer;
 let redisClient;
 let connecting;
 
-export const setupTestDB = async () => {
+export const setupTestDB = async ({ replicaSet = true } = {}) => {
   if (mongoose.connection.readyState === 1) return;
   connecting ??= (async () => {
-    mongoServer ??= await MongoMemoryServer.create();
+    mongoServer ??= replicaSet
+      ? await MongoMemoryReplSet.create({
+        instanceOpts: [{ launchTimeout: 30_000 }],
+        replSet: { count: 1, storageEngine: 'wiredTiger' },
+      })
+      : await MongoMemoryServer.create({ instance: { launchTimeout: 30_000 } });
     await mongoose.connect(mongoServer.getUri(), {
       maxPoolSize: 5,
       serverSelectionTimeoutMS: 5000,

@@ -1,13 +1,68 @@
-import { randomUUID } from 'node:crypto';
-import { getTransactionSupport } from '../../config/db.js';
 import mongoose from 'mongoose';
 import * as repo from './inventory.repository.js';
 import AppError from '../../errors/AppError.js';
 import Warehouse from '../warehouse/warehouse.model.js';
 import Product from '../product/product.model.js';
 import { logger } from '../../config/logger.js';
+import Inventory from './inventory.model.js';
+import Order from '../order/order.model.js';
 
 const DEFAULT_REORDER_LEVEL = 10;
+let checkedDatabase;
+let transactionCapability;
+
+export async function withInventoryTransaction(operation, session) {
+  if (session?.inTransaction()) return operation(session);
+  const db = mongoose.connection.db;
+  if (db && db !== checkedDatabase) {
+    checkedDatabase = db;
+    transactionCapability = db.admin().command({ hello: 1 }).then(topology => Boolean(topology.setName || topology.msg === 'isdbgrid'))
+      .catch(error => {
+        if (checkedDatabase === db) checkedDatabase = undefined;
+        throw error;
+      });
+  }
+  if (!db || !await transactionCapability) {
+    throw new AppError('Stock allocation is temporarily unavailable.', 503, 'INVENTORY_TRANSACTIONS_REQUIRED');
+  }
+  const transaction = await mongoose.startSession();
+  try {
+    return await transaction.withTransaction(() => operation(transaction), {
+      readConcern: { level: 'snapshot' }, writeConcern: { w: 'majority' }, maxCommitTimeMS: 5000,
+    });
+  } finally {
+    await transaction.endSession();
+  }
+}
+
+const activeHolds = (row, now) => (row.checkoutHolds ?? []).filter(hold => hold.expiresAt > now);
+const heldQuantity = (row, now) => Number(row.reservedStock || 0) + activeHolds(row, now).reduce((sum, hold) => sum + hold.quantity, 0);
+const availableQuantity = (row, now) => Math.max(0, row.stock - heldQuantity(row, now));
+const readStockRows = (productId, session) =>
+  repo.findByProduct(productId).select('+checkoutHolds').sort({ _id: 1 }).session(session ?? null);
+
+export async function getAvailableStockByProduct(productIds) {
+  const ids = [...new Set(productIds.map(String))].filter(id => mongoose.isValidObjectId(id));
+  if (!ids.length) return new Map();
+  const now = new Date(Date.now());
+  const rows = await Inventory.aggregate([
+    { $match: { productId: { $in: ids.map(id => new mongoose.Types.ObjectId(id)) } } },
+    { $project: {
+      productId: 1,
+      free: { $max: [0, { $subtract: [
+        '$stock', { $add: [
+          { $ifNull: ['$reservedStock', 0] },
+          { $sum: { $map: {
+            input: { $filter: { input: { $ifNull: ['$checkoutHolds', []] }, cond: { $gt: ['$$this.expiresAt', now] } } },
+            in: '$$this.quantity',
+          } } },
+        ] },
+      ] }] },
+    } },
+    { $group: { _id: '$productId', stock: { $sum: '$free' } } },
+  ]);
+  return new Map(rows.map(row => [String(row._id), row.stock]));
+}
 
 const syncInventoryTotalToProduct = async (productId, { session } = {}) => {
   for (let attempt = 0; attempt < (session ? 1 : 5); attempt++) {
@@ -88,7 +143,7 @@ export async function ensureProductInventory(product) {
 /**
  * Sync product.stock to the default warehouse inventory record.
  */
-export async function syncProductStockToInventory(product) {
+export async function syncProductStockToInventory(product, { session } = {}) {
   const productId = product?._id || product?.id;
   if (!productId) {
     return null;
@@ -97,14 +152,10 @@ export async function syncProductStockToInventory(product) {
   const warehouse = await getOrCreateDefaultWarehouse();
   const stock = Number(product.stock ?? 0);
 
-  let inventory = await repo.findInventory(productId, warehouse._id);
-  if (!inventory) {
-    return ensureProductInventory(product);
-  }
+  let inventory = await repo.findInventory(productId, warehouse._id).session(session ?? null);
 
-  if (inventory.stock !== stock) {
-    inventory.stock = stock;
-    await inventory.save();
+  if (!inventory || inventory.stock !== stock) {
+    inventory = await updateStock({ productId, warehouseId: warehouse._id, stock }, { session });
     logger.info('Synced product stock to inventory', { productId, stock });
   }
 
@@ -172,8 +223,7 @@ export const addStock = async ({ productId, warehouseId, stock }) => {
     return created;
   }
 
-  inventory.stock += stock;
-  const updated = await inventory.save();
+  const updated = await Inventory.findByIdAndUpdate(inventory._id, { $inc: { stock, version: 1 } }, { returnDocument: 'after' });
   await syncInventoryTotalToProduct(productId);
   return updated;
 };
@@ -194,45 +244,50 @@ export const getInventory = async (options = {}) => {
 };
 
 // 🔄 Update Stock
-export const updateStock = async ({ productId, warehouseId, stock, type = 'SET' }) => {
+export const updateStock = async ({ productId, warehouseId, stock, type = 'SET' }, { session } = {}) => {
   if (!mongoose.Types.ObjectId.isValid(productId) || !mongoose.Types.ObjectId.isValid(warehouseId)) {
     throw new AppError('Invalid product or warehouse ID', 400);
   }
   if (stock < 0) throw new AppError('Stock cannot be negative', 400);
-  let inventory = await repo.findInventory(productId, warehouseId);
+  const inventory = await repo.findInventory(productId, warehouseId).select('+checkoutHolds').session(session ?? null);
 
   if (!inventory) {
     if (type === 'SET') {
-      const created = await repo.createInventory({
+      const [created] = await Inventory.create([{
         productId,
         warehouseId,
         stock,
         reservedStock: 0,
         reorderLevel: DEFAULT_REORDER_LEVEL,
-      });
-      await syncInventoryTotalToProduct(productId);
+      }], { session });
+      await syncInventoryTotalToProduct(productId, { session });
       return created;
     }
     throw new AppError('Inventory record not found', 404);
   }
 
   const filter = { _id: inventory._id, version: inventory.version };
+  const held = heldQuantity(inventory, new Date(Date.now()));
+  if (type === 'SUBTRACT' && stock > inventory.stock) {
+    throw new AppError('Insufficient stock', 400);
+  }
   const update = type === 'ADD'
     ? { $inc: { stock, version: 1 } }
     : type === 'SUBTRACT'
       ? { $inc: { stock: -stock, version: 1 } }
       : { $set: { stock }, $inc: { version: 1 } };
-  if (type === 'SUBTRACT') filter.stock = { $gte: stock };
-  if (type === 'SET') filter.stock = { $gte: inventory.reservedStock || 0 };
-  const updated = await repo.updateOneAtomic(filter, update);
+  if ((type === 'SET' && stock < held) || (type === 'SUBTRACT' && inventory.stock - stock < held)) {
+    throw new AppError('Stock adjustment would affect an existing reservation.', 409, 'INVENTORY_STOCK_HELD');
+  }
+  const updated = await repo.updateOneAtomic(filter, update, { session });
   if (!updated) {
     if (type === 'SUBTRACT') {
-      const latest = await repo.findInventory(productId, warehouseId);
+      const latest = await repo.findInventory(productId, warehouseId).session(session ?? null);
       if (!latest || latest.stock < stock) throw new AppError('Insufficient stock', 400);
     }
     throw new AppError('Inventory changed concurrently; please retry', 409);
   }
-  await syncInventoryTotalToProduct(productId);
+  await syncInventoryTotalToProduct(productId, { session });
   return updated;
 };
 
@@ -242,7 +297,7 @@ export const checkStock = async (productId, quantity) => {
     throw new AppError('Quantity must be greater than 0', 400);
   }
 
-  const items = await repo.findByProduct(productId);
+  const items = await readStockRows(productId);
 
   // 🔒 PHASE 3 FIX: Remove dangerous auto-seeding that silently creates phantom inventory
   // In production, missing inventory records are DATA INTEGRITY ERRORS, not opportunities to fake data
@@ -256,7 +311,8 @@ export const checkStock = async (productId, quantity) => {
     throw new AppError(`Product inventory not configured. Please contact support. Product ID: ${productId}`, 404);
   }
 
-  const totalStock = items.reduce((sum, i) => sum + i.stock, 0);
+  const now = new Date(Date.now());
+  const totalStock = items.reduce((sum, row) => sum + availableQuantity(row, now), 0);
 
   if (totalStock < quantity) {
     logger.warn('Insufficient stock for product', { 
@@ -294,7 +350,7 @@ export const reduceStock = async (productId, quantity, options = {}) => {
     
     const updates = [];
     try {
-      const items = await repo.findByProduct(productId).session(session || null);
+      const items = await readStockRows(productId, session);
 
       if (items.length === 0) {
         throw new AppError(`No inventory found for product: ${productId}`, 404);
@@ -303,7 +359,8 @@ export const reduceStock = async (productId, quantity, options = {}) => {
       let remaining = quantity;
 
       // First, verify total stock is sufficient
-      const totalStock = items.reduce((sum, i) => sum + i.stock, 0);
+      const now = new Date(Date.now());
+      const totalStock = items.reduce((sum, row) => sum + availableQuantity(row, now), 0);
       if (totalStock < quantity) {
         throw new AppError(`Insufficient total stock for product: ${productId}. Available: ${totalStock}, Requested: ${quantity}`, 400);
       }
@@ -312,7 +369,7 @@ export const reduceStock = async (productId, quantity, options = {}) => {
       for (const item of items) {
         if (remaining <= 0) break;
 
-        const deductAmount = Math.min(item.stock, remaining);
+        const deductAmount = Math.min(availableQuantity(item, now), remaining);
         if (deductAmount <= 0) continue;
 
         // 🔒 Atomic Stock Deduction with optimistic locking
@@ -423,7 +480,7 @@ export const restoreStock = async (productId, quantity, options = {}) => {
   
   const updated = await mongoose.model('Inventory').findOneAndUpdate(
     { _id: firstWarehouse._id },
-    { $inc: { stock: quantity } },
+    { $inc: { stock: quantity, version: 1 } },
     { new: true, session }
   );
 
@@ -436,48 +493,6 @@ export const restoreStock = async (productId, quantity, options = {}) => {
   return true;
 };
 
-// 🔒 Inventory Reservation System - Prevents stock deduction before payment
-/**
- * Reserve inventory for pending payment (with TTL)
- * @param {string} orderId - Order ID for reservation tracking
- * @param {Array} items - Array of {productId, quantity}
- * @param {number} ttlSeconds - Reservation TTL (default: 15 minutes)
- */
-export const reserveInventory = async (orderId, items, ttlSeconds = 900) => {
-  const { redisClient } = await import('../../config/redis.js');
-  
-  try {
-    // 1. Check stock availability for all items
-    for (const item of items) {
-      await checkStock(item.productId, item.quantity);
-    }
-    
-    // 2. Create reservation records in Redis with TTL
-    const reservationKey = `inventory:reservation:${orderId}`;
-    const reservationData = {
-      orderId,
-      items,
-      createdAt: Date.now(),
-      expiresAt: Date.now() + (ttlSeconds * 1000)
-    };
-    
-    if (!await redisClient.setex(reservationKey, ttlSeconds, JSON.stringify(reservationData))) {
-      throw new AppError('Inventory reservation is temporarily unavailable', 503);
-    }
-    
-    logger.info('Inventory reserved', { orderId, items, ttlSeconds });
-    return true;
-  } catch (error) {
-    logger.error('Inventory reservation failed', { orderId, error: error.message });
-    throw error;
-  }
-};
-
-/**
- * Finalize reservation - Actually deduct stock after successful payment
- * @param {string} orderId - Order ID
- * @param {Object} options - Transaction options
- */
 async function compensateDeductions(updates) {
   try {
     for (const update of updates) {
@@ -495,82 +510,126 @@ async function compensateDeductions(updates) {
   }
 }
 
-export const finalizeReservation = async (orderId, options = {}) => {
-  const { redisClient } = await import('../../config/redis.js');
-  const lockKey = `inventory:finalize:${orderId}`;
-  const owner = randomUUID();
-  if (!await redisClient.acquireLock(lockKey, owner, 120)) {
-    throw new AppError('Inventory settlement is already in progress', 409);
+function reservationLines(items) {
+  const quantities = new Map();
+  for (const { productId, quantity } of items) {
+    if (!mongoose.isValidObjectId(productId) || !Number.isSafeInteger(quantity) || quantity < 1) {
+      throw new AppError('Reservation items must have a valid product and a positive whole quantity', 400);
+    }
+    const key = String(productId);
+    const total = (quantities.get(key) ?? 0) + quantity;
+    if (!Number.isSafeInteger(total)) throw new AppError('Reservation quantity is too large', 400);
+    quantities.set(key, total);
   }
-  const key = `inventory:reservation:${orderId}`;
-  let session = options.session;
-  let ownsTransaction = false;
-  let completed = false;
-  const updates = [];
-  try {
-    const stored = await redisClient.get(key);
-    if (!stored) throw new AppError('Reservation not found or expired', 409, 'RESERVATION_UNAVAILABLE');
-    const reservation = JSON.parse(stored);
-    if (reservation.expiresAt <= Date.now()) throw new AppError('Reservation expired, please contact support', 409, 'RESERVATION_UNAVAILABLE');
-    if (!session && getTransactionSupport()) {
-      session = await mongoose.startSession();
-      ownsTransaction = true;
-      session.startTransaction();
-    }
-    for (const item of reservation.items) {
-      await reduceStock(item.productId, item.quantity, {
-        session,
-        maxRetries: 5,
-        recordDeductions: (entries) => updates.push(...entries),
-      });
-    }
-    if (ownsTransaction) await session.commitTransaction();
-    completed = true;
-  } catch (error) {
-    if (error.hasErrorLabel?.('UnknownTransactionCommitResult')) {
-      throw new AppError('Inventory reconciliation required', 503, 'INVENTORY_COMPENSATION_FAILED');
-    }
-    if (ownsTransaction && session.inTransaction()) await session.abortTransaction();
-    if (!session) await compensateDeductions(updates);
-    throw error;
-  } finally {
-    if (ownsTransaction) await session.endSession();
-    // Hold the lock through cache consumption on success.
-    if (!completed) {
-      await redisClient.releaseLock(lockKey, owner);
-    }
-  }
-  try {
-    if ((await redisClient.del(key)) === null) {
-      throw new AppError('Inventory reconciliation required', 503, 'INVENTORY_COMPENSATION_FAILED');
-    }
-    return true;
-  } finally {
-    await redisClient.releaseLock(lockKey, owner);
-  }
-};
+  if (!quantities.size) throw new AppError('A reservation requires at least one product', 400);
+  return [...quantities].sort(([a], [b]) => a.localeCompare(b));
+}
 
-/**
- * Release reservation - Cancel reservation on payment failure/timeout
- * @param {string} orderId - Order ID
- */
-export const releaseReservation = async (orderId) => {
-  const { redisClient } = await import('../../config/redis.js');
-  
-  try {
-    const reservationKey = `inventory:reservation:${orderId}`;
-    const deleted = await redisClient.del(reservationKey);
-    
-    if (deleted) {
-      logger.info('Inventory reservation released', { orderId });
-    } else {
-      logger.debug('Reservation already expired or not found', { orderId });
+const unavailableReservation = () => new AppError(
+  'Your stock hold is unavailable or expired. Check payment status or contact support.',
+  409, 'RESERVATION_UNAVAILABLE',
+);
+
+const reservationOrder = (id, session) => Order.findById(id)
+  .select('status paymentStatus +inventoryReservation').session(session ?? null).lean();
+
+export async function reserveInventory(orderId, items, ttlSeconds = 900, { session } = {}) {
+  if (!Number.isSafeInteger(ttlSeconds) || ttlSeconds < 1) throw new AppError('Invalid reservation duration', 400);
+  const lines = reservationLines(items);
+  const signature = JSON.stringify(lines);
+
+  return withInventoryTransaction(async transaction => {
+    const order = await reservationOrder(orderId, transaction);
+    if (!order || order.status !== 'PENDING_PAYMENT' || order.paymentStatus !== 'PENDING') throw unavailableReservation();
+    const now = new Date(Date.now());
+    const existing = order.inventoryReservation;
+    if (existing) {
+      if (existing.state === 'HELD' && existing.expiresAt > now && existing.signature === signature) return true;
+      throw unavailableReservation();
     }
-    
+
+    const expiresAt = new Date(now.getTime() + ttlSeconds * 1000);
+    const allocations = [];
+    for (const [productId, quantity] of lines) {
+      const rows = await readStockRows(productId, transaction);
+      if (!rows.length) throw new AppError('Product inventory is not configured. Contact support.', 404);
+      let remaining = quantity;
+      for (const row of rows) {
+        if (!remaining) break;
+        const reserved = Math.min(availableQuantity(row, now), remaining);
+        if (!reserved) continue;
+        const checkoutHolds = [...activeHolds(row, now), { orderId: order._id, quantity: reserved, expiresAt }];
+        await Inventory.updateOne({ _id: row._id }, {
+          $set: { checkoutHolds }, $inc: { version: 1 },
+        }, { session: transaction });
+        allocations.push({ inventoryId: row._id, productId, quantity: reserved });
+        remaining -= reserved;
+      }
+      if (remaining) throw new AppError('Insufficient available stock for this order.', 409, 'INSUFFICIENT_AVAILABLE_STOCK');
+    }
+
+    await Order.updateOne({ _id: order._id }, {
+      $set: { inventoryReservation: { state: 'HELD', signature, expiresAt, allocations } },
+    }, { session: transaction, timestamps: false });
     return true;
-  } catch (error) {
-    logger.error('Failed to release reservation', { orderId, error: error.message });
-    // Non-blocking - reservation will auto-expire
-    return false;
+  }, session);
+}
+
+export async function assertActiveInventoryReservation(orderId, { session } = {}) {
+  const order = await reservationOrder(orderId, session);
+  const hold = order?.inventoryReservation;
+  if (order?.status !== 'PENDING_PAYMENT' || hold?.state !== 'HELD' || hold.expiresAt.getTime() <= Date.now()) {
+    throw new AppError(
+      'The stock hold has ended. Check payment status or contact support before trying again.',
+      409, 'CHECKOUT_RESERVATION_EXPIRED',
+    );
   }
-};
+}
+
+export async function finalizeReservation(orderId, { session: transaction } = {}) {
+  return withInventoryTransaction(async session => {
+    const order = await reservationOrder(orderId, session);
+    const hold = order?.inventoryReservation;
+    if (hold?.state === 'CONSUMED') return true;
+    const now = new Date(Date.now());
+    if (hold?.state !== 'HELD' || hold.expiresAt <= now || order.status !== 'PENDING_PAYMENT') throw unavailableReservation();
+
+    for (const allocation of hold.allocations) {
+      const result = await Inventory.updateOne({
+        _id: allocation.inventoryId,
+        stock: { $gte: allocation.quantity },
+        checkoutHolds: { $elemMatch: { orderId: order._id, quantity: allocation.quantity, expiresAt: { $gt: now } } },
+      }, {
+        $pull: { checkoutHolds: { orderId: order._id } },
+        $inc: { stock: -allocation.quantity, version: 1 },
+      }, { session });
+      if (!result.modifiedCount) throw new AppError('Stock allocation requires reconciliation.', 409, 'INVENTORY_COMPENSATION_FAILED');
+    }
+    for (const productId of new Set(hold.allocations.map(row => String(row.productId)))) {
+      await syncInventoryTotalToProduct(productId, { session });
+    }
+    await Order.updateOne({ _id: order._id }, {
+      $set: { 'inventoryReservation.state': 'CONSUMED' },
+    }, { session, timestamps: false });
+    return true;
+  }, transaction);
+}
+
+export async function releaseReservation(orderId) {
+  const current = await reservationOrder(orderId);
+  if (current?.inventoryReservation?.state !== 'HELD') return true;
+  return withInventoryTransaction(async session => {
+    const order = await reservationOrder(orderId, session);
+    const hold = order?.inventoryReservation;
+    if (hold?.state !== 'HELD') return true;
+    for (const allocation of hold.allocations) {
+      await Inventory.updateOne({ _id: allocation.inventoryId, 'checkoutHolds.orderId': order._id }, {
+        $pull: { checkoutHolds: { orderId: order._id } }, $inc: { version: 1 },
+      }, { session });
+    }
+    await Order.updateOne({ _id: order._id }, {
+      $set: { 'inventoryReservation.state': hold.expiresAt.getTime() <= Date.now() ? 'EXPIRED' : 'RELEASED' },
+    }, { session, timestamps: false });
+    return true;
+  });
+}

@@ -3,6 +3,9 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { BrowserRouter } from 'react-router-dom';
 import Login from './Login';
 import { AuthProvider } from '../../context/AuthContext';
+import authService from '../../services/authService';
+
+vi.mock('./ApplicationContact', () => ({ default: () => null }));
 
 const mockNavigate = vi.fn();
 
@@ -60,6 +63,7 @@ describe('Login Page', () => {
   });
 
   it('shows loading state during submission', async () => {
+    authService.login.mockImplementationOnce(() => new Promise(() => {}));
     renderWithRouter(<Login />);
     const mobileInput = screen.getByPlaceholderText(/10-digit mobile number/i);
     const passwordInput = screen.getByPlaceholderText(/Enter your password/i);
@@ -72,5 +76,19 @@ describe('Login Page', () => {
     await waitFor(() => {
       expect(signInButton).toBeDisabled();
     });
+  });
+
+  it('shows a credential-checked application without navigating to the dashboard', async () => {
+    authService.login.mockRejectedValueOnce({ response: { status: 403, data: {
+      error: { code: 'ACCOUNT_PENDING_APPROVAL' },
+      data: { application: { status: 'PENDING', reference: 'DD-VTEST', businessName: 'Acme Market' } },
+    } } });
+    renderWithRouter(<Login />);
+    fireEvent.change(screen.getByLabelText('Mobile Number'), { target: { value: '9876543210' } });
+    fireEvent.change(screen.getByLabelText('Password', { exact: true }), { target: { value: 'Test@935832' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Sign In', exact: true }));
+    expect(await screen.findByRole('heading', { name: 'Application status' })).toBeVisible();
+    expect(screen.getByText('DD-VTEST')).toBeVisible();
+    expect(mockNavigate).not.toHaveBeenCalled();
   });
 });

@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import SuperAdminLayout from './SuperAdminLayout';
@@ -7,6 +7,8 @@ import { mockMatchMedia } from '../../tests/utils/testHelpers';
 vi.mock('../context/AuthContext', () => ({
   useAuth: () => ({
     user: { name: 'Super Admin', email: 'superadmin@mokshith.com' },
+    role: 'super-admin',
+    isAuthenticated: true,
     logout: vi.fn(),
   }),
 }));
@@ -24,7 +26,7 @@ describe('SuperAdminLayout', () => {
     mockMatchMedia(true);
   });
 
-  it('renders only one logout button', () => {
+  it('keeps sidebar logout available and opens the profile actions on demand', () => {
     render(
       <MemoryRouter initialEntries={['/super-admin/dashboard']}>
         <Routes>
@@ -42,5 +44,14 @@ describe('SuperAdminLayout', () => {
     expect(screen.getByRole('link', { name: /^Supplier Allocation$/i })).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: /^Procurement$/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: /Payment Verifications/i })).not.toBeInTheDocument();
+    const nav = screen.getByRole('complementary', { name: 'Main navigation' });
+    expect(within(nav).getByRole('link', { name: 'Open Supplier Dashboard' })).toHaveAttribute('href', '/supplier-dashboard');
+    const profile = screen.getByRole('button', { name: 'Profile menu' });
+    fireEvent.click(profile);
+    expect(profile).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByRole('link', { name: 'Personal Settings' })).toHaveAttribute('href', '/super-admin/settings');
+    expect(screen.queryAllByRole('button', { name: /^Logout$/i })).toHaveLength(2);
+    fireEvent.keyDown(profile, { key: 'Escape' });
+    expect(screen.queryAllByRole('button', { name: /^Logout$/i })).toHaveLength(1);
   });
 });

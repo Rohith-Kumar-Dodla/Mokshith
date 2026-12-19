@@ -1,2 +1,49 @@
-import { useEffect,useState } from 'react'; import superAdminService from '../../services/superAdminService'; import { getUserFacingErrorMessage } from '../../utils/apiResponse';
-export default function Settings(){const[value,setValue]=useState('60'),[loading,setLoading]=useState(true),[saving,setSaving]=useState(false),[message,setMessage]=useState('');useEffect(()=>{superAdminService.getSupplierDashboardSettings().then(r=>setValue(String((r?.data||r)?.refreshSeconds||60))).catch(e=>setMessage(getUserFacingErrorMessage(e,'Unable to load settings.'))).finally(()=>setLoading(false));},[]);const save=async e=>{e.preventDefault();const n=Number(value);if(!Number.isInteger(n)||n<15||n>3600){setMessage('Refresh interval must be between 15 and 3600 seconds.');return;}setSaving(true);try{await superAdminService.updateSupplierDashboardSettings({refreshSeconds:n});setMessage('Settings saved.');}catch(err){setMessage(getUserFacingErrorMessage(err,'Unable to save settings.'));}finally{setSaving(false);}};return <div className="max-w-xl space-y-5"><header><h1 className="text-2xl font-bold">Supplier Dashboard Settings</h1><p className="text-sm text-gray-500">Persisted operational preferences for Super Admin.</p></header>{loading?<div role="status" className="h-32 animate-pulse rounded-xl bg-white"/>:<form onSubmit={save} className="space-y-4 rounded-xl border bg-white p-5"><label className="block text-sm font-medium">Dashboard refresh interval (seconds)<input type="number" min="15" max="3600" step="1" value={value} onChange={e=>setValue(e.target.value)} className="mt-1 min-h-[44px] w-full rounded-lg border px-3"/></label><p className="text-xs text-gray-500">Used as the supplier dashboard's persisted refresh preference.</p>{message&&<p role="status" className="text-sm">{message}</p>}<button disabled={saving} className="min-h-[44px] rounded-lg bg-blue-600 px-4 text-white">{saving?'Saving…':'Save Settings'}</button></form>}</div>}
+import { useCallback, useRef, useState } from 'react';
+import { Navigate } from 'react-router-dom';
+import { ListState, useOperationsResource } from '../../components/superadmin/OperationsView';
+import superAdminService from '../../services/superAdminService';
+import { getUserFacingErrorMessage } from '../../utils/apiResponse';
+
+export function SupplierRefreshPreferences() {
+  const [draft, setDraft] = useState(null);
+  const [saved, setSaved] = useState(null);
+  const [feedback, setFeedback] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const writing = useRef(false);
+  const load = useCallback(async () => {
+    const result = await superAdminService.getSupplierDashboardSettings();
+    return result?.data ?? result;
+  }, []);
+  const resource = useOperationsResource(load, 'Unable to load the supplier refresh preference.');
+  const value = draft ?? saved ?? resource.data?.refreshSeconds ?? '';
+
+  async function save(event) {
+    event.preventDefault();
+    if (writing.current) return;
+    writing.current = true;
+    setBusy(true);
+    setFeedback(null);
+    try {
+      const response = await superAdminService.updateSupplierDashboardSettings({ refreshSeconds: Number(value) });
+      setSaved((response?.data ?? response).refreshSeconds);
+      setDraft(null);
+      setFeedback({ text: 'Supplier dashboard preference saved.' });
+    } catch (failure) { setFeedback({ error: true, text: getUserFacingErrorMessage(failure, 'Unable to save the refresh preference.') }); }
+    finally { setBusy(false); writing.current = false; }
+  }
+
+  return <section className="sa-panel space-y-3 p-4">
+    <h2 className="font-semibold">Supplier Dashboard Preferences</h2>
+    {resource.loading || resource.error ? <ListState resource={resource} /> : <form className="sa-form" onSubmit={save}>
+      <label>Refresh interval (seconds)<input type="number" required min="15" max="3600" step="1" value={value}
+        onChange={(event) => setDraft(event.target.value)} /></label>
+      <p className="text-sm text-slate-600">Refreshes the supplier overview while its browser tab is visible.</p>
+      {feedback && <p role={feedback.error ? 'alert' : 'status'} className={feedback.error ? 'sa-error' : 'sa-success'}>{feedback.text}</p>}
+      <div className="sa-form-footer"><button className="sa-button" type="submit" disabled={busy || draft == null}>{busy ? 'Saving…' : 'Save preference'}</button></div>
+    </form>}
+  </section>;
+}
+
+export default function SupplierSettings() {
+  return <Navigate to="/super-admin/settings?tab=preferences" replace />;
+}

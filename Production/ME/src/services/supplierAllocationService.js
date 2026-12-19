@@ -10,6 +10,7 @@ export default {
   getForOrder: async (orderId) => unwrap(await api.get(`/supplier-allocations/order/${orderId}`)),
   allocate: async (payload) => unwrap(await api.post('/supplier-allocations', payload)),
   createRequests: async (customerOrderId) => unwrap(await api.post('/supplier-allocations/requests', { customerOrderId })),
-  sendWhatsApp: async (id) => unwrap(await api.post(`/supplier-orders/${id}/send-whatsapp`)),
+  sendWhatsApp: async (id, { draftOnly } = {}) => unwrap(await api.post(`/supplier-orders/${id}/send-whatsapp`, null, { params: { draftOnly } })),
   markWhatsAppOpened: async (id) => unwrap(await api.post(`/supplier-orders/${id}/whatsapp-opened`)),
+  receive: async (id, payload) => unwrap(await api.post(`/supplier-orders/${id}/receipts`, payload)),
 };

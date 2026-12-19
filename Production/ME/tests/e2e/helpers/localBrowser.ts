@@ -1,6 +1,6 @@
 import { test as base } from '@playwright/test';
 
-export const p2WebOrigin = 'http://127.0.0.1:45187';
+export const p2WebOrigin = `http://127.0.0.1:${process.env.DAILYDROPP_E2E_PORT || '45187'}`;
 export const p2ApiOrigin = 'http://127.0.0.1:45186';
 
 export const test = base.extend({

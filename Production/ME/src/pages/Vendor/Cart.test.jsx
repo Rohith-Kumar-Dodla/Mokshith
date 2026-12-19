@@ -50,7 +50,7 @@ describe('Cart page', () => {
 
     renderCart();
 
-    expect(screen.getByText('Loading cart...')).toBeInTheDocument();
+    expect(screen.getByLabelText('Loading cart')).toHaveAttribute('aria-busy', 'true');
   });
 
   it('renders empty state', () => {
@@ -70,7 +70,7 @@ describe('Cart page', () => {
     renderCart();
 
     expect(screen.getByText('Your cart is empty')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Browse Products' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Browse categories' })).toHaveAttribute('href', '/vendor/categories');
   });
 
   it('renders populated cart with totals', () => {
@@ -92,10 +92,10 @@ describe('Cart page', () => {
     renderCart();
 
     expect(screen.getByText('Basmati Rice')).toBeInTheDocument();
-    expect(screen.getByText('Order Summary')).toBeInTheDocument();
-    expect(screen.getAllByText('₹2700.00').length).toBeGreaterThan(0);
-    expect(screen.getByText('Grand Total').closest('div')?.textContent).toContain('₹3186.00');
-    expect(screen.getByText('Bulk Discount').closest('div')?.textContent).toContain('-₹300.00');
+    expect(screen.getByRole('heading', { name: 'Order summary' })).toBeInTheDocument();
+    expect(screen.getByText('Subtotal', { exact: true }).closest('div')).toHaveTextContent('₹2,700.00');
+    expect(screen.getByText('Estimated total').closest('div')).toHaveTextContent('₹3,186.00');
+    expect(screen.getByText('Bulk savings').closest('div')).toHaveTextContent('−₹300.00');
     expect(screen.getByRole('button', { name: /Decrease Basmati Rice quantity/i })).toBeInTheDocument();
   });
 
@@ -117,14 +117,14 @@ describe('Cart page', () => {
     const user = userEvent.setup();
     renderCart();
 
-    await user.click(screen.getByTitle('Remove from Cart'));
+    await user.click(screen.getByRole('button', { name: 'Remove Basmati Rice' }));
 
     await waitFor(() => {
       expect(removeFromCart).toHaveBeenCalledWith('prod-1');
     });
   });
 
-  it('renders error state when cart fails to load', () => {
+  it('renders error state when cart fails to load', async () => {
     const loadCart = vi.fn();
     useCart.mockReturnValue({
       loading: false,
@@ -141,8 +141,8 @@ describe('Cart page', () => {
 
     renderCart();
 
-    expect(screen.getByText('Failed to load cart')).toBeInTheDocument();
-    expect(screen.getByText('Unauthorized')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Try Again' })).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent('Unauthorized');
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(loadCart).toHaveBeenCalledOnce();
   });
 });

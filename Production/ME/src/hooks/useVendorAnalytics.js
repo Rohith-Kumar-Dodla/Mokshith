@@ -16,6 +16,8 @@ export function useVendorAnalytics() {
     analytics,
     loading: ordersLoading || creditLoading,
     error: ordersError || creditError,
+    ordersError,
+    ordersLoading,
     orders,
   };
 }

@@ -71,6 +71,7 @@ export async function deleteFromCloudinary(publicId) {
 
 export const cloudinaryService = {
   isEnabled: isCloudinaryEnabled,
+  probe: () => cloudinary.api.ping({ timeout: 2200 }),
   upload: uploadToCloudinary,
   delete: deleteFromCloudinary,
 };

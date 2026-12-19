@@ -8,7 +8,7 @@ export const createOrder = async (data, options = {}) => {
 export const findOrders = (filter, options = {}) => {
   let query = Order.find(filter)
     .populate('userId', 'name email mobile companyName businessName')
-    .populate('items.productId', 'name price images category')
+    .populate('items.productId', 'name price image imageUrl images category')
     .populate({
       path: 'shipmentId',
       populate: { path: 'deliveryPartnerId', select: 'name email mobile' },
@@ -27,7 +27,7 @@ export const countOrders = (filter) => Order.countDocuments(filter);
 export const findById = (id) => 
   Order.findById(id)
     .populate('userId', 'name email mobile role')
-    .populate('items.productId', 'name price images category stock')
+    .populate('items.productId', 'name price image imageUrl images category stock')
     .populate({
       path: 'shipmentId',
       populate: { path: 'deliveryPartnerId', select: 'name email mobile' },

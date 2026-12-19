@@ -7,6 +7,7 @@ import { mockMatchMedia } from '../../tests/utils/testHelpers';
 vi.mock('../context/AuthContext', () => ({
   useAuth: () => ({ user: { name: 'Super Admin', email: 'superadmin@mokshith.com' }, logout: vi.fn() }),
 }));
+vi.mock('../hooks/useNotifications', () => ({ default: () => ({ unreadCount: 2 }) }));
 
 describe('SupplierDashboardLayout', () => {
   beforeEach(() => mockMatchMedia(true));
@@ -25,10 +26,14 @@ describe('SupplierDashboardLayout', () => {
   it('renders the dedicated navigation and nested content', () => {
     renderLayout();
     expect(screen.getByText('Supplier dashboard content')).toBeInTheDocument();
-    for (const label of ['Dashboard', 'Suppliers', 'Categories', 'Products', 'Settings']) {
+    for (const label of ['Dashboard', 'Suppliers', 'Categories', 'Products', 'Procurement Requests', 'Warehouse Receiving', 'Supplier Payments', 'Open Super Admin Dashboard']) {
       expect(screen.getByRole('link', { name: label })).toBeInTheDocument();
     }
+    expect(screen.queryByRole('link', { name: 'Settings' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Logout' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Notifications, 2 unread' })).toHaveAttribute('href', '/super-admin/notifications');
+    fireEvent.click(screen.getByRole('button', { name: 'Profile menu' }));
+    expect(screen.getByRole('link', { name: 'Settings' })).toHaveAttribute('href', '/supplier-dashboard/settings');
   });
 
   it('supports the existing mobile menu behavior', () => {

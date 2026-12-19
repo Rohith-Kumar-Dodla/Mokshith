@@ -1,207 +1,121 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { getUserFacingErrorMessage } from '../../utils/apiResponse';
-import { FiCheck, FiX, FiRefreshCw } from 'react-icons/fi';
-import PageHeader from '../../components/superadmin/PageHeader';
-import DataTable from '../../components/superadmin/DataTable';
-import StatusBadge from '../../components/superadmin/StatusBadge';
-import SearchBar from '../../components/superadmin/SearchBar';
-import FilterDropdown from '../../components/superadmin/FilterDropdown';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import Modal from '../../components/superadmin/Modal';
+import { ManagementView, RecordDetails, contactColumn, formatDate, readable, statusColumn } from '../../components/superadmin/ManagementView';
 import adminApprovalService from '../../services/adminApprovalService';
+import { formatShippingAddress } from '../../utils/orderMapper';
+import { formatVendorAddressFull } from '../../utils/vendorAddress';
+import { getUserFacingErrorMessage } from '../../utils/apiResponse';
 
-const formatDate = (value) => {
-  if (!value) return '—';
-  return new Date(value).toLocaleDateString('en-IN', {
-    day: '2-digit',
-    month: 'short',
-    year: 'numeric',
-  });
-};
+const defaultRoles = ['VENDOR', 'ADMIN', 'DELIVERY_PARTNER'];
+const roleOf = (role) => role === 'B2B_CUSTOMER' ? 'VENDOR' : role;
+const isVendor = (user) => roleOf(user.role) === 'VENDOR';
 
-const formatRole = (role) => {
-  const labels = {
-    ADMIN: 'Admin',
-    B2B_CUSTOMER: 'Vendor',
-    DELIVERY_PARTNER: 'Delivery Partner',
-    VENDOR: 'Vendor',
-  };
-  return labels[role] || role || '—';
-};
-
-const ROLE_FILTER_OPTIONS = [
-  { label: 'All Roles', value: 'all' },
-  { label: 'Admin', value: 'ADMIN' },
-  { label: 'Vendor', value: 'VENDOR' },
-  { label: 'Delivery Partner', value: 'DELIVERY_PARTNER' },
-];
-
-const matchesVendorRole = (role) => role === 'VENDOR' || role === 'B2B_CUSTOMER';
-
-const AdminApprovals = () => {
+export default function AdminApprovals({ initialRole, initialSearch = '' }) {
   const [users, setUsers] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [actionId, setActionId] = useState(null);
-  const [searchTerm, setSearchTerm] = useState('');
-  const [roleFilter, setRoleFilter] = useState('all');
+  const [formError, setFormError] = useState('');
+  const [success, setSuccess] = useState('');
+  const [request, setRequest] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const inFlight = useRef(false);
+  const [search, setSearch] = useState(initialSearch);
+  const [role, setRole] = useState(roleOf(initialRole) || 'all');
+  const [rejectionReason, setRejectionReason] = useState('');
 
-  const loadPendingUsers = useCallback(async () => {
+  const load = useCallback(async () => {
     setLoading(true);
     setError('');
-
     try {
       const response = await adminApprovalService.getPending();
-      const payload = response.data ?? response;
+      const payload = response?.data ?? response;
       setUsers(Array.isArray(payload) ? payload : []);
     } catch (err) {
-      setError(getUserFacingErrorMessage(err, 'Failed to load pending registrations'));
+      setError(getUserFacingErrorMessage(err, 'Unable to load pending registrations.'));
       setUsers([]);
     } finally {
       setLoading(false);
     }
   }, []);
 
-  useEffect(() => {
-    loadPendingUsers();
-  }, [loadPendingUsers]);
+  useEffect(() => { load(); }, [load]);
 
-  const handleApprove = async (user) => {
-    if (!window.confirm(`Approve ${user.name}? They will be able to log in immediately.`)) {
+  async function decide(decision) {
+    if (inFlight.current || !request) return;
+    const approve = decision === 'approve';
+    if (!approve && request.role === 'VENDOR' && rejectionReason.trim().length < 3) {
+      setFormError('Enter a customer-facing rejection reason.');
       return;
     }
-
-    setActionId(user.id);
+    const confirmed = window.confirm(approve
+      ? `Approve ${request.name}? They will be able to sign in.`
+      : `Reject ${request.name}? They will be unable to sign in.`);
+    if (!confirmed) return;
+    inFlight.current = true;
+    setBusy(true);
+    setFormError('');
+    setSuccess('');
     try {
-      await adminApprovalService.approve(user.id);
-      await loadPendingUsers();
+      if (approve) await adminApprovalService.approve(request.id || request._id);
+      else await adminApprovalService.reject(request.id || request._id, rejectionReason.trim());
+      setRequest(null);
+      setSuccess(approve ? 'Request approved.' : 'Request rejected.');
+      await load();
     } catch (err) {
-      setError(getUserFacingErrorMessage(err, 'Failed to approve user'));
+      setFormError(getUserFacingErrorMessage(err, approve ? 'Unable to approve request.' : 'Unable to reject request.'));
     } finally {
-      setActionId(null);
+      inFlight.current = false;
+      setBusy(false);
     }
-  };
+  }
 
-  const handleReject = async (user) => {
-    if (!window.confirm(`Reject ${user.name}? They will not be able to log in.`)) {
-      return;
-    }
-
-    setActionId(user.id);
-    try {
-      await adminApprovalService.reject(user.id);
-      await loadPendingUsers();
-    } catch (err) {
-      setError(getUserFacingErrorMessage(err, 'Failed to reject user'));
-    } finally {
-      setActionId(null);
-    }
-  };
-
-  const filteredUsers = useMemo(() => users.filter((user) => {
-    const role = String(user.role || '').toUpperCase();
-    const matchesRole = roleFilter === 'all'
-      || (roleFilter === 'VENDOR' ? matchesVendorRole(role) : role === roleFilter);
-    const haystack = `${user.name || ''} ${user.email || ''} ${user.mobile || ''}`.toLowerCase();
-    const matchesSearch = !searchTerm || haystack.includes(searchTerm.toLowerCase());
-    return matchesRole && matchesSearch;
-  }), [users, roleFilter, searchTerm]);
-
+  const roles = [...new Set([...defaultRoles, ...users.map((user) => roleOf(user.role)), role])].filter((value) => value && value !== 'all');
+  const needle = search.trim().toLowerCase();
+  const rows = users.filter((user) => (
+    (role === 'all' || roleOf(user.role) === role)
+    && [user.name, user.businessName, user.email, user.mobile, user.applicationReference, user.id, user._id].some((value) => String(value || '').toLowerCase().includes(needle))
+  )).sort((a, b) => Number(isVendor(b)) - Number(isVendor(a)));
   const columns = [
-    { key: 'name', label: 'Name' },
-    { key: 'email', label: 'Email' },
-    { key: 'mobile', label: 'Mobile' },
-    {
-      key: 'role',
-      label: 'Role',
-      render: (value) => formatRole(value),
-    },
-    {
-      key: 'createdAt',
-      label: 'Registered Date',
-      render: (value) => formatDate(value),
-    },
-    {
-      key: 'status',
-      label: 'Status',
-      render: (value) => <StatusBadge status={String(value || 'PENDING').toLowerCase()} />,
-    },
-    {
-      key: 'actions',
-      label: 'Actions',
-      render: (_, row) => (
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => handleApprove(row)}
-            disabled={actionId === row.id}
-            className="inline-flex items-center gap-1 px-3 py-1.5 text-sm font-medium text-white bg-green-600 rounded-lg hover:bg-green-700 disabled:opacity-50 min-h-[44px]"
-          >
-            <FiCheck size={14} />
-            Approve
-          </button>
-          <button
-            type="button"
-            onClick={() => handleReject(row)}
-            disabled={actionId === row.id}
-            className="inline-flex items-center gap-1 px-3 py-1.5 text-sm font-medium text-white bg-red-600 rounded-lg hover:bg-red-700 disabled:opacity-50 min-h-[44px]"
-          >
-            <FiX size={14} />
-            Reject
-          </button>
-        </div>
-      ),
-    },
+    { key: 'name', label: 'Applicant / Business', render: (name, row) => <span className="sa-contact"><span>{row.businessName || name || '—'}</span>
+      {row.businessName && row.businessName !== name && <small>{name}</small>}</span> },
+    { key: 'role', label: 'Requested Role', render: (value) => readable(roleOf(value)) },
+    contactColumn,
+    { key: 'createdAt', label: 'Submitted Date', render: formatDate },
+    { ...statusColumn, label: 'Status', render: (value) => statusColumn.render(value || 'PENDING') },
+    { key: 'actions', label: 'Actions', render: (_, row) => <button type="button" className="sa-action" onClick={() => {
+      setRequest(row);
+      setFormError('');
+      setRejectionReason('');
+    }}>Review Request<span className="sr-only"> for {row.name}</span></button> },
   ];
 
   return (
-    <div className="space-y-6 sm:space-y-8">
-      <PageHeader
-        title="User Approvals"
-        subtitle="Review and approve new Admin, Vendor, and Delivery Partner registrations."
-        actions={
-          <button
-            type="button"
-            onClick={loadPendingUsers}
-            disabled={loading}
-            className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-200 rounded-lg hover:bg-gray-50 disabled:opacity-50 min-h-[44px]"
-          >
-            <FiRefreshCw size={16} className={loading ? 'animate-spin' : ''} />
-            Refresh
-          </button>
-        }
-      />
-
-      {error && (
-        <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
-          {error}
-        </div>
-      )}
-
-      <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-4 sm:p-6">
-        <div className="flex flex-col sm:flex-row gap-3 sm:gap-4">
-          <div className="flex-1">
-            <SearchBar placeholder="Search pending users..." value={searchTerm} onSearch={setSearchTerm} />
+    <>
+      <ManagementView title="User Approvals" description="Review pending registrations and verify applicant information."
+        search={search} onSearch={setSearch} searchLabel="Search pending requests" filter={role} onFilter={setRole}
+        filterLabel="Role" options={roles} data={rows} columns={columns} loading={loading} error={error}
+        success={success} onRefresh={load} empty={users.length ? 'No requests match your search or filters.' : 'No pending approval requests.'} />
+      <Modal variant="management" isOpen={Boolean(request)} onClose={() => { if (!inFlight.current) setRequest(null); }} title="Review Request">
+        {request && <>
+          {formError && <p role="alert" className="sa-error mb-3">{formError}</p>}
+          <RecordDetails fields={[
+            ['Applicant', request.name], ['Business', request.businessName], ['Requested role', readable(roleOf(request.role))],
+            ['Email', request.email], ['Phone', request.mobile], ['Submitted', formatDate(request.createdAt)],
+            ['Status', readable(request.status || 'PENDING')], ['Application reference', request.applicationReference || request.id || request._id],
+            ...(request.vendorAddress?.line1 ? [['Registered business address', formatVendorAddressFull(request.vendorAddress)]] : []),
+            ...(request.gstNumber ? [['GSTIN', request.gstNumber]] : []),
+            ...((request.addresses || []).map((address, index) => [`Address ${index + 1}`, formatShippingAddress(address)])),
+          ]} />
+          {request.role === 'VENDOR' && <label className="sa-query mt-4">
+            Customer-facing rejection reason
+            <textarea className="sa-input" rows={3} maxLength={500} value={rejectionReason} onChange={event => setRejectionReason(event.target.value)} />
+          </label>}
+          <div className="sa-form-footer mt-4">
+            <button type="button" className="sa-action" disabled={busy} onClick={() => decide('reject')}>Reject</button>
+            <button type="button" className="sa-button" disabled={busy} onClick={() => decide('approve')}>Approve</button>
           </div>
-          <FilterDropdown
-            options={ROLE_FILTER_OPTIONS}
-            selected={roleFilter}
-            onSelect={setRoleFilter}
-            label="Filter"
-            onClear={() => setRoleFilter('all')}
-          />
-        </div>
-      </div>
-
-      <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-4 sm:p-6">
-        {loading ? (
-          <p className="text-sm text-gray-500">Loading pending registrations...</p>
-        ) : filteredUsers.length === 0 ? (
-          <p className="text-sm text-gray-500">No pending registration requests.</p>
-        ) : (
-          <DataTable columns={columns} data={filteredUsers} />
-        )}
-      </div>
-    </div>
+        </>}
+      </Modal>
+    </>
   );
-};
-
-export default AdminApprovals;
+}

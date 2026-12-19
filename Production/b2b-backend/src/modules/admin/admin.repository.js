@@ -7,9 +7,9 @@ export const findAllUsers = async () => {
 };
 
 export const updateUserStatus = async (userId, status) => {
-  return User.findByIdAndUpdate(
-    userId,
+  return User.findOneAndUpdate(
+    { _id: userId, role: { $ne: 'SUPER_ADMIN' }, isDeleted: { $ne: true } },
     { status },
-    { new: true }
+    { new: true, runValidators: true }
   );
 };

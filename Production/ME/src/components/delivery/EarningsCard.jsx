@@ -5,7 +5,7 @@ const EarningsCard = ({ title, amount, change, icon, period }) => {
   const isPositive = change >= 0;
 
   return (
-    <div className="bg-white rounded-xl border border-gray-200 p-4 sm:p-6 hover:shadow-lg transition-shadow">
+    <div className="op-panel p-4 sm:p-6 hover:shadow-lg transition-shadow">
       <div className="flex items-start justify-between mb-3 sm:mb-4">
         <div className="p-2 sm:p-3 bg-blue-50 rounded-lg text-blue-600">
           {icon}

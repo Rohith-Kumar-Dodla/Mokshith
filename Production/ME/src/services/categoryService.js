@@ -17,8 +17,8 @@ function buildCategoryFormData(data, imageFile) {
 }
 
 const categoryService = {
-  getCategories: async ({ bustCache = false } = {}) => {
-    const response = await api.get('/categories', {
+  getCategories: async ({ bustCache = false, staffCatalog = false } = {}) => {
+    const response = await api.get(staffCatalog ? '/categories/manage' : '/categories', {
       params: bustCache ? { _refresh: Date.now() } : undefined,
     });
     return response.data;

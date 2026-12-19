@@ -9,7 +9,7 @@ export function useProductDetails(productId) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
-  const fetchProductDetails = useCallback(async () => {
+  const fetchProductDetails = useCallback(async (signal) => {
     if (!productId) {
       setProduct(null);
       setRelatedProducts([]);
@@ -22,6 +22,7 @@ export function useProductDetails(productId) {
 
     try {
       const response = await productService.getProductById(productId);
+      if (signal?.aborted) return;
       const mappedProduct = mapBackendProduct(unwrapApiData(response));
 
       if (!mappedProduct) {
@@ -29,6 +30,8 @@ export function useProductDetails(productId) {
       }
 
       setProduct(mappedProduct);
+      setRelatedProducts([]);
+      setLoading(false);
 
       if (mappedProduct.categoryId) {
         const relatedResponse = await productService.getAllProducts(
@@ -36,10 +39,11 @@ export function useProductDetails(productId) {
             categoryId: mappedProduct.categoryId,
             limit: 8,
           },
-          { bustCache: true }
-        );
+          { bustCache: true, signal }
+        ).catch(() => null);
+        if (signal?.aborted) return;
         const relatedPayload = unwrapApiData(relatedResponse);
-        const mappedRelated = mapBackendProducts(relatedPayload?.products ?? relatedPayload).filter(
+        const mappedRelated = mapBackendProducts(relatedPayload?.products ?? relatedPayload ?? []).filter(
           (item) => item.id !== mappedProduct.id
         );
         setRelatedProducts(mappedRelated.slice(0, 4));
@@ -47,16 +51,19 @@ export function useProductDetails(productId) {
         setRelatedProducts([]);
       }
     } catch (fetchError) {
+      if (signal?.aborted) return;
       setProduct(null);
       setRelatedProducts([]);
       setError(getUserFacingErrorMessage(fetchError, 'Failed to load product'));
     } finally {
-      setLoading(false);
+      if (!signal?.aborted) setLoading(false);
     }
   }, [productId]);
 
   useEffect(() => {
-    fetchProductDetails();
+    const controller = new AbortController();
+    fetchProductDetails(controller.signal);
+    return () => controller.abort();
   }, [fetchProductDetails]);
 
   return {
@@ -64,7 +71,7 @@ export function useProductDetails(productId) {
     relatedProducts,
     loading,
     error,
-    refetch: fetchProductDetails,
+    refetch: () => fetchProductDetails(),
   };
 }
 

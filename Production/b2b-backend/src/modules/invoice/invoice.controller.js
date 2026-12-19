@@ -3,6 +3,7 @@ import * as service from './invoice.service.js';
 import Order from '../order/order.model.js';
 import AppError from '../../errors/AppError.js';
 import { successResponse } from '../../utils/responseHandler.js';
+import { withOrderReference } from '../../utils/orderReference.js';
 
 /**
  * Owner-or-admin gate for invoice routes keyed by orderId.
@@ -36,10 +37,13 @@ export const getInvoiceByOrderId = asyncHandler(async (req, res) => {
   const order = await assertOrderInvoiceAccess(req.params.orderId, req.user);
   const invoice = await service.getInvoiceByOrderId(req.params.orderId);
   if (!invoice) throw new AppError('Invoice not found', 404);
-  successResponse(res, { ...invoice.toObject(), paymentStatus: order.paymentStatus ?? null }, 'Invoice fetched');
+  successResponse(res, { ...invoice.toObject(), orderNumber: withOrderReference(order).orderNumber, paymentStatus: order.paymentStatus ?? null }, 'Invoice fetched');
 });
 
 export const getInvoices = asyncHandler(async (req, res) => {
   const invoices = await service.getInvoicesForUser(req.user.id);
-  successResponse(res, invoices || []);
+  successResponse(res, (invoices || []).map(invoice => {
+    const record = invoice.toObject();
+    return { ...record, orderId: withOrderReference(record.orderId) };
+  }));
 });

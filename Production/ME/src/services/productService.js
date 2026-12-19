@@ -21,8 +21,9 @@ function buildProductFormData(data, imageFile) {
 }
 
 const productService = {
-  getAllProducts: async (params = {}, { bustCache = false } = {}) => {
+  getAllProducts: async (params = {}, { bustCache = false, signal } = {}) => {
     const response = await api.get('/products', {
+      ...(signal ? { signal } : {}),
       params: {
         ...params,
         ...(bustCache ? { _refresh: Date.now() } : {}),

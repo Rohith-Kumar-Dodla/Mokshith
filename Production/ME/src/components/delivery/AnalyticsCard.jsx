@@ -27,7 +27,7 @@ const AnalyticsCard = ({ title, value, icon, trend, color = 'blue' }) => {
   const colors = colorClasses[color] || colorClasses.blue;
 
   return (
-    <div className="bg-white rounded-xl border border-gray-200 p-6">
+    <div className="op-panel p-6">
       <div className="flex items-center gap-4 mb-4">
         <div className={`p-3 rounded-lg ${colors.iconBg} text-white`}>
           {icon}

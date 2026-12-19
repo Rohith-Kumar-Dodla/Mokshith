@@ -20,6 +20,9 @@ import { hashPassword } from '../../src/utils/hashPassword.js';
 import { ROLES } from '../../src/constants/roles.js';
 import { USER_STATUS } from '../../src/constants/userStatus.js';
 import { redisClient } from '../../src/config/redis.js';
+import { generateAccessToken } from '../../src/modules/auth/auth.token.js';
+import PasswordResetToken from '../../src/models/PasswordResetToken.model.js';
+import { createHash } from 'node:crypto';
 
 const request = supertest(app);
 
@@ -53,6 +56,7 @@ describe('Authentication Module - Comprehensive Tests', () => {
       expect(response.body.data.user.email).toBe(userData.email);
       expect(response.body.data.user.password).toBeUndefined();
       expect(response.body.data.user.status).toBe(USER_STATUS.PENDING);
+      expect(response.body.data.application).toMatchObject({ status: 'PENDING', reference: expect.stringMatching(/^DD-V/) });
     });
 
     it('should hash password before storing', async () => {
@@ -96,7 +100,7 @@ describe('Authentication Module - Comprehensive Tests', () => {
         .expect(400);
 
       expect(response.body.success).toBe(false);
-      expect(response.body.message).toContain('already registered');
+      expect(response.body.error.code).toBe('APPLICATION_NOT_SUBMITTED');
     });
 
     it('should reject duplicate mobile number', async () => {
@@ -114,7 +118,7 @@ describe('Authentication Module - Comprehensive Tests', () => {
         .send(generateTestRegisterPayload({ mobile, email: 'user2@test.com' }))
         .expect(400);
 
-      expect(response.body.message).toContain('already registered');
+      expect(response.body.error.code).toBe('APPLICATION_NOT_SUBMITTED');
     });
 
     it('should validate email format', async () => {
@@ -154,6 +158,77 @@ describe('Authentication Module - Comprehensive Tests', () => {
         .expect(400);
 
       expect(response.body.success).toBe(false);
+    });
+
+    it('rejects public approval, permission and territory fields', async () => {
+      for (const field of [{ status: 'ACTIVE' }, { permissions: ['USERS_DELETE'] }, { territory: 'test' }]) {
+        await request.post('/api/v1/auth/register').send({ ...generateTestRegisterPayload(), ...field }).expect(400);
+      }
+    });
+
+    it('restricts Vendor approval to Super Admin and invalidates earlier sessions after suspension and reactivation', async () => {
+      const applicant = generateTestRegisterPayload();
+      const created = (await request.post('/api/v1/auth/register').send(applicant).expect(201)).body.data;
+      const id = created.user._id;
+      const admin = authenticatedHeaders(await seedActiveUser({ role: ROLES.ADMIN }));
+      const superAdmin = authenticatedHeaders(await seedActiveUser({ role: ROLES.SUPER_ADMIN }));
+      const login = (password = applicant.password) => request.post('/api/v1/auth/login').send({ identifier: applicant.email, password });
+      await login('IncorrectPass123!').expect(401);
+      const pending = (await login().expect(403)).body;
+      expect(pending.data.application).toMatchObject({ status: 'PENDING', reference: created.application.reference });
+      expect(pending.data.accessToken).toBeUndefined();
+      const pendingToken = generateAccessToken(await User.findById(id));
+      await request.post('/api/v1/orders').set('Authorization', 'Bearer ' + pendingToken).send({}).expect(403);
+      const queue = (await request.get('/api/v1/admin-approvals/pending').set(superAdmin).expect(200)).body.data;
+      expect(queue).toEqual(expect.arrayContaining([expect.objectContaining({ id, vendorAddress: expect.objectContaining({ city: applicant.address.city }) })]));
+      await request.post('/api/v1/admin/approve/' + id).set(admin).expect(403);
+      await request.patch('/api/v1/admin-approvals/' + id + '/approve').set(superAdmin).expect(200);
+      const session = (await login().expect(200)).body.data;
+      const buyerHeaders = authenticatedHeaders(session);
+      await request.put('/api/v1/users/me').set(buyerHeaders).send({ email: 'other-address@example.com' }).expect(403);
+      const orderPath = '/api/v1/orders';
+      await request.get(orderPath).set('Authorization', 'Bearer ' + session.accessToken).expect(200);
+      await request.patch('/api/v1/admin/users/' + id).set(admin).send({ status: 'SUSPENDED' }).expect(403);
+      await request.patch('/api/v1/admin/users/' + id).set(superAdmin).send({ status: 'SUSPENDED' }).expect(200);
+      await request.get(orderPath).set('Authorization', 'Bearer ' + session.accessToken).expect(401);
+      await request.patch('/api/v1/admin/users/' + id).set(superAdmin).send({ status: 'ACTIVE' }).expect(200);
+      await request.post('/api/v1/auth/refresh-token').send({ refreshToken: session.refreshToken }).expect(401);
+      await login().expect(200);
+    });
+
+    it('shows the stored rejection reason after password verification and issues no purchasing session', async () => {
+      const applicant = generateTestRegisterPayload();
+      const created = (await request.post('/api/v1/auth/register').send(applicant).expect(201)).body.data;
+      const superAdmin = authenticatedHeaders(await seedActiveUser({ role: ROLES.SUPER_ADMIN }));
+      const endpoint = '/api/v1/admin-approvals/' + created.user._id + '/reject';
+      await request.patch(endpoint).set(superAdmin).send({}).expect(400);
+      await request.patch(endpoint).set(superAdmin).send({ rejectionReason: 'Please contact support to confirm your business address.' }).expect(200);
+      const response = await request.post('/api/v1/auth/login').send({ mobile: applicant.mobile, password: applicant.password }).expect(403);
+      expect(response.body.data.application).toMatchObject({ status: 'REJECTED', reason: 'Please contact support to confirm your business address.' });
+      expect(response.body.data.refreshToken).toBeUndefined();
+    });
+
+    it('returns the same recovery result for existing and unknown accounts while email is unavailable', async () => {
+      const existing = await seedActiveUser({ role: ROLES.VENDOR });
+      const responseFor = async identifier => (await request.post('/api/v1/auth/forgot-password').send({ identifier }).expect(503)).body;
+      const known = await responseFor(existing.user.email);
+      const unknown = await responseFor('unknown-account@example.com');
+      expect(known.error.code).toBe('RECOVERY_UNAVAILABLE');
+      expect(unknown.message).toBe(known.message);
+      expect(known.data).toBeNull();
+      expect(await PasswordResetToken.countDocuments({ userId: existing.user._id })).toBe(0);
+    });
+
+    it('rejects expired recovery tokens and consumes a valid token only once', async () => {
+      const existing = await seedActiveUser({ role: ROLES.VENDOR });
+      const expired = 'a'.repeat(64);
+      const available = 'b'.repeat(64);
+      await PasswordResetToken.create([{ userId: existing.user._id, tokenHash: createHash('sha256').update(expired).digest('hex'), expiresAt: new Date(Date.now() - 1000) },
+        { userId: existing.user._id, tokenHash: createHash('sha256').update(available).digest('hex'), expiresAt: new Date(Date.now() + 60000) }]);
+      const reset = token => request.post('/api/v1/auth/reset-password').send({ token, newPassword: 'LocalChange@5984131' });
+      await reset(expired).expect(400);
+      await reset(available).expect(200);
+      await reset(available).expect(400);
     });
 
     it('should check password against breach database', async () => {

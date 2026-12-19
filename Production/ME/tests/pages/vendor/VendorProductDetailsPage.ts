@@ -9,7 +9,7 @@ export default class VendorProductDetailsPage {
 
   private detailsCard(): Locator {
     // Scope to the main product-details card (the only card containing the product <h1>).
-    return this.page.locator('div.bg-white').filter({ has: this.page.locator('h1') }).first();
+    return this.page.locator('.vc-buy');
   }
 
   async goto(productId: string) {
@@ -52,7 +52,7 @@ export default class VendorProductDetailsPage {
   }
 
   heroImage(): Locator {
-    return this.detailsCard().locator('.aspect-square img, img.img-responsive, img').first();
+    return this.page.getByRole('region', { name: 'Product images' }).locator('.vc-gallery-main img');
   }
 
   async setQuantity(value: number) {
@@ -71,11 +71,4 @@ export default class VendorProductDetailsPage {
     await expect(this.page.getByRole('heading', { name: 'Product not found' })).toBeVisible();
   }
 
-  async switchTab(name: string) {
-    const tabsNav = this.page.locator('nav').filter({
-      has: this.page.locator('button', { hasText: /Description|Specifications|Reviews/i }),
-    }).first();
-
-    await tabsNav.locator('button', { hasText: new RegExp(`^${name}$`, 'i') }).click();
-  }
 }

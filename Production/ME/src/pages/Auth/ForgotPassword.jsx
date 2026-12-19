@@ -1,104 +1,48 @@
-import { useState } from 'react';
-import { getUserFacingErrorMessage } from '../../utils/apiResponse';
+﻿import { useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import Navbar from '../../components/Navbar';
-import Card from '../../components/Card';
-import Button from '../../components/Button';
+import AccountFrame from './AccountFrame';
+import ApplicationContact from './ApplicationContact';
 import authService from '../../services/authService';
-import { FaEnvelope, FaArrowLeft } from 'react-icons/fa';
+import { getUserFacingErrorMessage } from '../../utils/apiResponse';
 
-const ForgotPassword = () => {
+export default function ForgotPassword() {
   const [identifier, setIdentifier] = useState('');
-  const [loading, setLoading] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [submitted, setSubmitted] = useState(false);
   const [error, setError] = useState('');
-  const [success, setSuccess] = useState('');
-  const [devResetUrl, setDevResetUrl] = useState('');
+  const inFlight = useRef(false);
 
-  const handleSubmit = async (event) => {
+  async function submit(event) {
     event.preventDefault();
+    if (inFlight.current) return;
+    if (!identifier.trim()) { setError('Enter your registered email or mobile number.'); return; }
+    inFlight.current = true;
+    setSending(true);
     setError('');
-    setSuccess('');
-    setDevResetUrl('');
-    setLoading(true);
-
     try {
-      const response = await authService.forgotPassword(identifier.trim());
-      const payload = response?.data ?? response;
-      setSuccess(payload?.message || 'If an account exists, a reset link has been sent.');
-      if (payload?.resetUrl) {
-        setDevResetUrl(payload.resetUrl);
-      }
-    } catch (err) {
-      setError(getUserFacingErrorMessage(err, 'Failed to send reset link'));
-    } finally {
-      setLoading(false);
-    }
-  };
+      await authService.forgotPassword(identifier.trim());
+      setSubmitted(true);
+    } catch (failure) {
+      const unavailable = failure?.response?.data?.error?.code === 'RECOVERY_UNAVAILABLE';
+      setError(unavailable ? 'Password recovery by email is currently unavailable. Contact support for help.'
+        : getUserFacingErrorMessage(failure, 'Unable to send a password reset link.'));
+    } finally { setSending(false); inFlight.current = false; }
+  }
 
-  return (
-    <div className="min-h-screen bg-background">
-      <Navbar />
-      <div className="pt-24 sm:pt-32 pb-16 sm:pb-20 px-4 sm:px-6 lg:px-8">
-        <div className="max-w-md mx-auto">
-          <Card>
-            <div className="text-center mb-6 sm:mb-8">
-              <h1 className="text-2xl sm:text-3xl font-bold text-primary mb-2">Forgot Password</h1>
-              <p className="text-sm sm:text-base text-gray-600">
-                Enter your email or mobile number to receive a reset link
-              </p>
-            </div>
-
-            {error && (
-              <div role="alert" className="bg-red-50 border border-red-200 text-red-800 px-4 py-3 rounded-lg mb-6">
-                {error}
-              </div>
-            )}
-
-            {success && (
-              <div role="status" className="bg-green-50 border border-green-200 text-green-700 px-4 py-3 rounded-lg mb-6">
-                {success}
-                {devResetUrl && (
-                  <p className="mt-2 text-xs break-all">
-                    Dev reset link: <a href={devResetUrl} className="underline">{devResetUrl}</a>
-                  </p>
-                )}
-              </div>
-            )}
-
-            <form onSubmit={handleSubmit} className="space-y-4 sm:space-y-6">
-              <div>
-                <label htmlFor="recovery-identifier" className="block text-sm font-medium text-gray-700 mb-2">Email or Mobile</label>
-                <div className="relative">
-                  <FaEnvelope className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400" />
-                  <input
-                    id="recovery-identifier"
-                    autoComplete="username"
-                    type="text"
-                    value={identifier}
-                    onChange={(e) => setIdentifier(e.target.value)}
-                    className="input-field pl-10 h-12"
-                    placeholder="email@example.com or 10-digit mobile"
-                    required
-                  />
-                </div>
-              </div>
-
-              <Button type="submit" className="w-full h-12" disabled={loading}>
-                {loading ? 'Sending...' : 'Send Reset Link'}
-              </Button>
-            </form>
-
-            <div className="mt-4 sm:mt-6 text-center">
-              <Link to="/login" className="inline-flex items-center gap-2 text-sm text-secondary hover:text-primary font-semibold">
-                <FaArrowLeft size={14} />
-                Back to Login
-              </Link>
-            </div>
-          </Card>
-        </div>
+  return <AccountFrame title="Forgot password?"
+    description="Request a reset link using your registered email or mobile number."
+    aside={<><h2>Need help signing in?</h2><p>Use the contact details attached to your DailyDropp account.</p><ApplicationContact /></>}>
+    {submitted ? <>
+      <p role="status">If the details match an account, we’ll send a reset link to the registered email address.</p>
+      <div className="vc-auth-actions"><Link className="vc-button" to="/login">Back to sign in</Link>
+        <button className="vc-link" type="button" onClick={() => setSubmitted(false)}>Use different details</button></div>
+    </> : <form className="vc-auth-form" onSubmit={submit}>
+      <div className="vc-auth-field"><label htmlFor="recovery-identifier">Email or mobile number</label>
+        <input className="vc-input" id="recovery-identifier" placeholder="Enter your email or mobile number" autoComplete="username"
+          value={identifier} onChange={event => setIdentifier(event.target.value)} maxLength={254} required />
       </div>
-    </div>
-  );
-};
-
-export default ForgotPassword;
+      {error && <p className="vc-cart-alert" role="alert">{error}</p>}
+      <div><button className="vc-button" disabled={sending}>{sending ? 'Sending…' : 'Send Reset Link'}</button></div>
+    </form>}
+  </AccountFrame>;
+}

@@ -23,6 +23,7 @@ export function useCart({ autoLoad = true } = {}) {
   const [actionLoading, setActionLoading] = useState(false);
   const addInFlightRef = useRef(false);
   const skipReloadRef = useRef(false);
+  const loadVersion = useRef(0);
 
   const applyCartResponse = useCallback((response) => {
     const mappedCart = mapBackendCart(extractCartPayload(response));
@@ -30,21 +31,29 @@ export function useCart({ autoLoad = true } = {}) {
     return mappedCart;
   }, []);
 
+  const applyMutation = useCallback((response) => {
+    loadVersion.current += 1;
+    setLoading(false);
+    return applyCartResponse(response);
+  }, [applyCartResponse]);
+
   const loadCart = useCallback(async () => {
+    const version = ++loadVersion.current;
     setLoading(true);
     setError(null);
 
     try {
       const response = await cartService.getCart();
-      return applyCartResponse(response);
+      return version === loadVersion.current ? applyCartResponse(response) : null;
     } catch (loadError) {
+      if (version !== loadVersion.current) return null;
       setCart(mapBackendCart(null));
       setError(
         getUserFacingErrorMessage(loadError, 'Failed to load cart')
       );
       return mapBackendCart(null);
     } finally {
-      setLoading(false);
+      if (version === loadVersion.current) setLoading(false);
     }
   }, [applyCartResponse]);
 
@@ -80,7 +89,7 @@ export function useCart({ autoLoad = true } = {}) {
 
       try {
         const response = await cartService.addToCart(productId, quantity);
-        const mappedCart = applyCartResponse(response);
+        const mappedCart = applyMutation(response);
         skipReloadRef.current = true;
         emitCartUpdated();
         return mappedCart;
@@ -94,7 +103,7 @@ export function useCart({ autoLoad = true } = {}) {
         setActionLoading(false);
       }
     },
-    [applyCartResponse]
+    [applyMutation]
   );
 
   const removeFromCart = useCallback(
@@ -104,7 +113,7 @@ export function useCart({ autoLoad = true } = {}) {
 
       try {
         const response = await cartService.removeFromCart(productId);
-        const mappedCart = applyCartResponse(response);
+        const mappedCart = applyMutation(response);
         skipReloadRef.current = true;
         emitCartUpdated();
         return mappedCart;
@@ -117,7 +126,7 @@ export function useCart({ autoLoad = true } = {}) {
         setActionLoading(false);
       }
     },
-    [applyCartResponse]
+    [applyMutation]
   );
 
   const updateQuantity = useCallback(
@@ -126,7 +135,7 @@ export function useCart({ autoLoad = true } = {}) {
       setError(null);
       try {
         const response = await cartService.updateQuantity(productId, quantity);
-        const mappedCart = applyCartResponse(response);
+        const mappedCart = applyMutation(response);
         skipReloadRef.current = true;
         emitCartUpdated();
         return mappedCart;
@@ -138,7 +147,7 @@ export function useCart({ autoLoad = true } = {}) {
         setActionLoading(false);
       }
     },
-    [applyCartResponse]
+    [applyMutation]
   );
 
   const cartItems = useMemo(() => cart?.items ?? [], [cart]);

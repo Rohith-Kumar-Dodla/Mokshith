@@ -22,7 +22,8 @@ const SearchBar = ({ placeholder, onSearch, className = '' }) => {
     <div className={`relative ${className}`}>
       <FiSearch className="absolute left-3 sm:left-4 top-1/2 -translate-y-1/2 text-gray-400 w-4 h-4" />
       <input
-        type="text"
+        type="search"
+        aria-label={placeholder || 'Search'}
         placeholder={placeholder || 'Search...'}
         value={searchTerm}
         onChange={(e) => handleSearch(e.target.value)}
@@ -32,7 +33,7 @@ const SearchBar = ({ placeholder, onSearch, className = '' }) => {
         <button
           type="button"
           onClick={handleClear}
-          className="absolute right-3 sm:right-4 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 transition-colors min-h-[32px] min-w-[32px] flex items-center justify-center"
+          className="op-icon-button op-search-clear"
           aria-label="Clear search"
         >
           <FiX className="w-3.5 h-3.5" />

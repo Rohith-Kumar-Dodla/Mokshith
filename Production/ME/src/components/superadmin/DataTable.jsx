@@ -75,8 +75,25 @@ const shortenId = (val) => {
   return `${val.slice(0, 6)}…${val.slice(-4)}`;
 };
 
-const DataTable = ({ columns, data, onRowClick }) => {
+const DataTable = ({ columns, data, onRowClick, variant, label }) => {
   const { isMobile } = useViewport();
+
+  if (variant === 'management') {
+    return (
+      <table className="sa-table" role="table" aria-label={label}>
+        <thead role="rowgroup">
+          <tr role="row">{columns.map((column) => <th role="columnheader" scope="col" key={column.key}>{column.label}</th>)}</tr>
+        </thead>
+        <tbody role="rowgroup">
+          {data.map((row) => <tr role="row" key={row.id || row._id || row.productId || row.key || row.date || row.method}>
+            {columns.map((column) => <td role="cell" key={column.key} data-label={column.label}>
+              <div>{column.render ? column.render(row[column.key], row) : (row[column.key] ?? '—')}</div>
+            </td>)}
+          </tr>)}
+        </tbody>
+      </table>
+    );
+  }
 
   return (
     <TableResponsive>

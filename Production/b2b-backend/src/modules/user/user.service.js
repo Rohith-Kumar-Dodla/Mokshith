@@ -1,19 +1,10 @@
 import AppError from '../../errors/AppError.js';
 import * as repo from './user.repository.js';
-import { hashPassword } from '../../utils/hashPassword.js';
+import { publishSuperAdminEvent } from '../notification/businessNotification.service.js';
 import User from './user.model.js';
+import { ROLES } from '../../constants/roles.js';
 import { syncLegacyAddressFromVendorAddress } from '../../utils/vendorAddress.utils.js';
 import { addressFingerprint, geocodeAddress, hasValidCoordinates } from '../../services/geocoding.service.js';
-
-export const changePassword = async (userId, newPassword) => {
-  const user = await repo.findById(userId);
-  if (!user) throw new AppError('User not found', 404);
-
-  const hashedPassword = await hashPassword(newPassword);
-  
-  // Directly update through repository to avoid filter restrictions in updateProfile
-  await repo.updateUserById(userId, { password: hashedPassword });
-};
 
 export const getActiveSessions = async (userId) => {
   const user = await repo.findById(userId);
@@ -65,10 +56,13 @@ export const getProfile = async (userId) => {
 };
 
 export const updateProfile = async (userId, data) => {
+  const current = await repo.findById(userId);
+  if (!current) throw new AppError('User not found', 404);
   const filteredData = {};
+  const fields = current.role === ROLES.ADMIN ? ['name', 'profileImage', 'profileImagePublicId'] : ALLOWED_PROFILE_FIELDS;
 
   // 🔥 Prevent updating restricted fields
-  for (const key of ALLOWED_PROFILE_FIELDS) {
+  for (const key of fields) {
     if (data[key] !== undefined) {
       filteredData[key] = data[key];
     }
@@ -104,7 +98,18 @@ export const updateProfile = async (userId, data) => {
     filteredData.address = legacyAddress;
   }
 
+  if ([ROLES.ADMIN, ROLES.VENDOR].includes(current.role) && ['email', 'mobile', 'phone'].some((field) =>
+    Object.hasOwn(data, field) && String(data[field]) !== String(current[field] ?? ''))) {
+    throw new AppError('Use verified account support to change a registered email or mobile number.', 403);
+  }
+  if (!Object.keys(filteredData).length) return current;
   const user = await repo.updateUserById(userId, filteredData);
+  if (user && current.role === ROLES.ADMIN && fields.some((field) => Object.hasOwn(filteredData, field) && user[field] !== current[field])) {
+    await publishSuperAdminEvent('PRIVILEGED_PROFILE_UPDATED', {
+      entityType: 'USER', entityId: user._id, actorId: user._id, businessKey: user.updatedAt.getTime(),
+      message: 'An Admin updated personal profile information.',
+    });
+  }
 
   if (!user) throw new AppError('User not found', 404);
 
@@ -154,7 +159,9 @@ export const getUserById = async (id) => {
 };
 
 export const deleteUser = async (id, version) => {
-  const user = await repo.updateUserById(id, { isDeleted: true }, version);
+  const existing = await User.findById(id).select('role');
+  if (existing?.role === ROLES.SUPER_ADMIN) throw new AppError('A Super Admin account cannot be deleted through user management.', 403);
+  const user = await repo.updateUserById(id, { isDeleted: true }, { ...version, role: { $ne: ROLES.SUPER_ADMIN } });
   if (!user && version) throw new AppError('Account changed before deletion', 409, 'DELETE_TARGET_STALE');
 
   if (!user) throw new AppError('User not found', 404);

@@ -10,7 +10,7 @@ test('the public homepage links to web sign-in during maintenance', async ({ pag
   }));
   await page.goto('/');
   await expect(page.getByText('The platform is currently under maintenance.', { exact: true })).toBeVisible();
-  await page.getByRole('link', { name: 'Sign in on the web' }).click();
+  await page.getByRole('navigation', { name: 'Account and shopping' }).getByRole('link', { name: 'Sign in' }).click();
   await expect(page).toHaveURL(/\/login$/);
   await expect(page.getByRole('heading', { name: 'Welcome Back' })).toBeVisible();
 });
@@ -39,10 +39,10 @@ test('sign-in completes a synthetic two-factor challenge', async ({ page }) => {
   await expect(page).toHaveURL('/vendor/dashboard');
 });
 
-test('recovery takes the synthetic reset link and announces successful reset', async ({ page }) => {
+test('recovery accepts a synthetic emailed reset link and announces successful reset', async ({ page }) => {
   const resetUrl = '/reset-password?token=p2-local-recovery';
   await page.route(api + '/auth/forgot-password', (route) => route.fulfill({
-    json: { data: { message: 'If an account exists, a reset link has been sent.', resetUrl } },
+    json: { data: { message: 'If an account exists, a reset link has been sent.' } },
   }));
   await page.route(api + '/auth/reset-password', (route) => {
     expect(route.request().postDataJSON()).toMatchObject({ token: 'p2-local-recovery' });
@@ -51,12 +51,14 @@ test('recovery takes the synthetic reset link and announces successful reset', a
   await page.goto('/forgot-password');
   await page.getByLabel('Email or Mobile').fill('p2-buyer@example.invalid');
   await page.getByRole('button', { name: 'Send Reset Link' }).click();
-  await expect(page.getByRole('status')).toContainText('If an account exists');
-  await page.getByRole('link', { name: resetUrl, exact: true }).click();
+  await expect(page.getByRole('status')).toContainText('If the details match an account');
+  await page.goto(resetUrl);
+  await expect(page).toHaveURL('/reset-password');
   await page.getByLabel('New Password', { exact: true }).fill('Local-P2-Recovery-22!');
   await page.getByLabel('Confirm Password', { exact: true }).fill('Local-P2-Recovery-22!');
   await page.getByRole('button', { name: 'Reset Password', exact: true }).click();
-  await expect(page.getByRole('status')).toContainText('Password reset successfully');
+  await expect(page.getByRole('status')).toContainText('Password changed');
+  await page.getByRole('main').getByRole('link', { name: 'Sign in', exact: true }).click();
   await expect(page).toHaveURL('/login');
 });
 

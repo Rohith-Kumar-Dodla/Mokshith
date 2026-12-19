@@ -34,6 +34,8 @@ export class MockRazorpay {
         count: 1,
         items: [],
       }),
+
+      fetchPayments: async () => ({ entity: 'collection', count: 0, items: [] }),
     };
 
     this.payments = {

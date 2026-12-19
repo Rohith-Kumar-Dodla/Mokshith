@@ -12,6 +12,7 @@ const router = express.Router();
 
 // Public read access for landing page and catalog browsing
 router.get('/', controller.getCategories);
+router.get('/manage', protect, authorize('ADMIN', 'SUPER_ADMIN'), controller.getStaffCategories);
 router.get('/:id', controller.getCategoryById);
 
 router.post(

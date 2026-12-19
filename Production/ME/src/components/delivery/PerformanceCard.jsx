@@ -27,7 +27,7 @@ const PerformanceCard = ({ title, value, icon, subtitle, color = 'blue' }) => {
   const colors = colorClasses[color] || colorClasses.blue;
 
   return (
-    <div className="bg-white rounded-xl border border-gray-200 p-4 sm:p-6 hover:shadow-lg transition-shadow">
+    <div className="op-panel p-4 sm:p-6 hover:shadow-lg transition-shadow">
       <div className="flex items-center gap-3 sm:gap-4 mb-3 sm:mb-4">
         <div className={`p-2 sm:p-3 rounded-lg ${colors.iconBg} text-white`}>
           {icon}

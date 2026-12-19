@@ -8,6 +8,11 @@ import Logistics from '../logistics/logistics.model.js';
 import Inventory from '../inventory/inventory.model.js';
 import { DELIVERY_STATUS } from '../../constants/deliveryStatus.js';
 import { hashPassword } from '../../utils/hashPassword.js';
+import AppError from '../../errors/AppError.js';
+import { publishSuperAdminEvent } from '../notification/businessNotification.service.js';
+import { sendNotification } from '../notification/notification.service.js';
+import { vendorApplicationDetails } from '../auth/vendorApplication.js';
+import Audit from '../audit/audit.model.js';
 
 export const getAllUsers = async (role) => {
   const query = { isDeleted: { $ne: true } };
@@ -19,6 +24,21 @@ export const getAllUsers = async (role) => {
     } else {
       query.role = normalized;
     }
+  }
+  if (query.role === ROLES.DELIVERY_PARTNER) {
+    const [partners, workload] = await Promise.all([
+      User.find(query).select('name mobile status profileImage serviceArea vehicleType').sort({ name: 1 }).lean(),
+      Logistics.aggregate([
+        { $match: { deliveryPartnerId: { $ne: null }, status: { $in: ['ASSIGNED', 'ACCEPTED', 'PICKED', 'OUT_FOR_DELIVERY', 'DELIVERED', 'COMPLETED', 'FAILED'] } } },
+        { $group: { _id: '$deliveryPartnerId',
+          currentDeliveries: { $sum: { $cond: [{ $in: ['$status', ['ASSIGNED', 'ACCEPTED', 'PICKED', 'OUT_FOR_DELIVERY']] }, 1, 0] } },
+          completedDeliveries: { $sum: { $cond: [{ $in: ['$status', ['DELIVERED', 'COMPLETED']] }, 1, 0] } },
+          failedDeliveries: { $sum: { $cond: [{ $eq: ['$status', 'FAILED'] }, 1, 0] } },
+        } },
+      ]),
+    ]);
+    const counts = new Map(workload.map(({ _id, ...values }) => [String(_id), values]));
+    return partners.map((partner) => ({ ...partner, currentDeliveries: 0, completedDeliveries: 0, failedDeliveries: 0, ...counts.get(String(partner._id)) }));
   }
   return User.find(query).sort({ createdAt: -1 }).lean();
 };
@@ -58,10 +78,10 @@ const mapPendingUser = (user) => ({
   createdAt: user.createdAt || new Date(),
 });
 
-export const getPendingUsers = async () => {
+export const getPendingUsers = async ({ includeVendors = true } = {}) => {
   const users = await User.find({
     status: USER_STATUS.PENDING,
-    role: { $ne: ROLES.SUPER_ADMIN },
+    role: { $nin: includeVendors ? [ROLES.SUPER_ADMIN] : [ROLES.SUPER_ADMIN, ROLES.VENDOR] },
     isDeleted: { $ne: true },
   }).sort({ createdAt: -1 });
 
@@ -72,6 +92,13 @@ export const getPendingUsers = async () => {
     addresses: user.addresses || [],
     creditLimit: user.creditLimit || 0,
     availableCredit: user.availableCredit || 0,
+    ...(user.role === ROLES.VENDOR && {
+      businessName: user.businessName,
+      ownerName: user.ownerName,
+      gstNumber: user.gstNumber,
+      vendorAddress: user.vendorAddress,
+      applicationReference: vendorApplicationDetails(user).reference,
+    }),
   }));
 };
 
@@ -94,13 +121,49 @@ export const getAdminApprovals = async () => {
   return users.map(mapPendingUser);
 };
 
-export const changeUserStatus = async (userId, status) => {
+export const changeUserStatus = async (userId, status, actor, rejectionReason) => {
+  const actorId = actor?._id;
+  const previous = await User.findOne({ _id: userId, isDeleted: { $ne: true } }).select('role status');
+  if (!previous) throw new NotFoundError('User not found');
+  if (previous?.role === ROLES.SUPER_ADMIN) throw new AppError('A Super Admin account cannot be changed through this endpoint.', 403);
+  if (previous.role === ROLES.VENDOR) {
+    if (actor?.role !== ROLES.SUPER_ADMIN) throw new AppError('Only Super Admin may change a Vendor account status.', 403);
+    const transitions = { PENDING: ['ACTIVE', 'REJECTED'], ACTIVE: ['SUSPENDED'], SUSPENDED: ['ACTIVE'], INACTIVE: ['ACTIVE'] };
+    if (previous.status === status) return User.findById(userId);
+    if (!transitions[previous.status]?.includes(status)) throw new AppError('This account cannot move to the requested status.', 409);
+    const reason = typeof rejectionReason === 'string' ? rejectionReason.trim() : '';
+    if (status === 'REJECTED' && (reason.length < 3 || reason.length > 500)) {
+      throw new AppError('Enter a customer-facing rejection reason between 3 and 500 characters.', 400);
+    }
+    const user = await User.findOneAndUpdate({ _id: userId, status: previous.status, role: ROLES.VENDOR, isDeleted: { $ne: true } },
+      { $set: { status, activeSessionId: null, ...(status === 'REJECTED' && { vendorRejectionReason: reason }) } },
+      { returnDocument: 'after', runValidators: true });
+    if (!user) throw new AppError('The account status changed. Refresh and review it again.', 409);
+    const eventType = status === 'REJECTED' ? 'USER_REJECTED' : previous.status === 'PENDING' ? 'USER_APPROVED' : 'USER_ACCOUNT_STATUS_CHANGED';
+    const title = status === 'REJECTED' ? 'Application declined' : status === 'SUSPENDED' ? 'Account suspended'
+      : previous.status === 'PENDING' ? 'Application approved' : 'Account reactivated';
+    await Promise.allSettled([
+      Audit.create({ userId: actorId, role: actor.role, action: eventType, entity: 'USER', entityId: user._id,
+        details: title, data: { from: previous.status, to: status } }),
+      publishSuperAdminEvent(eventType, { entityType: 'USER', entityId: user._id, actorId, status,
+        businessKey: `vendor-status:${user.updatedAt.getTime()}`, message: title }),
+      sendNotification({ force: true, userId: user._id, type: 'SYSTEM', category: 'SYSTEM', eventType,
+        title, message: status === 'REJECTED' ? reason : title, actionUrl: '/vendor/profile', eventKey: `vendor-status:${user._id}:${user.updatedAt.getTime()}` }),
+    ]);
+    return user;
+  }
   const user = await adminRepo.updateUserStatus(userId, status);
 
   if (!user) {
     throw new NotFoundError('User not found');
   }
 
+  if (previous?.status !== user.status) {
+    const event = user.status === USER_STATUS.ACTIVE ? 'USER_APPROVED'
+      : user.status === USER_STATUS.REJECTED ? 'USER_REJECTED' : 'USER_ACCOUNT_STATUS_CHANGED';
+    await publishSuperAdminEvent(event, { entityType: 'USER', entityId: user._id, actorId, status: user.status,
+      businessKey: `status:${user.updatedAt.getTime()}`, message: `An account moved to ${user.status.toLowerCase()}.` });
+  }
   return user;
 };
 

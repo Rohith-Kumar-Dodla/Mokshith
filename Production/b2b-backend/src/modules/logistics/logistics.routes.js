@@ -1,5 +1,6 @@
 import express from 'express';
 import * as controller from './logistics.controller.js';
+import { csrfProtection } from '../../middlewares/csrf.middleware.js';
 import { protect } from '../../middlewares/auth.middleware.js';
 import { authorize } from '../../middlewares/role.middleware.js';
 import { validate } from '../../middlewares/validate.middleware.js';
@@ -46,6 +47,7 @@ router.post(
   '/:id/offers',
   protect,
   authorize('ADMIN', 'SUPER_ADMIN'),
+  csrfProtection,
   validate(createDeliveryOfferSchema),
   operationIdempotency('delivery:offer-create'),
   controller.createDeliveryOffer
@@ -71,19 +73,21 @@ router.post(
   '/:id/offers/:offerId/increase-amount',
   protect,
   authorize('ADMIN', 'SUPER_ADMIN'),
+  csrfProtection,
   validate(increaseDeliveryOfferAmountSchema),
   operationIdempotency('delivery:offer-amount'),
   controller.increaseDeliveryOfferAmount
 );
-router.post('/:id/distance', protect, authorize('ADMIN', 'SUPER_ADMIN'), controller.getDeliveryDistance);
+router.post('/:id/distance', protect, authorize('ADMIN', 'SUPER_ADMIN'), csrfProtection, controller.getDeliveryDistance);
 
-router.post('/:orderId', protect, authorize('ADMIN', 'SUPER_ADMIN'), controller.createShipment);
+router.post('/:orderId', protect, authorize('ADMIN', 'SUPER_ADMIN'), csrfProtection, controller.createShipment);
 router.get('/my-assignments', protect, authorize('DELIVERY_PARTNER'), controller.getMyAssignments);
 router.get('/', protect, authorize('ADMIN', 'SUPER_ADMIN'), controller.getShipments);
 router.patch(
   '/:id/assign',
   protect,
   authorize('ADMIN', 'SUPER_ADMIN'),
+  csrfProtection,
   validate(assignDeliverySchema),
   controller.assignDeliveryPartner
 );
@@ -91,6 +95,7 @@ router.patch(
   '/:id/reassign',
   protect,
   authorize('ADMIN', 'SUPER_ADMIN'),
+  csrfProtection,
   validate(assignDeliverySchema),
   controller.reassignDeliveryPartner
 );

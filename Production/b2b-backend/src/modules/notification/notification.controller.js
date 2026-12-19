@@ -1,4 +1,5 @@
 import { asyncHandler } from '../../utils/asyncHandler.js';
+import AppError from '../../errors/AppError.js';
 import * as service from './notification.service.js';
 import { successResponse } from '../../utils/responseHandler.js';
 
@@ -9,6 +10,7 @@ export const getNotifications = asyncHandler(async (req, res) => {
 
 export const markAsRead = asyncHandler(async (req, res) => {
   const data = await service.markAsRead(req.params.id, req.user.id);
+  if (!data) throw new AppError('Notification not found', 404);
   successResponse(res, data, 'Notification marked as read');
 });
 

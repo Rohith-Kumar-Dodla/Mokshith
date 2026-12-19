@@ -1,84 +1,35 @@
-import React, { useState } from 'react';
-import { Outlet, useLocation } from 'react-router-dom';
-import { FiGrid, FiUsers, FiFolder, FiPackage, FiSettings, FiMenu, FiX } from 'react-icons/fi';
-import PortalSidebar from '../components/common/PortalSidebar';
+import { useLocation } from 'react-router-dom';
+import { FiCreditCard, FiExternalLink, FiFolder, FiGrid, FiInbox, FiList, FiPackage, FiUsers } from 'react-icons/fi';
 import { useAuth } from '../context/AuthContext';
-import { useLogoutConfirm } from '../hooks/useLogoutConfirm';
-import { useMobileSidebar } from '../hooks/useMobileSidebar';
+import useNotifications from '../hooks/useNotifications';
+import OperationalLayout, { OperationalNavLink } from './OperationalLayout';
 
-const menuItems = [
-  { path: '/supplier-dashboard', icon: FiGrid, label: 'Dashboard' },
-  { path: '/supplier-dashboard/suppliers', icon: FiUsers, label: 'Suppliers' },
-  { path: '/supplier-dashboard/categories', icon: FiFolder, label: 'Categories' },
-  { path: '/supplier-dashboard/products', icon: FiPackage, label: 'Products' },
-  { path: '/supplier-dashboard/settings', icon: FiSettings, label: 'Settings' },
+const root = '/supplier-dashboard';
+const sections = [
+  ['Overview', [['', 'Dashboard', FiGrid]]],
+  ['Supplier Network', [['suppliers', 'Suppliers', FiUsers], ['categories', 'Categories', FiFolder], ['products', 'Products', FiPackage]]],
+  ['Procurement', [['requests', 'Procurement Requests', FiList], ['receiving', 'Warehouse Receiving', FiInbox]]],
+  ['Finance', [['payments', 'Supplier Payments', FiCreditCard]]],
 ];
 
-const SupplierDashboardLayout = () => {
-  const [sidebarOpen, setSidebarOpen] = useState(true);
-  const location = useLocation();
+export default function SupplierDashboardLayout() {
+  const { pathname } = useLocation();
   const { user } = useAuth();
-  const { requestLogout, LogoutConfirmDialog } = useLogoutConfirm();
-  const { mobileMenuOpen, toggleMobileMenu, closeMobileMenu } = useMobileSidebar();
-  const displayName = user?.name || 'Super Admin';
-  const displayEmail = user?.email || 'superadmin@mokshith.com';
-  const initials = displayName.split(' ').map((part) => part[0]).join('').slice(0, 2).toUpperCase() || 'SA';
+  const { unreadCount } = useNotifications({ limit: 1 });
+  const route = pathname.split('/')[2] || '';
+  const page = route === 'settings' ? 'Settings' : sections.flatMap(([, items]) => items).find(([key]) => key === route)?.[1];
 
-  return (
-    <div className="min-h-screen overflow-x-hidden bg-gray-50">
-      <PortalSidebar
-        id="supplier-dashboard-sidebar"
-        menuItems={menuItems}
-        brandSubtitle="Supplier Dashboard"
-        sidebarOpen={sidebarOpen}
-        mobileMenuOpen={mobileMenuOpen}
-        onMobileClose={closeMobileMenu}
-        onLogoutClick={requestLogout}
-        isActive={(path) => location.pathname === path}
-      />
-
-      <div className={`transition-all duration-300 ${sidebarOpen ? 'lg:ml-64' : 'lg:ml-20'}`}>
-        <header className="sticky top-0 z-30 border-b border-gray-200 bg-white pt-[env(safe-area-inset-top,0px)]">
-          <div className="flex items-center justify-between gap-3 px-4 py-3 sm:px-6 sm:py-4">
-            <button
-              type="button"
-              onClick={toggleMobileMenu}
-              className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg transition-colors hover:bg-gray-100 lg:hidden"
-              aria-label="Open menu"
-              aria-hidden={mobileMenuOpen || undefined}
-              tabIndex={mobileMenuOpen ? -1 : undefined}
-              aria-expanded={mobileMenuOpen}
-              aria-controls="supplier-dashboard-sidebar"
-            >
-              {mobileMenuOpen ? <FiX size={20} className="text-gray-600" /> : <FiMenu size={20} className="text-gray-600" />}
-            </button>
-            <button
-              type="button"
-              onClick={() => setSidebarOpen((open) => !open)}
-              className="hidden min-h-[44px] min-w-[44px] items-center justify-center rounded-lg transition-colors hover:bg-gray-100 lg:flex"
-              aria-label="Toggle sidebar"
-            >
-              <FiMenu size={20} className="text-gray-600" />
-            </button>
-
-            <div className="flex min-w-0 items-center gap-3" aria-label="Signed in user">
-              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-blue-500 font-semibold text-white">{initials}</div>
-              <div className="hidden min-w-0 text-left sm:block">
-                <p className="truncate text-sm font-medium text-gray-900">{displayName}</p>
-                <p className="truncate text-xs text-gray-500">{displayEmail}</p>
-              </div>
-            </div>
-          </div>
-        </header>
-
-        <main className="min-w-0 overflow-x-hidden p-4 sm:p-6">
-          <Outlet />
-        </main>
-      </div>
-
-      <LogoutConfirmDialog />
-    </div>
-  );
-};
-
-export default SupplierDashboardLayout;
+  return <OperationalLayout className="op-supplier" workspace="Supplier Dashboard" accountLabel="Super Admin"
+    accountDetail={user?.email} sidebarId="supplier-dashboard-sidebar"
+    home={root} page={page || 'Dashboard'} user={user} profileTo="/super-admin/settings?tab=profile" profileLabel="My Profile"
+    settingsTo={root + '/settings'} notificationsTo="/super-admin/notifications" unreadCount={unreadCount}
+    renderNavigation={(showLabels, close) => <>
+      {sections.map(([heading, links]) => <section className="op-nav-group" key={heading} aria-label={heading}>
+        {showLabels && <p className="op-nav-caption">{heading}</p>}
+        {links.map(([key, label, Icon]) => <OperationalNavLink key={key} to={key ? root + '/' + key : root}
+          label={label} icon={Icon} active={route === key} showLabels={showLabels} close={close} />)}
+      </section>)}
+      <OperationalNavLink to="/super-admin/dashboard" icon={FiExternalLink} label="Open Super Admin Dashboard"
+        className="op-nav-workspace" showLabels={showLabels} close={close} />
+    </>} />;
+}

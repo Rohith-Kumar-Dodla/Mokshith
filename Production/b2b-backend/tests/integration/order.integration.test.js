@@ -16,6 +16,7 @@ import {
 import {
   seedCheckoutFixture,
   seedAdminUser,
+  seedSuperAdminUser,
   computeExpectedOrderTotalForItems,
 } from '../helpers/integrationFixtures.js';
 import { hashPassword } from '../../src/utils/hashPassword.js';
@@ -91,6 +92,7 @@ describe('Order Module - Integration Tests', () => {
     });
 
     it('should create order from cart with COD payment', async () => {
+      await Product.updateOne({ _id: testProduct1._id }, { $set: { unit: 'bag', packSize: '25 kg' } });
       const response = await request
         .post('/api/v1/orders')
         .set('Authorization', `Bearer ${userToken}`)
@@ -111,6 +113,8 @@ describe('Order Module - Integration Tests', () => {
       const order = await Order.findById(response.body.data._id);
       expect(order).toBeDefined();
       expect(order.userId.toString()).toBe(testUser._id.toString());
+      const historicalItem = order.items.find(item => item.productId.equals(testProduct1._id));
+      expect(historicalItem).toMatchObject({ unit: 'bag', packSize: '25 kg' });
 
       // Verify cart is cleared for COD
       const cart = await Cart.findOne({ userId: testUser._id });
@@ -122,6 +126,60 @@ describe('Order Module - Integration Tests', () => {
         warehouseId: testWarehouse._id,
       });
       expect(inventory1.stock).toBe(90); // 100 - 10
+    });
+
+    it('requires a fresh review when the authoritative total differs from the reviewed total', async () => {
+      await request.post('/api/v1/orders').set('Authorization', `Bearer ${userToken}`)
+        .send({ paymentMethod: 'COD', shippingAddress: validShippingAddress, expectedTotalMinor: 1,
+          idempotencyKey: 'stale-reviewed-total' }).expect(409);
+      expect(await Order.countDocuments({ userId: testUser._id })).toBe(0);
+      expect((await Cart.findOne({ userId: testUser._id })).items).toHaveLength(2);
+    });
+
+    it('exposes a confirmed COD checkout to authorized order and allocation views', async () => {
+      const superAdmin = await seedSuperAdminUser({ mobile: '9876543212' });
+      const placed = await request.post('/api/v1/orders').set('Authorization', `Bearer ${userToken}`)
+        .send({ paymentMethod: 'COD', shippingAddress: validShippingAddress, idempotencyKey: 'cod-operations-visibility' }).expect(200);
+      const id = placed.body.data._id;
+      for (const token of [adminToken, superAdmin.accessToken]) {
+        const listing = await request.get('/api/v1/orders?paymentMethod=COD&allocation=unallocated')
+          .set('Authorization', `Bearer ${token}`).expect(200);
+        expect(listing.body.data.orders).toEqual(expect.arrayContaining([expect.objectContaining({ _id: id, paymentStatus: 'PENDING' })]));
+      }
+    });
+
+    it('reconciles a captured Razorpay order into operations through the stored gateway association', async () => {
+      const mockOrderId = 'order_part2_operational';
+      let amount;
+      let captured = false;
+      const previousMock = global.__RAZORPAY_MOCK__;
+      global.__RAZORPAY_MOCK__ = { orders: {
+        create: async options => {
+          amount = options.amount;
+          return { id: mockOrderId, amount, currency: 'INR', status: 'created' };
+        },
+        fetchPayments: async id => ({ items: [{ id: 'pay_part2_operational', order_id: id, currency: 'INR', amount,
+          status: captured ? 'captured' : 'authorized', captured }] }),
+      } };
+      try {
+        const superAdmin = await seedSuperAdminUser({ mobile: '9876543212' });
+        const auth = `Bearer ${userToken}`;
+        const placed = await request.post('/api/v1/orders').set('Authorization', auth)
+          .send({ paymentMethod: 'ONLINE', shippingAddress: validShippingAddress, idempotencyKey: 'online-operations-visibility' }).expect(200);
+        const id = placed.body.data._id;
+        const initiated = await request.post(`/api/v1/payments/initiate/${id}`).set('Authorization', auth).expect(200);
+        expect(initiated.body.data.gateway.amount).toBe(Math.round(placed.body.data.totalAmount * 100));
+        await request.post(`/api/v1/payments/reconcile/${id}`).set('Authorization', auth).expect(200);
+        expect((await Order.findById(id)).paymentStatus).toBe('PENDING');
+        captured = true;
+        const settled = await request.post(`/api/v1/payments/reconcile/${id}`).set('Authorization', auth).expect(200);
+        expect(settled.body.data.status).toBe('SUCCESS');
+        for (const token of [adminToken, superAdmin.accessToken]) {
+          const listing = await request.get('/api/v1/orders?paymentMethod=ONLINE&allocation=unallocated')
+            .set('Authorization', `Bearer ${token}`).expect(200);
+          expect(listing.body.data.orders).toEqual(expect.arrayContaining([expect.objectContaining({ _id: id, status: 'CONFIRMED', paymentStatus: 'PAID' })]));
+        }
+      } finally { global.__RAZORPAY_MOCK__ = previousMock; }
     });
 
     it('should calculate total amount correctly (with 18% GST)', async () => {

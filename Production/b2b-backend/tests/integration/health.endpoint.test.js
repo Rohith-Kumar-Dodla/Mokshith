@@ -216,12 +216,12 @@ describe('Health Check Endpoint Tests', () => {
   });
 
   describe('Queue Health Validation', () => {
-    it('should report healthy queues with normal depth', async () => {
+    it('distinguishes disabled queues from queues that require detailed verification', async () => {
       const res = await request(app)
         .get('/api/v1/health')
         .expect(200);
 
-      expect(res.body.checks.queues.status).toMatch(/healthy|degraded/);
+      expect(res.body.checks.queues.status).toBe(process.env.ENABLE_QUEUE === 'true' ? 'unknown' : 'not_configured');
       
       if (res.body.checks.queues.details) {
         expect(res.body.checks.queues.details.waiting).toBeDefined();

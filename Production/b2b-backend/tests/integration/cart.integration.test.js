@@ -84,6 +84,20 @@ describe('Cart Module - Integration Tests', () => {
     await redisClient.flushdb();
   });
 
+  it('keeps a delisted cart line removable without returning its new catalog price', async () => {
+    const auth = `Bearer ${userToken}`;
+    const productId = testProduct1._id.toString();
+    await request.post('/api/v1/cart').set('Authorization', auth).send({ productId, quantity: 10 }).expect(200);
+    await Product.updateOne({ _id: productId }, { $set: { isActive: false, price: 9999 } });
+    const loaded = await request.get('/api/v1/cart').set('Authorization', auth).expect(200);
+    expect(loaded.body.data.items).toHaveLength(1);
+    expect(loaded.body.data.items[0].productId).toMatchObject({ _id: productId, isActive: false });
+    expect(loaded.body.data.items[0].productId).not.toHaveProperty('price');
+    expect(loaded.body.data.pricing.grandTotal).toBe(0);
+    const removed = await request.delete(`/api/v1/cart/${productId}`).set('Authorization', auth).expect(200);
+    expect(removed.body.data.items).toHaveLength(0);
+  });
+
   describe('POST /api/v1/cart - Add to Cart', () => {
     it('should create cart and add product with valid data', async () => {
       const response = await request

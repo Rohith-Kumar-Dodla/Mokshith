@@ -7,6 +7,8 @@ import StatusBadge from '../../components/admin/StatusBadge';
 import SearchBar from '../../components/admin/SearchBar';
 import FilterDropdown from '../../components/admin/FilterDropdown';
 import Modal from '../../components/admin/Modal';
+import DeleteRequestDialog from '../../components/admin/DeleteRequestDialog';
+import ProcurementListings from './ProcurementListings';
 import ImageUpload from '../../components/common/ImageUpload';
 import BulkPricingEditor from '../../components/admin/BulkPricingEditor';
 import useProducts from '../../hooks/useProducts';
@@ -32,7 +34,9 @@ const EMPTY_FORM = {
   bulkDiscountTiers: [{ minQuantity: '', discountAmount: '' }],
 };
 
-const Products = ({ canDelete = false }) => {
+const Products = ({ canDelete = false, canRequestDelete = false }) => {
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [requestSent, setRequestSent] = useState(false);
   const {
     products,
     loading,
@@ -43,6 +47,7 @@ const Products = ({ canDelete = false }) => {
     createProduct,
     updateProduct,
     deleteProduct,
+    refetch,
     clearMessages,
   } = useProducts();
   const { categories, loading: categoriesLoading, error: categoriesError } = useCategories();
@@ -119,7 +124,7 @@ const Products = ({ canDelete = false }) => {
       gst: String(product.gst ?? 18),
       stock: String(product.stock ?? ''),
       moq: String(product.minimumOrderQuantity ?? 1),
-      isActive: product.status !== 'inactive' && product.status !== 'out_of_stock',
+      isActive: product.isActive ?? product.status !== 'inactive',
       bulkDiscountTiers: tiersToDiscountForm(product.bulkPricing, product.price),
     });
     setImageFile(null);
@@ -244,6 +249,10 @@ const Products = ({ canDelete = false }) => {
 
   return (
     <div className="space-y-4 sm:space-y-6">
+      {requestSent && <p role="status" className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800">Deletion request sent to Super Admin for approval.</p>}
+      {canRequestDelete && <ProcurementListings onPublished={refetch} />}
+      {deleteTarget && <DeleteRequestDialog target={deleteTarget} entityType="PRODUCT" onClose={() => setDeleteTarget(null)}
+        onSent={() => { setDeleteTarget(null); setRequestSent(true); }} />}
       <PageHeader
         title="Product Management"
         subtitle="Manage products within your assigned area"
@@ -326,6 +335,8 @@ const Products = ({ canDelete = false }) => {
                       <button type="button" onClick={() => handleEditProduct(product)} className="p-2 hover:bg-green-100 rounded-lg" title="Edit">
                         <FiEdit size={14} className="text-green-600" />
                       </button>
+                      {canRequestDelete && product.isActive !== false && <button type="button" onClick={() => { setRequestSent(false); setDeleteTarget(product); }}
+                        className="rounded-lg p-2 text-red-700 hover:bg-red-50" title="Request deletion" aria-label={`Request deletion of ${product.name}`}><FiTrash2 /></button>}
                       {canDelete && <button type="button" onClick={() => handleDeleteProduct(product)} className="p-2 hover:bg-red-100 rounded-lg" title="Deactivate product">
                         <FiTrash2 size={14} className="text-red-600" />
                       </button>}
@@ -464,7 +475,7 @@ const Products = ({ canDelete = false }) => {
                 className="w-full px-4 py-2.5 h-12 border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
               >
                 <option value="active">Active</option>
-                <option value="inactive">Inactive</option>
+                {(!canRequestDelete || !selectedProduct || selectedProduct.isActive === false) && <option value="inactive">Inactive</option>}
               </select>
             </div>
             <div className="sm:col-span-2">

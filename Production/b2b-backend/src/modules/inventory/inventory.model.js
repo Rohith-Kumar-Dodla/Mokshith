@@ -27,6 +27,16 @@ const inventorySchema = new mongoose.Schema(
       default: 0,
       min: 0,
     },
+    checkoutHolds: {
+      type: [{
+        _id: false,
+        orderId: { type: mongoose.Schema.Types.ObjectId, required: true },
+        quantity: { type: Number, required: true, min: 1 },
+        expiresAt: { type: Date, required: true },
+      }],
+      default: undefined,
+      select: false,
+    },
 
     reorderLevel: {
       type: Number,

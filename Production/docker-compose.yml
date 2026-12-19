@@ -1,6 +1,7 @@
 services:
   mongodb:
     image: mongo:7
+    command: ["mongod", "--replSet", "dailydropp-dev", "--bind_ip_all"]
     container_name: me-mongodb
     restart: unless-stopped
     ports:
@@ -8,7 +9,7 @@ services:
     volumes:
       - mongodb_data:/data/db
     healthcheck:
-      test: ["CMD", "mongosh", "--eval", "db.adminCommand('ping')"]
+      test: ["CMD", "mongosh", "--quiet", "--eval", "try { rs.status() } catch (e) { if (e.code !== 94) throw e; rs.initiate({_id:'dailydropp-dev',members:[{_id:0,host:'mongodb:27017'}]}) }; quit(db.hello().isWritablePrimary ? 0 : 1)"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -36,7 +37,7 @@ services:
     environment:
       NODE_ENV: development
       APP_DATABASE_NAME: mokshith-dev
-      MONGO_URI: mongodb://mongodb:27017/mokshith-dev
+      MONGO_URI: mongodb://mongodb:27017/mokshith-dev?replicaSet=dailydropp-dev
       MONGO_URI_DIRECT: ""
       REDIS_URL: ""
       REDIS_PASSWORD: ""

@@ -3,6 +3,7 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { AuthProvider, useAuth } from './AuthContext';
 import authService from '../services/authService';
 import {
+  clearAuthStorage,
   getAccessToken,
   getAuthSessionKey,
   getCsrfToken,
@@ -108,6 +109,26 @@ describe('AuthContext', () => {
     expect(getCsrfToken()).toBe('csrf-token');
     expect(localStorage.getItem('accessToken')).toBeNull();
     expect(sessionStorage.getItem('tabSessionId')).toBe(getTabSessionId());
+  });
+
+  it('drops verified in-memory permissions when the API clears the tab session', async () => {
+    authService.login.mockResolvedValue({
+      data: {
+        user: { _id: '123', role: 'B2B_CUSTOMER' },
+        accessToken: 'access-token',
+        refreshToken: 'refresh-token',
+      },
+    });
+    const { result } = renderHook(() => useAuth(), { wrapper: AuthProvider });
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    await act(() => result.current.login('9876543210', 'fixture-password'));
+    expect(result.current.role).toBe('vendor');
+
+    act(() => clearAuthStorage());
+    expect(result.current.isAuthenticated).toBe(false);
+    expect(result.current.user).toBeNull();
+    expect(result.current.role).toBeNull();
+    expect(sessionStorage.getItem('tabSessionId')).toBeNull();
   });
 
   it('login rejects with API error message', async () => {

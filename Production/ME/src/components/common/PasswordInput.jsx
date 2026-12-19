@@ -12,6 +12,7 @@ export default function PasswordInput({
   id,
   required,
   autoFocus,
+  visibilityLabel = 'password',
   ...rest
 }) {
   const [visible, setVisible] = useState(false);
@@ -36,8 +37,8 @@ export default function PasswordInput({
       <button
         type="button"
         onClick={toggle}
-        aria-label={visible ? 'Hide password' : 'Show password'}
-        title={visible ? 'Hide password' : 'Show password'}
+        aria-label={(visible ? 'Hide ' : 'Show ') + visibilityLabel}
+        title={(visible ? 'Hide ' : 'Show ') + visibilityLabel}
         className="absolute right-2 top-1/2 grid min-h-8 min-w-8 -translate-y-1/2 place-items-center rounded text-gray-500 hover:text-gray-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-600"
       >
         {visible ? <EyeOff size={18} /> : <Eye size={18} />}

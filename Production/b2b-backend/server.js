@@ -13,6 +13,8 @@ import { registerSocketSessions } from './src/config/realtime.js';
 import { setupQueryTimeout } from './src/utils/queryTimeout.js';
 import { closeQueues } from './src/services/queueManager.service.js';
 import { closeNotificationQueue } from './src/queues/notification.queue.js';
+import { startPlatformMonitoring } from './src/services/platformIncidents.service.js';
+import { closeHealthQueues, reportScheduler } from './src/services/platformHealth.service.js';
 import { Server } from 'socket.io';
 import http from 'http';
 import mongoose from 'mongoose';
@@ -26,6 +28,7 @@ const PORT = process.env.PORT || 5000;
 let server;
 let io;
 let stopCronJobs;
+let stopMonitoring;
 let shutdownWorkers;
 let shuttingDown = false;
 
@@ -96,9 +99,11 @@ const startServer = async () => {
         startCronJobs();
       } else {
         logger.info('Cron jobs disabled in test environment');
+        reportScheduler('not_configured', 'Scheduled jobs are disabled.');
       }
     } catch (err) {
       logger.warn('⚠️ Cron jobs not started:', err.message);
+      reportScheduler('unavailable', 'Scheduled jobs did not start.');
     }
 
     // 🚀 Start BullMQ workers
@@ -120,6 +125,7 @@ const startServer = async () => {
     // 🚀 Start server
     server = httpServer.listen(PORT, '0.0.0.0', () => {
       logger.info(`Server running on http://localhost:${PORT}`);
+      if (process.env.NODE_ENV !== 'test') stopMonitoring = startPlatformMonitoring();
     });
 
     // 🔥 Handle server errors
@@ -141,6 +147,7 @@ const shutdown = async (signal) => {
 
   try {
     // Socket.IO closes the attached HTTP server as well as its sockets.
+    stopMonitoring?.();
     const cronStopped = stopCronJobs?.();
     if (io) {
       await io.close();
@@ -156,7 +163,7 @@ const shutdown = async (signal) => {
     } catch (err) {
       logger.warn('Workers shutdown skipped:', err.message);
     }
-    const queues = await Promise.allSettled([closeQueues(), closeNotificationQueue()]);
+    const queues = await Promise.allSettled([closeQueues(), closeNotificationQueue(), closeHealthQueues()]);
     if (queues.some((result) => result.status === 'rejected')) {
       logger.warn('One or more BullMQ producer queues failed to close');
     }

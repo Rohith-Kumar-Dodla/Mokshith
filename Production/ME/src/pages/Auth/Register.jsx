@@ -1,335 +1,162 @@
-import { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+﻿import { useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
-import Navbar from '../../components/Navbar';
-import Card from '../../components/Card';
-import Button from '../../components/Button';
-import { FaUser, FaEnvelope, FaPhone, FaLock, FaBuilding } from 'react-icons/fa';
-import { ArrowRight } from 'lucide-react';
+import { FiArrowRight, FiCheckCircle, FiMapPin, FiShield } from 'react-icons/fi';
+import AccountFrame from './AccountFrame';
+import ApplicationContact from './ApplicationContact';
 import PasswordInput from '../../components/common/PasswordInput';
 import VendorAddressFields from '../../components/vendor/VendorAddressFields';
 import { getPasswordRequirementsText, validatePasswordLength } from '../../utils/authValidationPolicy';
 import { EMPTY_VENDOR_ADDRESS, buildVendorAddressPayload } from '../../utils/vendorAddress';
 
-const Register = () => {
-  const navigate = useNavigate();
-  const { register } = useAuth();
-  const [formData, setFormData] = useState({
-    businessName: '',
-    ownerName: '',
-    email: '',
-    phone: '',
-    gstNumber: '',
-    password: '',
-    confirmPassword: '',
-    address: { ...EMPTY_VENDOR_ADDRESS },
-  });
-  const [errors, setErrors] = useState({});
-  const [loading, setLoading] = useState(false);
-
-  const validateForm = () => {
-    const newErrors = {};
-
-    if (!formData.businessName.trim()) {
-      newErrors.businessName = 'Business name is required';
-    }
-
-    if (!formData.ownerName.trim()) {
-      newErrors.ownerName = 'Owner name is required';
-    } else if (formData.ownerName.length < 2) {
-      newErrors.ownerName = 'Owner name must be at least 2 characters';
-    }
-
-    if (!formData.email.trim()) {
-      newErrors.email = 'Email is required';
-    } else if (!/\S+@\S+\.\S+/.test(formData.email)) {
-      newErrors.email = 'Invalid email format';
-    }
-
-    if (!formData.phone.trim()) {
-      newErrors.phone = 'Phone number is required';
-    } else if (!/^\d{10}$/.test(formData.phone.replace(/\D/g, ''))) {
-      newErrors.phone = 'Phone number must be 10 digits';
-    }
-
-    if (formData.gstNumber.trim() && !/^[a-zA-Z0-9]{15}$/.test(formData.gstNumber.trim())) {
-      newErrors.gstNumber = 'Invalid GST number format';
-    }
-
-    const addressErrors = {};
-    const { address } = formData;
-    if (!address.line1?.trim()) addressErrors.line1 = 'Address line 1 is required';
-    if (!address.area?.trim()) addressErrors.area = 'Area is required';
-    if (!address.city?.trim()) addressErrors.city = 'City is required';
-    if (!address.district?.trim()) addressErrors.district = 'District is required';
-    if (!address.state?.trim()) addressErrors.state = 'State is required';
-    if (!address.country?.trim()) addressErrors.country = 'Country is required';
-    if (!/^\d{6}$/.test(String(address.pincode || '').replace(/\D/g, ''))) {
-      addressErrors.pincode = 'Pincode must be 6 digits';
-    }
-    if (Object.keys(addressErrors).length > 0) {
-      newErrors.address = addressErrors;
-    }
-
-    const passwordError = validatePasswordLength(formData.password);
-    if (passwordError) {
-      newErrors.password = passwordError;
-    }
-
-    if (!formData.confirmPassword) {
-      newErrors.confirmPassword = 'Please confirm your password';
-    } else if (formData.password !== formData.confirmPassword) {
-      newErrors.confirmPassword = 'Passwords do not match';
-    }
-
-    setErrors(newErrors);
-    return Object.keys(newErrors).length === 0;
-  };
-
-  const handleChange = (e) => {
-    setFormData({
-      ...formData,
-      [e.target.name]: e.target.value,
-    });
-    setErrors({
-      ...errors,
-      [e.target.name]: '',
-    });
-  };
-
-  const handleSubmit = async (e) => {
-    e.preventDefault();
-
-    if (!validateForm()) {
-      return;
-    }
-
-    setLoading(true);
-
-    try {
-      await register({
-        businessName: formData.businessName.trim(),
-        ownerName: formData.ownerName.trim(),
-        name: formData.ownerName.trim(),
-        email: formData.email.trim(),
-        phone: formData.phone,
-        gstNumber: formData.gstNumber.trim(),
-        password: formData.password,
-        address: buildVendorAddressPayload(formData.address),
-      });
-
-      navigate('/login', {
-        state: {
-          message: 'Vendor registration submitted successfully. Waiting for Super Admin approval.',
-          email: formData.email,
-        },
-      });
-    } catch (err) {
-      setErrors({
-        ...errors,
-        submit: err?.message || 'Registration failed. Please try again.',
-      });
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  return (
-    <div className="min-h-screen bg-background">
-      <Navbar />
-
-      <div className="pt-24 sm:pt-32 pb-16 sm:pb-20 px-4 sm:px-6 lg:px-8">
-        <div className="max-w-2xl mx-auto">
-          <Card>
-            <div className="text-center mb-6 sm:mb-8">
-              <h1 className="text-2xl sm:text-3xl font-bold text-primary mb-2">Vendor Registration</h1>
-              <p className="text-sm sm:text-base text-gray-600">
-                Register your business to join our B2B platform
-              </p>
-            </div>
-
-            {errors.submit && (
-              <div className="bg-danger bg-opacity-10 border border-danger text-danger px-4 py-3 rounded-lg mb-6">
-                {errors.submit}
-              </div>
-            )}
-
-            <form onSubmit={handleSubmit} className="space-y-4 sm:space-y-5">
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-2">Business Name</label>
-                <div className="relative">
-                  <FaBuilding className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400" />
-                  <input
-                    type="text"
-                    name="businessName"
-                    value={formData.businessName}
-                    onChange={handleChange}
-                    className={`input-field pl-10 h-12 ${errors.businessName ? 'border-danger' : ''}`}
-                    placeholder="Enter your business name"
-                    required
-                  />
-                </div>
-                {errors.businessName && (
-                  <p className="text-danger text-sm mt-1">{errors.businessName}</p>
-                )}
-              </div>
-
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-2">Owner Name</label>
-                <div className="relative">
-                  <FaUser className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400" />
-                  <input
-                    type="text"
-                    name="ownerName"
-                    value={formData.ownerName}
-                    onChange={handleChange}
-                    className={`input-field pl-10 h-12 ${errors.ownerName ? 'border-danger' : ''}`}
-                    placeholder="Enter owner name"
-                    required
-                  />
-                </div>
-                {errors.ownerName && (
-                  <p className="text-danger text-sm mt-1">{errors.ownerName}</p>
-                )}
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-2">Email Address</label>
-                  <div className="relative">
-                    <FaEnvelope className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400" />
-                    <input
-                      type="email"
-                      name="email"
-                      value={formData.email}
-                      onChange={handleChange}
-                      className={`input-field pl-10 h-12 ${errors.email ? 'border-danger' : ''}`}
-                      placeholder="Enter your email"
-                      required
-                    />
-                  </div>
-                  {errors.email && (
-                    <p className="text-danger text-sm mt-1">{errors.email}</p>
-                  )}
-                </div>
-
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-2">Mobile Number</label>
-                  <div className="relative">
-                    <FaPhone className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400" />
-                    <input
-                      type="tel"
-                      name="phone"
-                      value={formData.phone}
-                      onChange={handleChange}
-                      className={`input-field pl-10 h-12 ${errors.phone ? 'border-danger' : ''}`}
-                      placeholder="10-digit mobile number"
-                      required
-                    />
-                  </div>
-                  {errors.phone && (
-                    <p className="text-danger text-sm mt-1">{errors.phone}</p>
-                  )}
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-2">GST Number (optional)</label>
-                <input
-                  type="text"
-                  name="gstNumber"
-                  value={formData.gstNumber}
-                  onChange={handleChange}
-                  className={`input-field h-12 uppercase ${errors.gstNumber ? 'border-danger' : ''}`}
-                  placeholder="Enter GST number"
-                />
-                {errors.gstNumber && (
-                  <p className="text-danger text-sm mt-1">{errors.gstNumber}</p>
-                )}
-              </div>
-
-              <div className="border-t border-gray-100 pt-4">
-                <h2 className="text-base font-semibold text-gray-900 mb-3">Business Address</h2>
-                <p className="text-sm text-gray-500 mb-4">
-                  This address will be used as your default delivery address for orders.
-                </p>
-                <VendorAddressFields
-                  value={formData.address}
-                  onChange={(address) => setFormData({ ...formData, address })}
-                  errors={errors.address || {}}
-                  idPrefix="register-address"
-                />
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-2">Password</label>
-                  <div className="relative">
-                    <FaLock className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400" />
-                    <PasswordInput
-                      name="password"
-                      value={formData.password}
-                      onChange={handleChange}
-                      className={`input-field pl-10 h-12 ${errors.password ? 'border-danger' : ''}`}
-                      placeholder="Create a password"
-                      required
-                    />
-                  </div>
-                  {errors.password && (
-                    <p className="text-danger text-sm mt-1">{errors.password}</p>
-                  )}
-                  <p className="text-gray-500 text-sm mt-1">{getPasswordRequirementsText()}</p>
-                </div>
-
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-2">Confirm Password</label>
-                  <div className="relative">
-                    <FaLock className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400" />
-                    <PasswordInput
-                      name="confirmPassword"
-                      value={formData.confirmPassword}
-                      onChange={handleChange}
-                      className={`input-field pl-10 h-12 ${errors.confirmPassword ? 'border-danger' : ''}`}
-                      placeholder="Confirm your password"
-                      required
-                    />
-                  </div>
-                  {errors.confirmPassword && (
-                    <p className="text-danger text-sm mt-1">{errors.confirmPassword}</p>
-                  )}
-                </div>
-              </div>
-
-              <Button
-                type="submit"
-                className="w-full h-12 group"
-                disabled={loading}
-              >
-                <span>{loading ? 'Creating Account...' : 'Register as Vendor'}</span>
-                {!loading && (
-                  <ArrowRight
-                    size={18}
-                    strokeWidth={2}
-                    className="transition-transform duration-200 group-hover:translate-x-0.5"
-                    aria-hidden="true"
-                  />
-                )}
-              </Button>
-            </form>
-
-            <div className="mt-4 sm:mt-6 text-center">
-              <p className="text-sm sm:text-base text-gray-600">
-                Already have an account?{' '}
-                <Link to="/login" className="text-secondary hover:text-primary font-semibold">
-                  Sign in here
-                </Link>
-              </p>
-            </div>
-          </Card>
-        </div>
-      </div>
-    </div>
-  );
+const steps = ['Account details', 'Business details', 'Review application'];
+const initial = {
+  businessName: '', ownerName: '', email: '', phone: '', gstNumber: '', password: '', confirmPassword: '',
+  address: { ...EMPTY_VENDOR_ADDRESS },
 };
 
-export default Register;
+function validate(values, stage) {
+  const errors = {};
+  if (stage === 0) {
+    if (values.ownerName.trim().length < 2) errors.ownerName = 'Enter your full name.';
+    if (!/^\S+@\S+\.\S+$/.test(values.email.trim())) errors.email = 'Enter a valid email address.';
+    if (!/^\d{10}$/.test(values.phone)) errors.phone = 'Enter a 10-digit mobile number.';
+    const passwordError = validatePasswordLength(values.password);
+    if (passwordError) errors.password = passwordError;
+    if (!values.confirmPassword || values.password !== values.confirmPassword) errors.confirmPassword = 'Passwords do not match.';
+  } else {
+    if (values.businessName.trim().length < 2) errors.businessName = 'Enter a business name.';
+    if (values.gstNumber && !/^\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/.test(values.gstNumber)) errors.gstNumber = 'Enter a valid GSTIN.';
+    const addressErrors = {};
+    for (const [key, label] of Object.entries({ line1: 'Address line 1', area: 'Area', city: 'City', district: 'District', state: 'State', country: 'Country' })) {
+      if (!values.address[key]?.trim()) addressErrors[key] = label + ' is required.';
+    }
+    if (!/^\d{6}$/.test(values.address.pincode || '')) addressErrors.pincode = 'Enter a six-digit PIN code.';
+    if (Object.keys(addressErrors).length) errors.address = addressErrors;
+  }
+  return errors;
+}
+
+function Field({ name, label, error, note, password = false, ...props }) {
+  const id = 'application-' + name;
+  const Input = password ? PasswordInput : 'input';
+  return <div className="vc-auth-field">
+    <label htmlFor={id}>{label}</label>
+    <Input id={id} name={name} className="vc-input" aria-invalid={error ? 'true' : undefined}
+      aria-describedby={error || note ? id + '-hint' : undefined} {...props} />
+    {(error || note) && <p id={id + '-hint'} className={error ? 'vc-auth-error' : 'vc-auth-meta'}>{error || note}</p>}
+  </div>;
+}
+
+export default function Register() {
+  const { register } = useAuth();
+  const [fields, setFields] = useState(initial);
+  const [step, setStep] = useState(0);
+  const [errors, setErrors] = useState({});
+  const [submitting, setSubmitting] = useState(false);
+  const [application, setApplication] = useState(null);
+  const form = useRef(null);
+  const heading = useRef(null);
+  const inFlight = useRef(false);
+  const update = event => {
+    const { name, value } = event.target;
+    const normalized = name === 'gstNumber' ? value.toUpperCase() : name === 'phone' ? value.replace(/\D/g, '') : value;
+    setFields(previous => ({ ...previous, [name]: normalized }));
+    setErrors(previous => ({ ...previous, [name]: undefined, submit: undefined }));
+  };
+  const move = next => {
+    setErrors({});
+    setStep(next);
+    requestAnimationFrame(() => heading.current?.focus());
+  };
+
+  async function submit(event) {
+    event.preventDefault();
+    if (inFlight.current) return;
+    if (step < 2) {
+      const issues = validate(fields, step);
+      if (Object.keys(issues).length) {
+        setErrors(issues);
+        requestAnimationFrame(() => form.current?.querySelector('[aria-invalid=true]')?.focus());
+      } else move(step + 1);
+      return;
+    }
+    inFlight.current = true;
+    setSubmitting(true);
+    setErrors({});
+    try {
+      const result = await register({
+        ownerName: fields.ownerName.trim(), email: fields.email.trim(), phone: fields.phone,
+        businessName: fields.businessName.trim(), gstNumber: fields.gstNumber, password: fields.password,
+        address: buildVendorAddressPayload(fields.address),
+      });
+      setApplication({
+        businessName: result.user?.businessName || fields.businessName,
+        reference: result.application?.reference || result.user?.applicationReference,
+      });
+      setFields(initial);
+      requestAnimationFrame(() => heading.current?.focus());
+    } catch (failure) {
+      setErrors({ submit: failure.message || 'We could not submit your application. Try again.' });
+    } finally {
+      inFlight.current = false;
+      setSubmitting(false);
+    }
+  }
+
+  const aside = <>
+    <h2><FiShield aria-hidden="true" /> Business account approval</h2>
+    <p>DailyDropp reviews your business details before enabling wholesale ordering. You can check your application by signing in with the details you enter here.</p>
+    <h2><FiMapPin aria-hidden="true" /> Registered business address</h2>
+    <p>Use the address where your business receives orders. The review does not guarantee delivery coverage.</p>
+  </>;
+
+  if (application) return <AccountFrame title="Application submitted" aside={aside}>
+    <h2 ref={heading} tabIndex={-1}><FiCheckCircle aria-hidden="true" /> Awaiting review</h2>
+    <dl className="vc-auth-review">
+      <div><dt>Business</dt><dd>{application.businessName}</dd></div>
+      {application.reference && <div><dt>Application reference</dt><dd>{application.reference}</dd></div>}
+    </dl>
+    <p>The Super Admin will review your application before your account can place orders.</p>
+    <div className="vc-auth-actions"><Link className="vc-button" to="/login">Check application status</Link><Link className="vc-link" to="/">Return to storefront</Link></div>
+    <ApplicationContact />
+  </AccountFrame>;
+
+  const common = name => ({ name, value: fields[name], onChange: update, error: errors[name] });
+  return <AccountFrame title="Vendor registration" description="Apply for a wholesale buying account." aside={aside}>
+    <ol className="vc-auth-progress" aria-label="Application progress">
+      {steps.map((label, index) => <li key={label} aria-current={step === index ? 'step' : undefined}>{index + 1}. {label}</li>)}
+    </ol>
+    <form className="vc-auth-form" ref={form} onSubmit={submit} noValidate>
+      <h2 ref={heading} tabIndex={-1}>{steps[step]}</h2>
+      {step === 0 && <>
+        <Field {...common('ownerName')} label="Full name" autoComplete="name" maxLength={100} required />
+        <Field {...common('email')} label="Email address" type="email" autoComplete="email" maxLength={254} required />
+        <Field {...common('phone')} label="Mobile number" type="tel" inputMode="numeric" autoComplete="tel-national" maxLength={10} required />
+        <Field {...common('password')} label="Password" password autoComplete="new-password" note={getPasswordRequirementsText()} required />
+        <Field {...common('confirmPassword')} label="Confirm password" password visibilityLabel="password confirmation" autoComplete="new-password" required />
+      </>}
+      {step === 1 && <>
+        <Field {...common('businessName')} label="Business name" autoComplete="organization" maxLength={200} required />
+        <Field {...common('gstNumber')} label="GSTIN (optional)" maxLength={15} />
+        <fieldset><legend className="vc-auth-meta">Registered business address</legend>
+          <VendorAddressFields idPrefix="register-address" value={fields.address} errors={errors.address}
+            onChange={address => setFields(previous => ({ ...previous, address }))} />
+        </fieldset>
+      </>}
+      {step === 2 && <>
+        <dl className="vc-auth-review">
+          <div><dt>Account contact</dt><dd>{fields.ownerName}<br />{fields.email}<br />{fields.phone}</dd></div>
+          <div><dt>Business</dt><dd>{fields.businessName}{fields.gstNumber && <><br />{fields.gstNumber}</>}</dd></div>
+          <div><dt>Registered business address</dt><dd>{[fields.address.line1, fields.address.line2, fields.address.area, fields.address.city, fields.address.district, fields.address.state, fields.address.pincode, fields.address.country].filter(Boolean).join(', ')}</dd></div>
+        </dl>
+        <p className="vc-auth-meta">Your business account will be available once the application is approved.</p>
+      </>}
+      {errors.submit && <p className="vc-cart-alert" role="alert">{errors.submit}</p>}
+      <div className="vc-auth-actions">
+        {step > 0 && <button type="button" className="vc-outline" disabled={submitting} onClick={() => move(step - 1)}>Back</button>}
+        <button type="submit" className="vc-button" disabled={submitting}>{step < 2 ? 'Continue' : submitting ? 'Submitting…' : 'Submit application'} <FiArrowRight aria-hidden="true" /></button>
+      </div>
+    </form>
+  </AccountFrame>;
+}

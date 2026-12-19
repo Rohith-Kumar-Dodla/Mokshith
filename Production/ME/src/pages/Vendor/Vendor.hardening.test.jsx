@@ -20,6 +20,8 @@ vi.mock('../../hooks/useCategories');
 describe('Vendor Dashboard KPI drill-down', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    useCart.mockReturnValue({ addToCart: vi.fn() });
+    useCategories.mockReturnValue({ categories: [] });
     useProducts.mockReturnValue({ products: [], loading: false });
     useOrders.mockReturnValue({
       orders: [
@@ -32,6 +34,7 @@ describe('Vendor Dashboard KPI drill-down', () => {
     });
     useWishlist.mockReturnValue({ itemCount: 4 });
     useVendorAnalytics.mockReturnValue({
+      orders: useOrders().orders,
       analytics: {
         summary: {
           totalOrders: 3,

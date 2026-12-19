@@ -266,7 +266,7 @@ const Vendors = () => {
                         >
                           <FiEye size={14} className="text-blue-600" />
                         </button>
-                        {vendor.status === 'pending' && (
+                        {vendor.raw?.role !== 'VENDOR' && vendor.status === 'pending' && (
                           <>
                             <button
                               type="button"
@@ -288,7 +288,7 @@ const Vendors = () => {
                             </button>
                           </>
                         )}
-                        {vendor.status === 'approved' && (
+                        {vendor.raw?.role !== 'VENDOR' && vendor.status === 'approved' && (
                           <button
                             type="button"
                             disabled={actionLoading}

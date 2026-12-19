@@ -19,6 +19,8 @@ const orderSchema = new mongoose.Schema(
           required: true,
         },
         name: { type: String, required: true },
+        unit: String,
+        packSize: String,
         price: { type: Number, required: true },
         quantity: { type: Number, required: true, min: 1 },
         discountPercent: { type: Number, default: 0 },
@@ -152,7 +154,18 @@ const orderSchema = new mongoose.Schema(
       index: true,
     },
     supplierAllocationLock: { type: Boolean, default: false },
+    warehouseReceiptRequired: { type: Boolean, default: false },
     paymentOperation: { type: { id: String, startedAt: Date }, default: null, select: false },
+    inventoryReservation: {
+      type: {
+        _id: false,
+        state: { type: String, enum: ['HELD', 'CONSUMED', 'RELEASED', 'EXPIRED'], required: true },
+        signature: String,
+        expiresAt: Date,
+        allocations: [{ _id: false, inventoryId: mongoose.Schema.Types.ObjectId, productId: mongoose.Schema.Types.ObjectId, quantity: Number }],
+      },
+      select: false,
+    },
     returnRequestId: { type: mongoose.Schema.Types.ObjectId, ref: 'ReturnRequest', unique: true, sparse: true, index: true },
     replacementForOrderId: { type: mongoose.Schema.Types.ObjectId, ref: 'Order', default: null, index: true },
 

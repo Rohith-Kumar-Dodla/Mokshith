@@ -1,6 +1,15 @@
 import AppError from '../../errors/AppError.js';
 import { ORDER_STATUS } from '../../constants/orderStatus.js';
 
+export const needsInventoryReview = order =>
+  Boolean(order.metadata?.inventoryNeedsReview || order.metadata?.capturedPaymentNeedsReview);
+
+export function assertInventoryClearedForFulfilment(order) {
+  if (needsInventoryReview(order)) {
+    throw new AppError('Inventory reconciliation is required before fulfilment.', 409, 'INVENTORY_REVIEW_REQUIRED');
+  }
+}
+
 const transitions = {
   [ORDER_STATUS.CREATED]: [
     ORDER_STATUS.PENDING_PAYMENT,

@@ -76,10 +76,10 @@ const AssignedOrders = () => {
 
   if (loading && assignments.length === 0) {
     return (
-      <div className="space-y-4 sm:space-y-6">
+      <div className="op-page">
         <div>
           <h1 className="text-xl sm:text-2xl lg:text-3xl font-bold text-gray-900">Assigned Deliveries</h1>
-          <p className="text-xs sm:text-sm text-gray-600 mt-1">Loading assigned orders...</p>
+          <p className="text-sm text-slate-600 mt-1">Loading assigned orders...</p>
         </div>
       </div>
     );
@@ -87,7 +87,7 @@ const AssignedOrders = () => {
 
   if (error) {
     return (
-      <div className="space-y-4 sm:space-y-6">
+      <div className="op-page">
         <div>
           <h1 className="text-xl sm:text-2xl lg:text-3xl font-bold text-gray-900">Assigned Deliveries</h1>
           <p className="text-xs sm:text-sm text-red-600 mt-1">{error}</p>
@@ -97,17 +97,17 @@ const AssignedOrders = () => {
   }
 
   return (
-    <div className="space-y-4 sm:space-y-6">
+    <div className="op-page">
       <div>
         <h1 className="text-xl sm:text-2xl lg:text-3xl font-bold text-gray-900">Assigned Deliveries</h1>
-        <p className="text-xs sm:text-sm text-gray-600 mt-1">View and manage your assigned orders</p>
+        <p className="text-sm text-slate-600 mt-1">View and manage your assigned orders</p>
       </div>
       {error ? <div role="alert" className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div> : null}
 
       {offers.filter((offer) => offer.status === 'OFFERED').length > 0 ? (
         <section className="space-y-3" aria-label="New delivery offers">
           <div><h2 className="text-lg font-bold text-gray-900">New delivery offers</h2><p className="text-sm text-gray-600">Review the earnings and route before accepting.</p></div>
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          <div className="op-delivery-grid">
             {offers.filter((offer) => offer.status === 'OFFERED').map((offer) => (
               <DeliveryOfferCard
                 key={offer._id}
@@ -121,30 +121,30 @@ const AssignedOrders = () => {
         </section>
       ) : null}
 
-      <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-2 sm:gap-4">
-        <div className="bg-white rounded-xl border border-gray-200 p-2 sm:p-4">
+      <div className="op-metric-grid">
+        <div className="sa-metric">
           <p className="text-xs sm:text-sm text-gray-600">Total</p>
           <p className="text-lg sm:text-2xl font-bold text-gray-900">{stats.total}</p>
         </div>
-        <div className="bg-white rounded-xl border border-gray-200 p-2 sm:p-4">
+        <div className="sa-metric">
           <p className="text-xs sm:text-sm text-gray-600">Assigned</p>
           <p className="text-lg sm:text-2xl font-bold text-blue-600">{stats.assigned}</p>
         </div>
-        <div className="bg-white rounded-xl border border-gray-200 p-2 sm:p-4">
+        <div className="sa-metric">
           <p className="text-xs sm:text-sm text-gray-600">Accepted</p>
           <p className="text-lg sm:text-2xl font-bold text-indigo-600">{stats.accepted}</p>
         </div>
-        <div className="bg-white rounded-xl border border-gray-200 p-2 sm:p-4">
+        <div className="sa-metric">
           <p className="text-xs sm:text-sm text-gray-600">Picked Up</p>
           <p className="text-lg sm:text-2xl font-bold text-purple-600">{stats.pickedUp}</p>
         </div>
-        <div className="bg-white rounded-xl border border-gray-200 p-2 sm:p-4">
+        <div className="sa-metric">
           <p className="text-xs sm:text-sm text-gray-600">Out for Delivery</p>
           <p className="text-lg sm:text-2xl font-bold text-orange-600">{stats.outForDelivery}</p>
         </div>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 sm:gap-6">
+      <div className="op-fields grid grid-cols-1 gap-3 lg:grid-cols-3">
         <div className="lg:col-span-2">
           <SearchBar
             placeholder="Search by order ID, vendor, or location..."
@@ -160,12 +160,12 @@ const AssignedOrders = () => {
       </div>
 
       {filteredOrders.length === 0 ? (
-        <div className="bg-white rounded-xl border border-gray-200 p-8 sm:p-12 text-center">
+        <div className="op-panel p-8 sm:p-12 text-center">
           <p className="text-sm sm:text-base text-gray-500">No orders found</p>
           <p className="text-xs sm:text-sm text-gray-400 mt-2">Try adjusting your search or filters</p>
         </div>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-6">
+        <div className="op-delivery-grid">
           {filteredOrders.map((order) => (
             <DeliveryCard key={order.id} order={order} />
           ))}

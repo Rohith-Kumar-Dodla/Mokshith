@@ -8,8 +8,9 @@ import { createDeleteRequestSchema, listDeleteRequestsSchema, rejectDeleteReques
 
 const router = express.Router();
 router.use(protect, csrfProtection);
-router.post('/', authorize('ADMIN', 'VENDOR', 'DELIVERY_PARTNER', 'SUPPLIER'), validate(createDeleteRequestSchema), controller.create);
+router.post('/', authorize('ADMIN'), validate(createDeleteRequestSchema), controller.create);
 router.get('/', authorize('SUPER_ADMIN'), validate(listDeleteRequestsSchema), controller.list);
+router.get('/:id', authorize('SUPER_ADMIN'), controller.getById);
 router.patch('/:id/approve', authorize('SUPER_ADMIN'), controller.approve);
 router.patch('/:id/reject', authorize('SUPER_ADMIN'), validate(rejectDeleteRequestSchema), controller.reject);
 export default router;

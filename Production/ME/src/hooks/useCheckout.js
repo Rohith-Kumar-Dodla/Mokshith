@@ -17,7 +17,7 @@ const PAYMENT_METHOD_MAP = {
   upi: 'UPI',
   credit: 'CREDIT',
   online: 'ONLINE',
-  hybrid: 'ONLINE',
+  hybrid: 'HYBRID',
   card: 'CARD',
   // Map frontend Razorpay selection to backend 'ONLINE' enum to match payment model
   razorpay: 'ONLINE',
@@ -93,15 +93,21 @@ export function buildShippingAddress(formData) {
   };
 }
 
-async function processOnlinePayment(orderId, mappedOrder, formData) {
-  const paymentInit = unwrapPayload(await paymentService.initiatePayment(orderId));
+export async function payExistingOrder(orderId, mappedOrder, formData = {}) {
+  let paymentInit;
+  try {
+    paymentInit = unwrapPayload(await paymentService.initiatePayment(orderId));
+  } catch (error) {
+    if (mappedOrder?.paymentMethod === 'HYBRID' && (error.response?.data?.error?.code || error.response?.data?.code) === 'HYBRID_NOT_INITIALIZED') {
+      return processHybridPayment(orderId, mappedOrder, formData, mappedOrder.amount);
+    }
+    throw error;
+  }
   const gateway = paymentInit?.gateway ?? paymentInit?.data?.gateway ?? {};
-  const paymentAmount = Number(
-    gateway.amount ? gateway.amount / 100 : mappedOrder?.amount ?? 0
-  );
 
   const verificationPayload = await openRazorpayCheckout({
-    amount: paymentAmount,
+    amountMinor: gateway.amount,
+    publicKeyId: gateway.publicKeyId,
     currency: gateway.currency || 'INR',
     orderId,
     razorpayOrderId: gateway.id || gateway.order_id || gateway.gatewayOrderId,
@@ -112,12 +118,7 @@ async function processOnlinePayment(orderId, mappedOrder, formData) {
   });
 
   await paymentService.verifyPayment(verificationPayload);
-
-  return {
-    ...mappedOrder,
-    paymentStatus: 'paid',
-    backendStatus: 'CONFIRMED',
-  };
+  return mapBackendOrder(unwrapPayload(await orderService.getOrderById(orderId)));
 }
 
 async function processHybridPayment(orderId, mappedOrder, formData, totalAmount) {
@@ -130,21 +131,13 @@ async function processHybridPayment(orderId, mappedOrder, formData, totalAmount)
     })
   );
 
-  if (hybridResult.paidFullyByCredit) {
-    return {
-      ...mappedOrder,
-      paymentStatus: 'paid',
-      backendStatus: 'CONFIRMED',
-      creditUsed: hybridResult.creditUsed,
-    };
-  }
+  if (hybridResult.paidFullyByCredit) return mapBackendOrder(unwrapPayload(await orderService.getOrderById(orderId)));
 
   const gateway = hybridResult.gateway || {};
-  const remainingAmount = Number(hybridResult.remainingAmount || 0);
-  const paymentAmount = gateway.amount ? gateway.amount / 100 : remainingAmount;
 
   const verificationPayload = await openRazorpayCheckout({
-    amount: paymentAmount,
+    amountMinor: gateway.amount,
+    publicKeyId: gateway.publicKeyId,
     currency: 'INR',
     orderId,
     razorpayOrderId: gateway.gatewayOrderId || gateway.id,
@@ -156,23 +149,18 @@ async function processHybridPayment(orderId, mappedOrder, formData, totalAmount)
 
   await paymentService.verifyPayment(verificationPayload);
 
-  return {
-    ...mappedOrder,
-    paymentStatus: 'paid',
-    backendStatus: 'CONFIRMED',
-    creditUsed: hybridResult.creditUsed,
-  };
+  return mapBackendOrder(unwrapPayload(await orderService.getOrderById(orderId)));
 }
 
-export function useCheckout({ onSuccess } = {}) {
+export function useCheckout({ onSuccess, rememberOrder } = {}) {
   const navigate = useNavigate();
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState(null);
   const placeOrderInFlightRef = useRef(false);
 
   const finalizeSuccess = useCallback(
-    async ({ mappedOrder, paymentPending, paymentMethodId }) => {
-      if (onSuccess) {
+    async ({ mappedOrder, paymentPending, paymentMethodId, paymentMessage }) => {
+      if (onSuccess && !paymentPending) {
         await onSuccess(mappedOrder);
       }
 
@@ -182,6 +170,7 @@ export function useCheckout({ onSuccess } = {}) {
           order: mappedOrder,
           paymentPending,
           paymentMethodId,
+          paymentMessage,
         },
       });
 
@@ -210,9 +199,10 @@ export function useCheckout({ onSuccess } = {}) {
         const payload = {
           paymentMethod: mapPaymentMethodToBackend(paymentMethodId),
           idempotencyKey,
+          ...(orderTotal != null ? { expectedTotalMinor: Math.round(orderTotal * 100) } : {}),
         };
 
-        if (shippingAddress?.addressLine) {
+        if (!formData.useRegisteredAddress && shippingAddress?.addressLine) {
           payload.shippingAddress = shippingAddress;
         }
 
@@ -254,15 +244,26 @@ export function useCheckout({ onSuccess } = {}) {
         const orderPayload = unwrapPayload(response);
         let mappedOrder = mapBackendOrder(orderPayload);
         const orderId = mappedOrder?.id;
-        const totalAmount = Number(orderTotal ?? mappedOrder?.amount ?? 0);
+        if (!orderId) throw new Error('The server did not return an order reference. Check My Orders before trying again.');
+        const totalAmount = mappedOrder.amount;
         let paymentPending = mappedOrder?.backendStatus === 'PENDING_PAYMENT';
+        let paymentMessage;
 
-        if (HYBRID_PAYMENT_METHODS.has(paymentMethodId)) {
-          mappedOrder = await processHybridPayment(orderId, mappedOrder, formData, totalAmount);
-          paymentPending = false;
-        } else if (ONLINE_PAYMENT_METHODS.has(paymentMethodId)) {
-          mappedOrder = await processOnlinePayment(orderId, mappedOrder, formData);
-          paymentPending = false;
+        if (HYBRID_PAYMENT_METHODS.has(paymentMethodId) || ONLINE_PAYMENT_METHODS.has(paymentMethodId)) {
+          rememberOrder?.(orderId);
+          try {
+            if (mappedOrder.paymentStatus !== 'paid') {
+              const verified = HYBRID_PAYMENT_METHODS.has(paymentMethodId)
+                ? await processHybridPayment(orderId, mappedOrder, formData, totalAmount)
+                : await payExistingOrder(orderId, mappedOrder, formData);
+              if (verified?.id) mappedOrder = verified;
+            }
+          } catch (paymentError) {
+            paymentMessage = paymentError.code === 'CHECKOUT_DISMISSED' ? paymentError.message
+              : getUserFacingErrorMessage(paymentError, 'Payment is awaiting confirmation.');
+          }
+          paymentPending = mappedOrder.paymentStatus !== 'paid';
+          if (!paymentPending) rememberOrder?.(null);
         } else if (BANK_TRANSFER_METHODS.has(paymentMethodId)) {
           if (onSuccess) {
             await onSuccess(mappedOrder);
@@ -280,19 +281,20 @@ export function useCheckout({ onSuccess } = {}) {
           mappedOrder,
           paymentPending,
           paymentMethodId,
+          paymentMessage,
         });
       } catch (submitError) {
         const message =
           getUserFacingErrorMessage(submitError, 'Failed to place order');
         setError(message);
-        throw new Error(message);
+        throw Object.assign(new Error(message), { code: submitError?.response?.data?.error?.code || submitError?.response?.data?.code || submitError?.code });
       } finally {
         placeOrderInFlightRef.current = false;
         setPlaceOrderInFlightGlobally(false);
         setSubmitting(false);
       }
     },
-    [finalizeSuccess, navigate, onSuccess]
+    [finalizeSuccess, navigate, onSuccess, rememberOrder]
   );
 
   return {

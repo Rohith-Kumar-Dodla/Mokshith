@@ -17,11 +17,13 @@ export function MaintenanceProvider({ children }) {
   const [maintenanceMode, setMaintenanceMode] = useState(false);
   const [maintenanceMessage, setMaintenanceMessage] = useState('');
   const [loading, setLoading] = useState(true);
+  const [publicConfig, setPublicConfig] = useState(null);
 
   const refreshMaintenanceStatus = useCallback(async () => {
     try {
       const response = await api.get('/settings/public/config');
       const payload = unwrapPayload(response);
+      setPublicConfig(payload);
       setMaintenanceMode(Boolean(payload?.maintenanceMode));
       setMaintenanceMessage(
         getFriendlyMaintenanceMessage(payload?.maintenanceMessage)
@@ -43,9 +45,10 @@ export function MaintenanceProvider({ children }) {
       maintenanceMode,
       maintenanceMessage,
       loading,
+      publicConfig,
       refreshMaintenanceStatus,
     }),
-    [maintenanceMode, maintenanceMessage, loading, refreshMaintenanceStatus]
+    [maintenanceMode, maintenanceMessage, loading, publicConfig, refreshMaintenanceStatus]
   );
 
   return (

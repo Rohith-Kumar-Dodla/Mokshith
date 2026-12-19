@@ -1,153 +1,124 @@
-import React, { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useSearchParams } from 'react-router-dom';
+import { FiAlertCircle, FiCheckCircle, FiClock } from 'react-icons/fi';
+import { useAuth } from '../../context/AuthContext';
+import useVendorCart from '../../hooks/useVendorCart';
+import { payExistingOrder } from '../../hooks/useCheckout';
 import orderService from '../../services/orderService';
+import invoiceService from '../../services/invoiceService';
+import paymentService from '../../services/paymentService';
 import { mapBackendOrder } from '../../utils/orderMapper';
-import { FiCheckCircle, FiShoppingBag, FiTruck, FiFileText } from 'react-icons/fi';
+import { getUserFacingErrorMessage, unwrapApiData } from '../../utils/apiResponse';
+import { formatCartMoney } from '../../components/vendor/CartReview';
+import { pendingOrderKey } from '../../utils/vendorCheckout';
 
-const OrderSuccess = () => {
-  const location = useLocation();
-  const stateOrder = location.state?.order;
-  const statePaymentPending = location.state?.paymentPending;
-  const statePaymentMethodId = location.state?.paymentMethodId;
-  const [searchParams] = useSearchParams();
-  const orderIdFromQuery = searchParams.get('orderId');
+export default function OrderSuccess() {
+  const { user } = useAuth();
+  const { state } = useLocation();
+  const [params] = useSearchParams();
+  const orderId = params.get('orderId');
+  const { loadCart } = useVendorCart();
+  const [order, setOrder] = useState(null);
+  const [invoiceOrderId, setInvoiceOrderId] = useState(null);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(true);
+  const lock = useRef(false);
+  const storageKey = pendingOrderKey(user);
 
-  const [order, setOrder] = useState(stateOrder || null);
-  const [loading, setLoading] = useState(!stateOrder && !!orderIdFromQuery);
-  const [, setError] = useState('');
-
-  const paymentPending = statePaymentPending;
-  const paymentMethodId = statePaymentMethodId || (order && order.paymentMethod);
-  const isBankTransfer = paymentMethodId === 'bank_transfer' || paymentMethodId === 'BANK_TRANSFER';
-  const orderNumber = order?.orderNumber || order?.id || '—';
-  const isTerminal =
-    order?.status === 'delivered' ||
-    order?.status === 'completed' ||
-    ['DELIVERED', 'COMPLETED', 'CANCELLED', 'FAILED', 'REFUNDED', 'RETURNED'].includes(
-      String(order?.backendStatus || order?.status || '').toUpperCase()
-    );
-  const estimatedDelivery = order?.estimatedDelivery;
+  const refresh = useCallback(async () => {
+    const current = mapBackendOrder(unwrapApiData(await orderService.getOrderById(orderId)));
+    if (!current?.id) throw new Error('Order details are unavailable.');
+    return current;
+  }, [orderId]);
 
   useEffect(() => {
-    let mounted = true;
-    async function fetchOrder() {
-      if (!order && orderIdFromQuery) {
-        setLoading(true);
-        try {
-          const resp = await orderService.getOrderById(orderIdFromQuery);
-          const payload = resp?.data ?? resp;
-          if (mounted) setOrder(mapBackendOrder(payload));
-        } catch (err) {
-          if (mounted) setError('Unable to load order details');
-        } finally {
-          if (mounted) setLoading(false);
-        }
-      }
-    }
-    fetchOrder();
-    return () => {
-      mounted = false;
-    };
-  }, [order, orderIdFromQuery]);
+    let active = true;
+    setOrder(null);
+    setError('');
+    if (!orderId) { setBusy(false); return undefined; }
+    setBusy(true);
+    refresh().then(current => { if (active) setOrder(current); })
+      .catch(() => { if (active) setError('Unable to load this order.'); })
+      .finally(() => { if (active) setBusy(false); });
+    return () => { active = false; };
+  }, [orderId, refresh]);
 
-  if (loading) {
-    return (
-      <div className="min-h-[60vh] flex items-center justify-center p-4">
-        <div className="text-sm text-gray-600">Loading order details...</div>
-      </div>
-    );
+  const status = order?.paymentStatus;
+  const cod = order?.paymentMethod === 'COD';
+  const bank = order?.paymentMethod === 'BANK_TRANSFER';
+  const closed = ['FAILED', 'CANCELLED', 'RETURNED', 'REFUNDED'].includes(order?.backendStatus) || ['failed', 'rejected', 'refunded'].includes(status);
+  const paid = status === 'paid';
+  const pending = order && !closed && !paid && !cod;
+  const review = !closed && (order?.raw?.metadata?.inventoryNeedsReview || order?.raw?.metadata?.capturedPaymentNeedsReview);
+  const onlinePending = pending && !review && !bank && order.paymentMethod !== 'CREDIT';
+  const invoiceCandidate = !closed && !review && (paid || cod) ? order?.id : null;
+
+  useEffect(() => {
+    if (!invoiceCandidate) return undefined;
+    let active = true;
+    invoiceService.getInvoiceByOrderId(invoiceCandidate).then(response => {
+      if (active && unwrapApiData(response)?.invoiceNumber) setInvoiceOrderId(invoiceCandidate);
+    }).catch(() => { /* The existing invoice job may still be running. */ });
+    return () => { active = false; };
+  }, [invoiceCandidate]);
+
+  useEffect(() => {
+    if ((paid || closed) && localStorage.getItem(storageKey) === orderId) {
+      localStorage.removeItem(storageKey);
+      if (paid) void loadCart();
+    }
+  }, [paid, closed, orderId, storageKey, loadCart]);
+
+  async function checkPayment(continuePayment = false) {
+    if (lock.current) return;
+    lock.current = true;
+    setBusy(true);
+    setError('');
+    try {
+      if (onlinePending) await paymentService.reconcilePayment(orderId);
+      let current = await refresh();
+      if (continuePayment && current.paymentStatus === 'pending' && !['FAILED', 'CANCELLED'].includes(current.backendStatus)) {
+        current = await payExistingOrder(orderId, current, { contactPerson: user?.name, email: user?.email, phone: user?.mobile });
+      }
+      setOrder(current);
+    } catch (failure) {
+      setError(getUserFacingErrorMessage(failure, 'Could not confirm payment. Check the status again before paying.'));
+      try { setOrder(await refresh()); } catch { /* Keep the last verified order state. */ }
+    } finally { lock.current = false; setBusy(false); }
   }
 
-  return (
-    <div className="min-h-[60vh] flex items-center justify-center p-4">
-      <div className="bg-white rounded-lg border border-gray-200 p-6 sm:p-8 max-w-md w-full text-center">
-        <div className="w-16 h-16 sm:w-20 sm:h-20 bg-green-100 rounded-full flex items-center justify-center mx-auto mb-4 sm:mb-6">
-          <FiCheckCircle className="w-8 h-8 sm:w-10 sm:h-10 text-green-600" />
-        </div>
+  if (!order) return <div className="vc-panel vc-status vc-confirmation" role={error ? 'alert' : undefined}>
+    <h1>{busy ? 'Checking order status…' : 'Order details unavailable'}</h1><p>{error || (!busy && 'Open My Orders to locate your purchase.')}</p>
+    {orderId && !busy && <button className="vc-outline" onClick={() => checkPayment()}>Try again</button>}
+    <Link className="vc-link" to="/vendor/orders">My orders</Link>
+  </div>;
 
-        <h1 className="text-xl sm:text-2xl font-bold text-gray-900 mb-2">
-          {paymentPending || isBankTransfer ? 'Order Created' : 'Order Confirmed!'}
-        </h1>
-        <p className="text-xs sm:text-sm text-gray-600 mb-4 sm:mb-6">
-          {isBankTransfer
-            ? 'Your order has been created. Complete the bank transfer and submit your payment proof.'
-            : paymentPending
-              ? 'Your order has been created and is awaiting online payment.'
-              : 'Thank you for your order. Your order has been placed successfully.'}
-        </p>
-
-        <div className="bg-gray-50 rounded-lg p-3 sm:p-4 mb-4 sm:mb-6">
-          <div className="space-y-2 sm:space-y-3">
-            <div>
-              <p className="text-xs sm:text-sm text-gray-500">Order Number</p>
-              <p className="text-base sm:text-lg font-bold text-gray-900">{orderNumber}</p>
-            </div>
-            {isTerminal ? (
-              <div>
-                <p className="text-xs sm:text-sm text-gray-500">Order Status</p>
-                <p className="text-base sm:text-lg font-semibold text-gray-900 capitalize">
-                  {String(order?.status || order?.backendStatus || 'Completed').replace(/_/g, ' ')}
-                </p>
-              </div>
-            ) : estimatedDelivery ? (
-              <div>
-                <p className="text-xs sm:text-sm text-gray-500">Estimated Delivery</p>
-                <p className="text-base sm:text-lg font-semibold text-gray-900">{estimatedDelivery}</p>
-              </div>
-            ) : null}
-            {order?.amount ? (
-              <div>
-                <p className="text-xs sm:text-sm text-gray-500">Order Total</p>
-                <p className="text-base sm:text-lg font-semibold text-gray-900">₹{Number(order.amount).toFixed(2)}</p>
-              </div>
-            ) : null}
-          </div>
-        </div>
-
-        <div className="space-y-2 sm:space-y-3">
-          {order?.id && isBankTransfer && (
-            <Link
-              to={`/vendor/orders/${order.id}/payment`}
-              className="w-full py-2.5 h-10 sm:h-12 px-4 sm:px-6 bg-blue-600 text-white rounded-lg text-xs sm:text-sm font-medium flex items-center justify-center gap-1.5 sm:gap-2 hover:bg-blue-700 transition-colors"
-            >
-              <FiFileText className="w-4 h-4" />
-              Submit Payment Proof
-            </Link>
-          )}
-          {order?.id && (
-            <Link
-              to={`/vendor/orders/${order.id}`}
-              className="w-full py-2.5 h-10 sm:h-12 px-4 sm:px-6 bg-blue-600 text-white rounded-lg text-xs sm:text-sm font-medium flex items-center justify-center gap-1.5 sm:gap-2 hover:bg-blue-700 transition-colors"
-            >
-              <FiFileText className="w-4 h-4" />
-              View Order Details
-            </Link>
-          )}
-          <Link
-            to="/vendor/orders"
-            className="w-full py-2.5 h-10 sm:h-12 px-4 sm:px-6 border border-gray-300 rounded-lg text-xs sm:text-sm font-medium text-gray-700 flex items-center justify-center gap-1.5 sm:gap-2 hover:bg-gray-50 transition-colors"
-          >
-            <FiFileText className="w-4 h-4" />
-            View All Orders
-          </Link>
-          <Link
-            to="/vendor/products"
-            className="w-full py-2.5 h-10 sm:h-12 px-4 sm:px-6 border border-gray-300 rounded-lg text-xs sm:text-sm font-medium text-gray-700 flex items-center justify-center gap-1.5 sm:gap-2 hover:bg-gray-50 transition-colors"
-          >
-            <FiShoppingBag className="w-4 h-4" />
-            Continue Shopping
-          </Link>
-        </div>
-
-        <div className="mt-4 sm:mt-6 pt-4 sm:pt-6 border-t border-gray-200">
-          <div className="flex items-center justify-center gap-1.5 sm:gap-2 text-xs sm:text-sm text-gray-600">
-            <FiTruck className="w-4 h-4" />
-            <span>You will receive order updates via email and SMS</span>
-          </div>
-        </div>
-      </div>
+  const title = closed ? 'Order needs attention' : review ? 'Payment received · order under review' : pending ? 'Order awaiting payment' : 'Order confirmed';
+  const Icon = closed ? FiAlertCircle : pending || review ? FiClock : FiCheckCircle;
+  return <article className="vc-panel vc-confirmation">
+    <div className="vc-confirmation-head" data-pending={Boolean(pending || review || closed)}><Icon size={32} aria-hidden="true" />
+      <div><h1>{title}</h1><p>{order.orderNumber}</p></div>
     </div>
-  );
-};
-
-export default OrderSuccess;
+    <dl className="vc-cart-totals">
+      <div><dt>Payment method</dt><dd>{cod ? 'Cash on delivery' : bank ? 'Bank transfer' : order.paymentMethod === 'CREDIT' ? 'Credit line' : 'Online payment'}</dd></div>
+      <div><dt>Payment status</dt><dd>{review ? 'Payment received · fulfilment under review' : paid ? 'Paid' : cod && !closed ? 'Pending collection' : closed ? status : 'Awaiting confirmation'}</dd></div>
+      {order.address && <div><dt>Delivery address</dt><dd>{order.address}</dd></div>}
+      {order.raw?.estimatedDelivery && <div><dt>Estimated delivery</dt><dd>{order.estimatedDelivery}</dd></div>}
+      <div className="vc-cart-payable"><dt>{cod && !paid && !closed ? 'Payable on delivery' : 'Order total'}</dt><dd>{formatCartMoney(order.amount)}</dd></div>
+    </dl>
+    {order.items.length > 0 && <details className="vc-checkout-review"><summary>View ordered products</summary>
+      <ul>{order.items.map((item, index) => <li key={item.productId || index}><span>{item.productName} × {item.quantity}</span><strong>{formatCartMoney(item.subtotal)}</strong></li>)}</ul>
+    </details>}
+    {(error || (pending && !review && state?.paymentMessage)) && <p role="status" className="vc-cart-alert">{error || state.paymentMessage}</p>}
+    <div className="vc-confirmation-actions">
+      {onlinePending && <><button className="vc-button" type="button" disabled={busy} onClick={() => checkPayment()}>{busy ? 'Checking payment…' : 'Check payment status'}</button>
+        <button className="vc-outline" type="button" disabled={busy} onClick={() => checkPayment(true)}>Complete payment</button></>}
+      {review && <button className="vc-outline" type="button" disabled={busy} onClick={() => checkPayment()}>Refresh order status</button>}
+      {bank && pending && <Link className="vc-button" to={`/vendor/orders/${order.id}/payment`}>Submit payment proof</Link>}
+      <Link className="vc-outline" to={`/vendor/orders/${order.id}`}>{!review && !closed && (paid || cod) ? 'Track order' : 'View order details'}</Link>
+      {invoiceCandidate && invoiceCandidate === invoiceOrderId && <Link className="vc-link" to={`/vendor/invoices/${order.id}`}>View invoice</Link>}
+      {(pending || review) && <Link className="vc-link" to="/vendor/support">Payment support</Link>}
+      <Link className="vc-link" to="/vendor/products">Continue shopping</Link>
+    </div>
+  </article>;
+}

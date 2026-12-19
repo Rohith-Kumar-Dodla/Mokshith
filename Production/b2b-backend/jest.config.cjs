@@ -2,6 +2,28 @@ const sharedConfig = {
   testEnvironment: 'node',
   setupFiles: ['<rootDir>/tests/env.setup.js'],
   setupFilesAfterEnv: ['<rootDir>/tests/setup.js'],
+  testTimeout: 30000,
+  verbose: true,
+  clearMocks: true,
+  resetMocks: true,
+  restoreMocks: true,
+  moduleNameMapper: {
+    '^@/(.*)$': '<rootDir>/src/$1',
+    '^@tests/(.*)$': '<rootDir>/tests/$1',
+  },
+  transform: {
+    '^.+\\.js$': ['babel-jest', { plugins: ['@babel/plugin-syntax-import-meta'] }],
+  },
+  globals: {
+    __DEV__: true,
+    'babel-jest': {
+      useESM: true,
+    },
+  },
+};
+
+module.exports = {
+  ...sharedConfig,
   collectCoverageFrom: [
     'src/**/*.js',
     '!src/docs/**',
@@ -43,42 +65,19 @@ const sharedConfig = {
       statements: 90,
     },
   },
-  testTimeout: 30000,
-  verbose: true,
   detectOpenHandles: false,
   forceExit: false,
-  clearMocks: true,
-  resetMocks: true,
-  restoreMocks: true,
-  moduleNameMapper: {
-    '^@/(.*)$': '<rootDir>/src/$1',
-    '^@tests/(.*)$': '<rootDir>/tests/$1',
-  },
-  transform: {
-    '^.+\\.js$': ['babel-jest', { plugins: ['@babel/plugin-syntax-import-meta'] }],
-  },
-  globals: {
-    __DEV__: true,
-    'babel-jest': {
-      useESM: true,
-    },
-  },
-};
-
-module.exports = {
-  ...sharedConfig,
+  maxWorkers: 2,
   projects: [
     {
       ...sharedConfig,
       displayName: 'unit',
       testMatch: ['**/tests/unit/**/*.test.js'],
-      maxWorkers: '50%',
     },
     {
       ...sharedConfig,
       displayName: 'integration',
       testMatch: ['**/tests/integration/**/*.test.js'],
-      maxWorkers: 1,
     },
   ],
 };
