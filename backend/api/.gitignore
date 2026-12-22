@@ -1,0 +1,171 @@
+# =================================================================
+# Node.js Dependencies
+# =================================================================
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+package-lock.json
+
+# =================================================================
+# Environment Variables (CRITICAL - DO NOT COMMIT)
+# =================================================================
+# Environment files
+.env
+**/.env
+
+.env.local
+.env.development
+.env.test
+.env.production
+*.pem
+*.key
+
+# =================================================================
+# Logs
+# =================================================================
+logs/
+*.log
+npm-debug.log*
+
+# =================================================================
+# Test Coverage
+# =================================================================
+coverage/
+.nyc_output/
+*.lcov
+
+# =================================================================
+# Build Outputs
+# =================================================================
+dist/
+build/
+out/
+
+# =================================================================
+# Uploads & User Content
+# =================================================================
+uploads/
+temp/
+*.tmp
+
+# =================================================================
+# IDE / Editor
+# =================================================================
+.vscode/
+.idea/
+*.swp
+*.swo
+*.swn
+
+# =================================================================
+# OS Files
+# =================================================================
+.DS_Store
+Thumbs.db
+.directory
+
+# =================================================================
+# Docker
+# =================================================================
+.dockerignore
+
+# =================================================================
+# Misc
+# =================================================================
+.cache/
+*.pid
+*.seed
+*.pid.lock
+tmp/
+
+# =================================================================
+# OS Files
+# =================================================================
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
+Thumbs.db
+desktop.ini
+
+# =================================================================
+# IDE / Editor
+# =================================================================
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.project
+.classpath
+.c9/
+*.launch
+.settings/
+*.sublime-workspace
+*.sublime-project
+
+# =================================================================
+# TypeScript
+# =================================================================
+*.tsbuildinfo
+*.tgz
+
+# =================================================================
+# Docker
+# =================================================================
+.dockerignore.backup
+
+# =================================================================
+# Misc
+# =================================================================
+.cache/
+.temp/
+.tmp/
+
+# Tracked application configuration
+!package-lock.json
+!.dockerignore
+
+# Preserve previously tracked log and upload evidence during relocation.
+!/logs/
+/logs/*
+!/uploads/
+/uploads/*
+!/uploads/invoices/
+/uploads/invoices/*
+!/src/uploads/
+/src/uploads/*
+!/src/uploads/invoices/
+/src/uploads/invoices/*
+!/logs/access.log
+!/logs/combined.log
+!/logs/error.log
+!/logs/exceptions.log
+!/src/uploads/invoices/invoice-ME-202605-1090.pdf
+!/src/uploads/invoices/invoice-ME-202605-1989.pdf
+!/src/uploads/invoices/invoice-ME-202605-3880.pdf
+!/src/uploads/invoices/invoice-ME-202605-4585.pdf
+!/src/uploads/invoices/invoice-ME-202605-5309.pdf
+!/src/uploads/invoices/invoice-ME-202605-9908.pdf
+!/uploads/invoices/invoice-ME-202604-1670.pdf
+!/uploads/invoices/invoice-ME-202604-2341.pdf
+!/uploads/invoices/invoice-ME-202604-2503.pdf
+!/uploads/invoices/invoice-ME-202604-2740.pdf
+!/uploads/invoices/invoice-ME-202604-2994.pdf
+!/uploads/invoices/invoice-ME-202604-3020.pdf
+!/uploads/invoices/invoice-ME-202604-4099.pdf
+!/uploads/invoices/invoice-ME-202604-6000.pdf
+!/uploads/invoices/invoice-ME-202604-6073.pdf
+!/uploads/invoices/invoice-ME-202604-6205.pdf
+!/uploads/invoices/invoice-ME-202604-7072.pdf
+!/uploads/invoices/invoice-ME-202604-8289.pdf
+!/uploads/invoices/invoice-ME-202604-8410.pdf
+!/uploads/invoices/invoice-ME-202604-9478.pdf
+!/uploads/invoices/invoice-ME-202604-9717.pdf
+!/uploads/toor-dal-500x500-1778665581216-44485cd63a30.webp
+!/uploads/toor-dal-500x500.webp

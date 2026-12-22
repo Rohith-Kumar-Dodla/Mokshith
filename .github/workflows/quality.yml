@@ -12,14 +12,14 @@ jobs:
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: Production/ME
+        working-directory: frontend/web
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version-file: .nvmrc
           cache: npm
-          cache-dependency-path: Production/ME/package-lock.json
+          cache-dependency-path: frontend/web/package-lock.json
       - run: npm ci --legacy-peer-deps
       - run: npm run lint
       - run: npm run test:unit -- --run --maxWorkers=2
@@ -30,14 +30,14 @@ jobs:
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: Production/b2b-backend
+        working-directory: backend/api
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version-file: .nvmrc
           cache: npm
-          cache-dependency-path: Production/b2b-backend/package-lock.json
+          cache-dependency-path: backend/api/package-lock.json
       - run: npm ci --legacy-peer-deps
       - run: npm run lint
       - run: npm test -- --maxWorkers=2 --workerIdleMemoryLimit=350MB

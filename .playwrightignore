@@ -1,7 +1,7 @@
 # Ignore builder tests, backend tests, and other test frameworks
 **/tools/**
 **/tools/**/*
-**/Production/b2b-backend/tests/**
+**/backend/api/tests/**
 **/*.__tests__/**
 **/*.test.*
 **/*.spec.*

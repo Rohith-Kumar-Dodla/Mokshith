@@ -16,7 +16,7 @@ export async function loadFixture(manifestPath, type) {
 export async function hashPassword(password) {
   // Try to reuse backend hashPassword utility if available
   try {
-    const mod = await import('../../../../Production/b2b-backend/src/utils/hashPassword.js');
+    const mod = await import('../../../../backend/api/src/utils/hashPassword.js');
     if (mod && typeof mod.hashPassword === 'function') {
       return await mod.hashPassword(password);
     }

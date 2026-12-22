@@ -13,8 +13,8 @@ yarn-error.log*
 pnpm-debug.log*
 package-lock.json
 **/package-lock.json
-!Production/ME/package-lock.json
-!Production/b2b-backend/package-lock.json
+!frontend/web/package-lock.json
+!backend/api/package-lock.json
 
 # =================================================================
 # Environment Variables (CRITICAL - DO NOT COMMIT)
@@ -22,11 +22,11 @@ package-lock.json
 .env
 .env.*
 !.env.example
-!Production/ME/.env.production
+!frontend/web/.env.production
 **/.env
 **/.env.*
 !**/.env.example
-!Production/ME/.env.production
+!frontend/web/.env.production
 *.pem
 *.key
 
@@ -88,8 +88,8 @@ desktop.ini
 # Docker
 # =================================================================
 .dockerignore
-!Production/ME/.dockerignore
-!Production/b2b-backend/.dockerignore
+!frontend/web/.dockerignore
+!backend/api/.dockerignore
 
 # =================================================================
 # Misc
@@ -101,3 +101,50 @@ desktop.ini
 
 
 db-backups/
+
+# Generated testing evidence
+/testing/artifacts/
+/testing/reports/web/playwright-report*/*
+!/testing/reports/web/playwright-report-admin-authorization/index.html
+!/testing/reports/web/playwright-report-admin-functional/index.html
+!/testing/reports/web/playwright-report-admin-smoke/index.html
+!/testing/reports/web/playwright-report-admin-validation/index.html
+!/testing/reports/web/playwright-report-cart-authorization/index.html
+!/testing/reports/web/playwright-report-cart-functional/index.html
+!/testing/reports/web/playwright-report-cart-smoke/index.html
+!/testing/reports/web/playwright-report-functional/index.html
+!/testing/reports/web/playwright-report-inventory-authorization/index.html
+!/testing/reports/web/playwright-report-inventory-functional/index.html
+!/testing/reports/web/playwright-report-inventory-smoke/index.html
+!/testing/reports/web/playwright-report-inventory-validation/index.html
+!/testing/reports/web/playwright-report-logistics-authorization/index.html
+!/testing/reports/web/playwright-report-logistics-functional/index.html
+!/testing/reports/web/playwright-report-logistics-smoke/index.html
+!/testing/reports/web/playwright-report-logistics-validation/index.html
+!/testing/reports/web/playwright-report-notifications-authorization/index.html
+!/testing/reports/web/playwright-report-notifications-functional/index.html
+!/testing/reports/web/playwright-report-notifications-smoke/index.html
+!/testing/reports/web/playwright-report-notifications-validation/index.html
+!/testing/reports/web/playwright-report-orders-authorization/index.html
+!/testing/reports/web/playwright-report-orders-functional/index.html
+!/testing/reports/web/playwright-report-orders-smoke/index.html
+!/testing/reports/web/playwright-report-orders-validation/index.html
+!/testing/reports/web/playwright-report-payments-authorization/index.html
+!/testing/reports/web/playwright-report-payments-functional/index.html
+!/testing/reports/web/playwright-report-payments-smoke/index.html
+!/testing/reports/web/playwright-report-payments-validation/index.html
+!/testing/reports/web/playwright-report-superadmin-authorization/index.html
+!/testing/reports/web/playwright-report-superadmin-functional/index.html
+!/testing/reports/web/playwright-report-superadmin-smoke/index.html
+!/testing/reports/web/playwright-report-superadmin-validation/index.html
+!/testing/reports/web/playwright-report-validation/index.html
+!/testing/reports/web/playwright-report-wishlist-authorization/index.html
+!/testing/reports/web/playwright-report-wishlist-functional/index.html
+!/testing/reports/web/playwright-report-wishlist-smoke/index.html
+!/testing/reports/web/playwright-report-wishlist-validation/index.html
+/testing/reports/web/test-results/
+
+/testing/reports/web/current/
+/testing/reports/web/discovery/
+/testing/reports/web/previous-test-results/
+/testing/reports/web/recovered-from-git/
