@@ -4,6 +4,8 @@ import { successResponse } from '../../utils/responseHandler.js';
 import { uploadFile } from '../../services/fileUpload.service.js';
 import { logger } from '../../config/logger.js';
 import { vendorApplicationDetails } from '../auth/vendorApplication.js';
+import { logAction } from '../audit/audit.service.js';
+import { publishSuperAdminEvent } from '../notification/businessNotification.service.js';
 
 export const getProfile = asyncHandler(async (req, res) => {
   logger.debug('User.getProfile - incoming', { userId: req.user?.id, ip: req.ip, path: req.path, origin: req.headers.origin });
@@ -35,6 +37,10 @@ export const getUserById = asyncHandler(async (req, res) => {
 
 export const deleteUser = asyncHandler(async (req, res) => {
   const user = await service.deleteUser(req.params.id);
+  await logAction({ userId: req.user._id, action: 'DELETE_USER', entity: 'User', entityId: user._id,
+    details: 'Account removed from active management', ip: req.ip }).catch(() => {});
+  await publishSuperAdminEvent('USER_ACCOUNT_STATUS_CHANGED', { entityType: 'USER', entityId: user._id, actorId: req.user._id,
+    businessKey: 'deleted', status: user.status, message: 'An account was removed from active management.' });
   successResponse(res, user, 'User deleted');
 });
 

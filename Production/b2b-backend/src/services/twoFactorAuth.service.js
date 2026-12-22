@@ -1,7 +1,8 @@
 import crypto from 'crypto';
 import { authenticator } from '@otplib/preset-default';
 import QRCode from 'qrcode';
-import bcrypt from 'bcryptjs';
+import { hashPassword } from '../utils/hashPassword.js';
+import { comparePassword } from '../utils/comparePassword.js';
 import AppError from '../errors/AppError.js';
 import { logger } from '../config/logger.js';
 
@@ -84,14 +85,14 @@ class TwoFactorAuthService {
    * Hash backup code for storage
    */
   async hashBackupCode(code) {
-    return bcrypt.hash(code, 10);
+    return hashPassword(code);
   }
 
   /**
    * Verify backup code
    */
   async verifyBackupCode(code, hashedCode) {
-    return bcrypt.compare(code, hashedCode);
+    return comparePassword(code, hashedCode);
   }
 
   /**
@@ -141,7 +142,7 @@ class TwoFactorAuthService {
     }
 
     // Try backup codes
-    for (let i = 0; i < backupCodes.length; i++) {
+    for (let i = 0; /^[A-F0-9]{8}$/i.test(token) && i < backupCodes.length; i++) {
       const isBackupCodeValid = await this.verifyBackupCode(token, backupCodes[i]);
       
       if (isBackupCodeValid) {

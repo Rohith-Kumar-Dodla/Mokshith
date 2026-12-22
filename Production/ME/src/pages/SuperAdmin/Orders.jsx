@@ -1,252 +1,274 @@
-import { useCallback, useRef, useState } from 'react';
-import { getUserFacingErrorMessage } from '../../utils/apiResponse';
+import { useCallback, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
+import { FiCheckCircle, FiClock, FiFilter, FiShoppingBag, FiTruck } from 'react-icons/fi';
 import Modal from '../../components/superadmin/Modal';
 import PaymentProofDownload from '../../components/common/PaymentProofDownload';
 import { RecordDetails, readable } from '../../components/superadmin/ManagementView';
-import { dateLabel, FilterSelect, idOf, inr, ListState, OperationsHeading, OperationsTable, OpsStatus, Paginator, reference, Summary, useOperationsResource } from '../../components/superadmin/OperationsView';
+import { dateLabel, FilterSelect, idOf, inr, ListState, OperationsHeading, OperationsTable, OpsStatus, Paginator, reference, useOperationsResource } from '../../components/superadmin/OperationsView';
 import orderService from '../../services/orderService';
-import allocation from '../../services/supplierAllocationService';
 import useDebouncedValue from '../../hooks/useDebouncedValue';
 import useOrderStatusSync from '../../hooks/useOrderStatusSync';
-import { extractAdminOrdersResponse, formatPaymentMethodLabel, mapAdminOrderView } from '../../utils/orderMapper';
+import { extractAdminOrdersResponse, mapAdminOrderView } from '../../utils/orderMapper';
 
-const methods = [['', 'All Orders'], ['COD', 'COD'], ['ONLINE', 'Online Payment'], ['BANK_TRANSFER', 'Bank Transfer']];
-const orderStatuses = ['CREATED', 'PENDING', 'PENDING_PAYMENT', 'CONFIRMED', 'PROCESSING', 'PACKED', 'READY_TO_DISPATCH', 'SHIPPED', 'ASSIGNED', 'ACCEPTED', 'PICKED_UP', 'OUT_FOR_DELIVERY', 'DELIVERED', 'COMPLETED', 'CANCELLED', 'FAILED', 'RETURNED', 'REFUNDED'];
+import { resolveUploadUrl } from '../../utils/bankTransferUtils';
+import './orders.css';
+
+const groups = [
+  ['total', 'Total Orders', FiShoppingBag], ['pending', 'Pending Orders', FiClock],
+  ['delivery', 'In Delivery', FiTruck], ['completed', 'Completed Orders', FiCheckCircle],
+];
+const orderStatuses = ['CREATED', 'PENDING', 'PENDING_PAYMENT', 'CONFIRMED', 'PROCESSING', 'PACKED', 'READY_TO_DISPATCH', 'SHIPPED', 'ASSIGNED', 'ACCEPTED', 'PICKED_UP', 'OUT_FOR_DELIVERY', 'DELIVERED', 'COMPLETED', 'CANCELLED', 'FAILED', 'DELIVERY_FAILED', 'RETURNED', 'REFUNDED'];
+const deliveryStages = ['UNASSIGNED', 'AWAITING_PROCUREMENT', 'READY_FOR_DELIVERY', 'ASSIGNED', 'ACCEPTED', 'PICKED_UP', 'OUT_FOR_DELIVERY', 'DELIVERED', 'FAILED'];
 const closed = ['COMPLETED', 'DELIVERED', 'CANCELLED', 'FAILED', 'REJECTED', 'REFUNDED', 'RETURNED'];
-const emptyFilters = { status: '', paymentStatus: '', deliveryStatus: '', deliveryFilter: '', allocation: '', sort: '', startDate: '', endDate: '' };
-const allocationLink = (workspace, id) => `${workspace}/supplier-allocation?orderId=${encodeURIComponent(id)}`;
-const assignmentLink = (workspace, id, assigned) => `${workspace}/delivery-assignment?orderId=${encodeURIComponent(id)}${assigned ? '&tab=active' : ''}`;
-const vendor = (row) => row.raw.userId?.businessName || row.raw.userId?.companyName || row.vendor;
+const labels = {
+  status: 'Order status', deliveryStatus: 'Delivery status', paymentMethod: 'Payment method', paymentStatus: 'Payment status',
+  procurementStatus: 'Procurement status', partner: 'Delivery partner', vendor: 'Vendor',
+  startDate: 'From date', endDate: 'To date', minAmount: 'Minimum amount', maxAmount: 'Maximum amount',
+  allocation: 'Allocation', deliveryFilter: 'Delivery queue', sort: 'Sort',
+};
+const filtersFrom = (params) => Object.fromEntries(Object.keys(labels).map((key) => [key, params.get(key) || '']));
 const orderRef = (row) => reference(row.raw.orderNumber, row.raw._id || row.id);
+const business = (row) => row.raw.userId?.businessName || row.raw.userId?.companyName || row.vendor;
+const methodLabel = (value) => ['RAZORPAY', 'ONLINE', 'UPI', 'CARD'].includes(value) ? 'Online' : value === 'COD' ? 'COD' : readable(value);
+const completeLines = (lines, type) => lines?.filter((line) => line[type] >= line.required).length ?? 0;
 
-function OrderStatusForm({ id, status, transitions, onSaved }) {
-  const [next, setNext] = useState('');
-  const [note, setNote] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  const pending = useRef(false);
-
-  async function submit(event) {
-    event.preventDefault();
-    if (pending.current) return;
-    if (next === 'CANCELLED' && !window.confirm('Cancel this order?')) return;
-    pending.current = true;
-    setBusy(true);
-    setError('');
-    try {
-      await orderService.updateOrderStatus(id, { status: next, expectedStatus: status, note: note.trim() });
-      onSaved();
-    } catch (failure) {
-      setError(getUserFacingErrorMessage(failure, 'Unable to change the order status.'));
-    } finally {
-      pending.current = false;
-      setBusy(false);
-    }
-  }
-
-  return <section className="sa-ops-section"><h3>Update order status</h3>
-    <form className="sa-form mt-2" onSubmit={submit}>
-      <label>Next status<select required value={next} onChange={(event) => setNext(event.target.value)} disabled={busy}>
-        <option value="">Choose status</option>
-        {transitions.map((value) => <option key={value} value={value}>{readable(value)}</option>)}
-      </select></label>
-      <label>Operational note<textarea maxLength={500} required={next === 'CANCELLED'} value={note} onChange={(event) => setNote(event.target.value)} disabled={busy} /></label>
-      {error && <p role="alert" className="sa-error">{error}</p>}
-      <button className="sa-button" type="submit" disabled={!next || busy}>{busy ? 'Saving…' : 'Save status'}</button>
-    </form>
-  </section>;
+function FilterForm({ initial, onApply, onClear, onClose }) {
+  const [draft, setDraft] = useState(initial);
+  const set = (key, value) => setDraft({ ...draft, [key]: value });
+  const select = (key, options) => <FilterSelect label={labels[key]} options={options} value={draft[key] || ''} all="Any" onChange={(value) => set(key, value)} />;
+  const input = (key, type) => <label key={key}>{labels[key]}<input value={draft[key] || ''} type={type} maxLength={120}
+    min={type === 'number' ? 0 : undefined} step={type === 'number' ? '0.01' : undefined} onChange={(event) => set(key, event.target.value)} /></label>;
+  return <form className="sa-form" onSubmit={(event) => { event.preventDefault(); onApply(draft); }}>
+    <div className="grid gap-4 sm:grid-cols-2">
+      {select('status', orderStatuses)}{select('deliveryStatus', deliveryStages)}
+      {select('paymentMethod', [['COD', 'COD'], ['ONLINE', 'Online'], ['BANK_TRANSFER', 'Bank transfer'], ['CREDIT', 'Credit'], ['HYBRID', 'Hybrid']])}
+      {select('paymentStatus', ['PENDING', 'PAID', 'FAILED', 'REJECTED', 'REFUNDED'])}
+      {select('procurementStatus', ['UNASSIGNED', 'PARTIALLY_ALLOCATED', 'FULLY_ALLOCATED', 'PARTIALLY_RECEIVED', 'RECEIVED'])}
+      {input('partner', 'text')}{input('vendor', 'text')}
+    </div>
+    <fieldset className="grid gap-3 sm:grid-cols-2"><legend>Order date range</legend>{input('startDate', 'date')}{input('endDate', 'date')}</fieldset>
+    <fieldset className="grid gap-3 sm:grid-cols-2"><legend>Order amount range (INR)</legend>{input('minAmount', 'number')}{input('maxAmount', 'number')}</fieldset>
+    <div className="sa-form-footer">
+      <button type="button" className="sa-action" onClick={onClear}>Clear All</button>
+      <button type="button" className="sa-action" onClick={onClose}>Cancel</button>
+      <button type="submit" className="sa-button">Apply Filters</button>
+    </div>
+  </form>;
 }
 
-function receivingText(progress) {
-  if (!progress) return 'Unavailable';
-  return progress.managed ? `${progress.totalReceived} of ${progress.totalRequired} received` : 'Legacy warehouse workflow';
-}
-
-async function loadSummary() {
-  const counts = await Promise.allSettled([
-    orderService.getAllOrders({ limit: 1 }), allocation.listQueue({ limit: 1 }),
-    orderService.getAllOrders({ limit: 1, deliveryFilter: 'active', receiving: true }),
-    orderService.getAllOrders({ limit: 1, status: 'COMPLETED' }),
-    orderService.getAllOrders({ limit: 1, status: 'CANCELLED' }),
-  ]);
-  const total = (index) => counts[index].status === 'fulfilled' ? extractAdminOrdersResponse(counts[index].value).pagination?.total : null;
-  const procurement = counts[1].status === 'fulfilled' ? counts[1].value?.summary : null;
-  return [
-    ['Total Orders', total(0)], ['Awaiting Products', procurement?.ordersAwaitingProducts],
-    ['Ready for Delivery', procurement?.readyForDelivery, 'Warehouse received and eligible'],
-    ['In Delivery', total(2)], ['Completed', total(3)], ['Cancelled', total(4)],
-  ];
-}
-
-export default function Orders({ workspace = '/super-admin' }) {
-  const [params, setParams] = useSearchParams();
-  const kpi = params.get('kpi');
-  const [method, setMethod] = useState(params.get('paymentMethod') || (kpi === 'cod' ? 'COD' : ''));
-  const [filters, setFilters] = useState(() => Object.fromEntries(Object.keys(emptyFilters).map((key) => [key, params.get(key) || ''])));
-  const [searchText, setSearchText] = useState(params.get('search') || '');
-  const [more, setMore] = useState(() => Object.keys(emptyFilters).some((key) => key !== 'status' && params.has(key)));
-  const [page, setPage] = useState(1);
-  const [orderId, setOrderId] = useState(params.get('orderId') || '');
+function OrderDetails({ order, id, workspace }) {
+  const raw = order.raw;
+  const progress = raw.receiving;
+  const lines = progress?.lines || [];
+  const address = raw.shippingAddress || raw.address || {};
+  const partner = raw.deliveryPartner;
+  const payment = raw.paymentDetails;
+  const complete = progress?.fullyReceived;
+  const pending = progress?.managed && !complete;
+  const allowed = progress?.eligible && !closed.includes(raw.status)
+    && ['PENDING', 'REJECTED', 'ASSIGNED'].includes(raw.logisticsStatus || 'PENDING');
   const [documentError, setDocumentError] = useState('');
-  const search = useDebouncedValue(searchText, 250);
-  const completedPayment = ['completed', 'payment-completed'].includes(kpi);
-  const loadOrders = useCallback(async () => extractAdminOrdersResponse(await orderService.getAllOrders({
-    page, limit: 20, receiving: true, search: search || undefined, paymentMethod: method || undefined,
-    paymentCompleted: completedPayment || undefined,
-    ...Object.fromEntries(Object.entries(filters).filter(([, value]) => value)),
-  })), [page, search, method, filters, completedPayment]);
-  const loadDetail = useCallback(async () => {
-    const result = await orderService.getOrderById(orderId);
-    return mapAdminOrderView(result?.data ?? result);
-  }, [orderId]);
-  const summary = useOperationsResource(loadSummary, 'Unable to load order totals.');
-  const list = useOperationsResource(loadOrders, 'Unable to load orders.');
-  const details = useOperationsResource(loadDetail, 'Unable to load this order.', Boolean(orderId));
-  useOrderStatusSync(refresh, (event) => Boolean(event?.orderId));
-  const order = details.data;
-  const raw = order?.raw;
-  const progress = raw?.receiving;
-  const totals = summary.data || [['Total Orders'], ['Awaiting Products'], ['Ready for Delivery'], ['In Delivery'], ['Completed'], ['Cancelled']];
-  const shortcuts = {
-    'Total Orders': { status: '', deliveryFilter: '', deliveryStatus: '' },
-    'In Delivery': { status: '', deliveryFilter: 'active', deliveryStatus: '' },
-    Completed: { status: 'COMPLETED', deliveryFilter: '', deliveryStatus: '' },
-    Cancelled: { status: 'CANCELLED', deliveryFilter: '', deliveryStatus: '' },
-  };
-
-  function selectFilter(key, value) {
-    setPage(1);
-    setFilters((current) => ({ ...current, [key]: value }));
-  }
-
-  function refresh() {
-    summary.refresh(); list.refresh(); details.refresh();
-  }
-
-  function chooseMethod(value) {
-    setMethod(value);
-    setPage(1);
-    if (kpi === 'cod') {
-      const next = new URLSearchParams(params);
-      next.delete('kpi');
-      setParams(next, { replace: true });
-    }
-  }
-
-  async function downloadInvoice() {
+  const deliveryHistory = raw.deliveryHistory || [];
+  const selectedPath = `?orderId=${encodeURIComponent(id)}`;
+  async function invoice() {
     setDocumentError('');
     try {
-      const response = await orderService.downloadInvoice(orderId);
+      const response = await orderService.downloadInvoice(id);
       const url = URL.createObjectURL(response.data);
       const link = document.createElement('a');
       link.href = url;
-      link.download = `invoice-${orderId}.pdf`;
+      link.download = `invoice-${orderRef(order)}.pdf`;
       link.click();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
     } catch {
       setDocumentError('Invoice is currently unavailable for this order.');
     }
   }
+  const lineName = (line) => raw.items?.find((item) => String(idOf(item.productId)) === line.productId)?.name || 'Product';
+  return <div className="space-y-4">
 
+    <section className="sa-ops-section"><h3>Vendor Details</h3>
+      <RecordDetails fields={[
+        ['Business', business(order)], ['Contact person', raw.userId?.name], ['Registered phone', raw.userId?.mobile || raw.userId?.phone],
+        ['Email', raw.userId?.email], ['Delivery address', address.addressLine || order.address],
+        ['City', address.city], ['State', address.state], ['Postal code', address.pincode],
+      ]} />
+    </section>
+    <section className="sa-ops-section"><h3>Order Details</h3>
+      <RecordDetails fields={[[ 'Order ID', orderRef(order)], ['Order date', dateLabel(raw.createdAt)], ['Order status', readable(raw.status)]]} />
+      <ul className="dd-order-lines">{(raw.items || []).map((item, index) => {
+        const image = item.productId?.imageUrl || item.productId?.image;
+        const price = item.finalPrice ?? item.price;
+        return <li key={item._id || index}>
+          {image && <img src={resolveUploadUrl(image)} alt="" loading="lazy" />}
+          <div><strong>{item.name || item.productId?.name}</strong><small>{item.productId?.categoryId?.name}</small>
+            <p>{item.quantity} {item.unit || 'units'} × {inr(price)}</p></div>
+          <strong>{inr(item.totalAmount ?? (price == null ? null : Number(price) * item.quantity))}</strong>
+        </li>;
+      })}</ul>
+      <RecordDetails fields={[
+        ['Subtotal', inr(raw.subtotal)], ['Discounts', inr(raw.discountAmount)], ['GST', inr(raw.taxAmount)],
+        ...(raw.deliveryCharge != null ? [['Delivery charges', inr(raw.deliveryCharge)]] : []), ['Final order amount', inr(raw.totalAmount)],
+      ]} />
+    </section>
+    <section className="sa-ops-section"><h3>Payment Details</h3>
+      <RecordDetails fields={[
+        ['Payment method', methodLabel(raw.paymentMethod)], ['Payment status', readable(raw.paymentStatus)], ['Order amount', inr(raw.totalAmount)],
+        ['Amount paid', inr(payment?.amountPaid)], [raw.paymentMethod === 'COD' ? 'COD to collect' : 'Amount pending', inr(payment?.amountPending)],
+        ['Transaction reference', payment?.reference], ['Payment date', payment?.paidAt && dateLabel(payment.paidAt)],
+      ]} />
+      <div className="sa-row-actions mt-3"><button type="button" className="sa-action" onClick={invoice}>Download invoice</button>
+        {raw.paymentMethod === 'BANK_TRANSFER' && <PaymentProofDownload orderId={id} className="sa-action" />}
+        {workspace === '/super-admin' && raw.cashCollectionProof && <PaymentProofDownload orderId={id} cod className="sa-action" />}
+      </div>
+      {documentError && <p role="alert" className="sa-error">{documentError}</p>}
+    </section>
+    <section className="sa-ops-section"><h3>Supplier Procurement</h3>
+      {complete && <p className="sa-success">Procurement Received Successfully</p>}
+      <RecordDetails fields={[
+        ['Product lines', lines.length], ['Allocated lines', `${completeLines(lines, 'allocated')}/${lines.length}`],
+        ['Warehouse received lines', `${completeLines(lines, 'received')}/${lines.length}`],
+        ['Completion', progress?.totalRequired ? `${Math.floor(progress.totalReceived / progress.totalRequired * 100)}%` : 'Unavailable'],
+      ]} />
+      <ul className="space-y-2 text-sm">{lines.map((line) => <li key={line.productId}><strong>{lineName(line)}</strong>
+        <p>{line.required} ordered · {line.allocated ?? 0} allocated · {line.required - (line.allocated ?? 0)} to allocate · {line.received} verified received</p>
+      </li>)}</ul>
+      {progress?.requests?.length > 0 && <ul className="mt-3 space-y-1 text-sm">{progress.requests.map((request) => <li key={request._id}>
+        {request.supplierId?.supplierName || 'Supplier'} · {request.supplierOrderNumber} · {readable(request.status)}
+      </li>)}</ul>}
+      <Link className="sa-button mt-3" to={workspace + '/supplier-allocation' + selectedPath
+        + (progress?.totalReceived > 0 || progress?.requests?.some((request) => request.status === 'COLLECTED') ? '&tab=receiving' : '')}>
+        Manage Supplier Procurement
+      </Link>
+    </section>
+    <section className="sa-ops-section"><h3>Delivery Assignment</h3>
+      <RecordDetails fields={[
+        ['Readiness', complete ? 'Warehouse receipt verified' : pending ? 'Awaiting warehouse receiving' : progress?.eligible ? 'Ready for delivery' : 'Assignment unavailable'],
+        ['Delivery status', readable(raw.logisticsStatus || 'UNASSIGNED')], ['Delivery partner', partner?.name],
+        ['Partner phone', partner?.mobile || partner?.phone], ['Partner email', partner?.email],
+      ]} />
+      {allowed ? <Link className="sa-button mt-3" to={workspace + '/delivery-assignment' + selectedPath + (partner ? '&tab=active' : '')}>
+        {partner ? 'Manage Delivery Assignment' : 'Assign Delivery Partner'}
+      </Link> : <><button type="button" className="sa-action mt-3" disabled>Assign Delivery Partner</button>
+        <p className="mt-2 text-sm text-slate-600">{pending
+          ? 'Delivery assignment will be available once all required products have been received and verified at the warehouse.'
+          : 'The current order, payment or delivery status prevents a new assignment.'}</p></>}
+    </section>
+    <section className="sa-ops-section"><h3>Delivery Progress</h3>
+      <RecordDetails fields={[
+        ['Delivery partner', partner?.name], ['Phone', partner?.mobile || partner?.phone], ['Email', partner?.email],
+        ['Current status', readable(raw.logisticsStatus || 'UNASSIGNED')],
+        ['Last status update', deliveryHistory.length ? new Date(deliveryHistory.at(-1).changedAt).toLocaleString('en-IN') : '—'],
+      ]} />
+      {deliveryHistory.length ? <ol className="dd-timeline grid gap-2 text-sm">
+        {deliveryHistory.map((entry, index) => <li key={entry._id || index}>
+          <strong>{readable(entry.status)}</strong> · {new Date(entry.changedAt).toLocaleString('en-IN')}
+          {entry.changedBy?.name && <p>{entry.changedBy.name}</p>}
+        </li>)}
+      </ol> : <p className="text-sm text-slate-600">No delivery activity recorded yet.</p>}
+    </section>
+    {(raw.statusHistory?.length > 0 || progress?.requests?.some((request) => request.receiptHistory?.length)) &&
+      <details className="sa-ops-section"><summary>Order activity</summary>
+        <ul className="dd-timeline grid gap-2 text-sm">
+          {raw.statusHistory?.map((entry, index) => <li key={entry._id || index}>{readable(entry.status)} · {new Date(entry.changedAt).toLocaleString('en-IN')} {entry.note}</li>)}
+          {progress?.requests?.flatMap((request) => (request.receiptHistory || []).map((entry, index) => <li key={request._id + ':' + index}>
+            {entry.items?.length ? 'Warehouse receipt' : 'Warehouse discrepancy'} · {request.supplierOrderNumber} · {dateLabel(entry.receivedAt)}
+            {entry.note && <p>{entry.note}</p>}
+          </li>))}
+        </ul>
+      </details>}
+  </div>;
+}
+
+export default function Orders({ workspace = '/super-admin' }) {
+  const [params, setParams] = useSearchParams();
+  const kpi = params.get('kpi');
+  const orderId = params.get('orderId') || '';
+  const [filters, setFilters] = useState(() => ({ ...filtersFrom(params), ...(kpi === 'cod' && { paymentMethod: 'COD' }) }));
+  const [bucket, setBucket] = useState('total');
+  const [searchText, setSearchText] = useState(params.get('search') || '');
+  const [showFilters, setShowFilters] = useState(false);
+  const [page, setPage] = useState(1);
+  const search = useDebouncedValue(searchText.trim(), 250);
+  const completedPayment = ['completed', 'payment-completed'].includes(kpi);
+  const load = useCallback(async () => {
+    const response = await orderService.getAllOrders({
+      operations: true, page, limit: 10, bucket, search: search || undefined, paymentCompleted: completedPayment || undefined,
+      ...Object.fromEntries(Object.entries(filters).filter(([, value]) => value !== '')),
+    });
+    return { ...extractAdminOrdersResponse(response), summary: (response?.data ?? response)?.summary };
+  }, [page, bucket, search, completedPayment, filters]);
+  const loadDetail = useCallback(async () => {
+    const response = await orderService.getOrderById(orderId);
+    return mapAdminOrderView(response?.data ?? response);
+  }, [orderId]);
+  const list = useOperationsResource(load, 'Unable to load orders.');
+  const detail = useOperationsResource(loadDetail, 'Unable to load this order.', Boolean(orderId));
+  useOrderStatusSync(() => {
+    list.refresh();
+    if (orderId) detail.refresh();
+  });
+  function open(id) {
+    setParams((previous) => {
+      const next = new URLSearchParams(previous);
+      if (id) next.set('orderId', id);
+      else next.delete('orderId');
+      return next;
+    });
+  }
+  function apply(next) { setFilters(next); setPage(1); setShowFilters(false); }
+  function clear() {
+    apply({});
+    setSearchText('');
+    setBucket('total');
+    setParams(orderId ? { orderId } : {}, { replace: true });
+  }
+  const activeFilters = Object.entries(filters).filter(([, value]) => value);
   const columns = [
-    { key: 'id', label: 'Order', render: (_, row) => <span className="sa-contact"><span>{orderRef(row)}</span><small>{dateLabel(row.createdAt)}</small></span> },
-    { key: 'vendor', label: 'Vendor', render: (_, row) => <span className="sa-contact"><span>{vendor(row)}</span>{vendor(row) !== row.vendor && <small>{row.vendor}</small>}</span> },
-    { key: 'items', label: 'Product Lines' }, { key: 'amount', label: 'Amount', render: inr },
-    { key: 'paymentMethod', label: 'Payment', render: (method, row) => <span className="sa-contact"><span>{formatPaymentMethodLabel(method)}</span><small>{readable(row.raw.paymentStatus)}</small></span> },
-    { key: 'procurement', label: 'Procurement', render: (_, row) => receivingText(row.raw.receiving) },
-    { key: 'deliveryStatus', label: 'Delivery status', render: (_, row) => <OpsStatus value={row.raw.logisticsStatus || 'UNASSIGNED'} /> },
-    { key: 'backendStatus', label: 'Order Status', render: (value) => <OpsStatus value={value} /> },
-    { key: 'deliveryPartner', label: 'Delivery Partner' },
-    { key: 'actions', label: 'Actions', render: (_, row) => <button type="button" className="sa-action" onClick={() => {
-      setDocumentError(''); setOrderId(row.raw._id || row.id);
-    }}>{closed.includes(row.backendStatus) ? 'View details' : 'Manage'}<span className="sr-only"> {orderRef(row)}</span></button> },
+    { key: 'id', label: 'Order ID', render: (_, row) => <span className="sa-contact"><button type="button" className="sa-link" onClick={() => open(row.raw._id || row.id)}>{orderRef(row)}</button><small>{dateLabel(row.createdAt)}</small></span> },
+    { key: 'vendor', label: 'Vendor Name', render: (_, row) => <span className="sa-contact"><strong>{business(row)}</strong>{business(row) !== row.vendor && <small>{row.vendor}</small>}</span> },
+    { key: 'items', label: 'No. of Products', render: (_, row) => row.raw.productCount ?? new Set((row.raw.items || []).map((item) => String(idOf(item.productId) || item.name))).size },
+    { key: 'amount', label: 'Amount', render: inr },
+    { key: 'paymentMethod', label: 'Payment', render: (method, row) => <span className="sa-contact"><strong>{methodLabel(method)}</strong><small>{readable(row.raw.paymentStatus)}</small></span> },
+    { key: 'deliveryStatus', label: 'Delivery Status', render: (_, row) => <OpsStatus value={row.raw.deliveryStage || row.raw.logisticsStatus || 'UNASSIGNED'} /> },
+    { key: 'backendStatus', label: 'Order Status', render: (status) => <OpsStatus value={status} /> },
+    { key: 'procurement', label: 'Procurement', render: (_, row) => {
+      const count = row.raw.productCount;
+      return count == null ? 'Unavailable' : <div><span>{row.raw.receivedLines}/{count} Received</span><small className="block text-slate-600">{row.raw.allocatedLines}/{count} Allocated</small></div>;
+    } },
+    { key: 'actions', label: 'Actions', render: (_, row) => <button type="button" className="sa-action" onClick={() => open(row.raw._id || row.id)}>
+      Manage<span className="sr-only"> {orderRef(row)}</span>
+    </button> },
   ];
-
-  return <div className="sa-page">
-    <OperationsHeading title="Orders" description="Track and manage all vendor orders." refresh={refresh} loading={list.loading} />
-    <Summary label="Order totals" items={totals.map(([label, value, description]) => [label, value, description,
-      shortcuts[label] && (() => { setPage(1); setFilters((current) => ({ ...current, ...shortcuts[label] })); }),
-    ])} />
-    {workspace === '/admin' && <div className="sa-ops-chips" role="group" aria-label="Order stages">
-      {['', 'PENDING', 'PROCESSING', 'OUT_FOR_DELIVERY', 'DELIVERED', 'CANCELLED'].map((key) =>
-        <button key={key} type="button" className="sa-action" aria-pressed={filters.status === key}
-          onClick={() => selectFilter('status', key)}>{key ? readable(key) : 'All stages'}</button>)}
-    </div>}
-    <div className="sa-ops-chips" aria-label="Payment method">
-      {methods.map(([key, label]) => <button key={key} type="button" className="sa-action" aria-pressed={method === key} onClick={() => chooseMethod(key)}>{label}</button>)}
-    </div>
-    <OperationsTable label="Vendor orders" rows={list.data?.orders} columns={columns} resource={list} empty="No orders match your filters."
-      pagination={<Paginator page={page} pages={list.data?.pagination?.pages} loading={list.loading} onPage={setPage} />}
+  return <div className="sa-page dd-orders">
+    <OperationsHeading title="Orders" description="Review vendor orders from checkout through delivery." />
+    <section className="dd-order-totals" aria-label="Order totals">
+      {groups.map(([key, title, Icon]) => <button key={key} type="button" aria-pressed={bucket === key}
+        onClick={() => { if (key === 'total') clear(); else { setPage(1); setBucket(key); } }}>
+        <span><Icon aria-hidden="true" />{title}</span><strong>{list.data?.summary?.[key] ?? '—'}</strong>
+      </button>)}
+    </section>
+    <OperationsTable label="Vendor orders" columns={columns} rows={list.data?.orders} resource={list} empty="No orders match your filters."
+      pagination={<Paginator page={page} pages={list.data?.pagination?.pages} total={list.data?.pagination?.total} loading={list.loading} onPage={setPage} />}
       toolbar={<>
-        <div className="sa-ops-toolbar">
-          <label className="sa-query">Search orders<input placeholder="Order reference, shop or customer" value={searchText} onChange={(event) => { setPage(1); setSearchText(event.target.value); }} /></label>
-          <FilterSelect label="Order status" options={orderStatuses} value={filters.status} onChange={(value) => selectFilter('status', value)} />
-          <button type="button" className="sa-action" aria-expanded={more} onClick={() => setMore(!more)}>More filters</button>
-          {(Object.values(filters).some(Boolean) || method || searchText || kpi) && <button type="button" className="sa-action" onClick={() => {
-            setPage(1); setFilters(emptyFilters); setSearchText(''); setMethod('');
-            const next = new URLSearchParams(params); next.delete('kpi'); setParams(next, { replace: true });
-          }}>Clear filters</button>}
+        <div className="sa-ops-toolbar dd-order-search">
+          <label className="sa-query">Search orders<input placeholder="Order reference, business or customer" value={searchText}
+            onChange={(event) => { setPage(1); setSearchText(event.target.value); }} /></label>
+          <button type="button" className="sa-action" onClick={() => setShowFilters(true)}><FiFilter aria-hidden="true" />
+            Filters{activeFilters.length > 0 && ` (${activeFilters.length})`}
+          </button>
         </div>
-        {more && <div className="sa-ops-toolbar">
-          <FilterSelect label="Payment method" options={['COD', 'ONLINE', 'BANK_TRANSFER', 'CREDIT', 'HYBRID']} all="All methods" value={method} onChange={chooseMethod} />
-          <FilterSelect label="Payment status" options={['PENDING', 'PAID', 'FAILED', 'REJECTED', 'REFUNDED']} value={filters.paymentStatus} onChange={(value) => selectFilter('paymentStatus', value)} />
-          <FilterSelect label="Delivery status" options={['PENDING', 'ASSIGNED', 'ACCEPTED', 'PICKED', 'OUT_FOR_DELIVERY', 'DELIVERED', 'COMPLETED', 'REJECTED', 'FAILED']} value={filters.deliveryStatus} onChange={(value) => selectFilter('deliveryStatus', value)} />
-          <FilterSelect label="Supplier allocation" all="All allocation states" options={[
-            ['assigned', 'Has an active supplier allocation'], ['unallocated', 'No active supplier allocation'],
-          ]} value={filters.allocation} onChange={(value) => selectFilter('allocation', value)} />
-          <FilterSelect label="Sort orders" all="Newest first" options={[
-            ['oldest', 'Oldest first'], ['amountHigh', 'Highest order value'], ['amountLow', 'Lowest order value'],
-          ]} value={filters.sort} onChange={(value) => selectFilter('sort', value)} />
-          <FilterSelect label="Delivery queue" options={['unassigned', 'active', 'attention']} value={filters.deliveryFilter} onChange={(value) => selectFilter('deliveryFilter', value)} />
-          {['startDate', 'endDate'].map((key) => <label key={key}>{key === 'startDate' ? 'From' : 'To'}<input type="date" value={filters[key]} onChange={(event) => selectFilter(key, event.target.value)} /></label>)}
+        {(activeFilters.length > 0 || completedPayment) && <div className="dd-order-filter-tags" aria-label="Active filters">
+          {activeFilters.map(([key, value]) => <span key={key}>{labels[key]} · {['vendor', 'partner', 'startDate', 'endDate', 'minAmount', 'maxAmount'].includes(key) ? value : readable(value)}</span>)}
+          {completedPayment && <span>Payment completed</span>}
         </div>}
-        {completedPayment && <p className="sa-table-state">Payment completed filter active.</p>}
-      </>}
-    />
-    <Modal isOpen={Boolean(orderId)} onClose={() => setOrderId('')} title={order ? `Order ${orderRef(order)}` : 'Order details'} size="xl" variant="management">
-      {order ? <>
-        <RecordDetails fields={[
-          ['Order ID', orderId], ['Order date', dateLabel(raw.createdAt)], ['Order status', readable(raw.status)],
-          ['Business', vendor(order)], ['Contact', raw.userId?.name], ['Email', raw.userId?.email],
-          ['Phone', raw.userId?.mobile], ['Delivery address', order.address],
-        ]} />
-        <section className="sa-ops-section"><h3>Products</h3>
-          <ul className="grid gap-2 mt-2 text-sm">{(raw.items || []).map((item) => <li key={item._id || idOf(item.productId)} className="flex flex-wrap justify-between gap-2">
-            <span>{item.name || item.productId?.name} · {item.quantity} {item.unit || 'units'} × {inr(item.finalPrice ?? item.price)}</span>
-            <span>{inr(item.totalAmount ?? Number(item.finalPrice ?? item.price) * item.quantity)}</span>
-          </li>)}</ul>
-          <RecordDetails fields={[['Subtotal', inr(raw.subtotal)], ['Discount', inr(raw.discountAmount)], ['Tax', inr(raw.taxAmount)], ['Final order amount', inr(raw.totalAmount)]]} />
-        </section>
-        <section className="sa-ops-section"><h3>Payment</h3>
-          <RecordDetails fields={[['Method', formatPaymentMethodLabel(raw.paymentMethod)], ['Status', readable(raw.paymentStatus)], ['Amount', inr(raw.totalAmount)]]} />
-          <div className="sa-row-actions mt-3"><button className="sa-action" type="button" onClick={downloadInvoice}>Download invoice</button>
-            {raw.paymentMethod === 'BANK_TRANSFER' && <PaymentProofDownload orderId={orderId} className="sa-action" />}
-            {workspace === '/super-admin' && raw.cashCollectionProof && <PaymentProofDownload orderId={orderId} cod className="sa-action" />}
-          </div>
-          {documentError && <p role="alert" className="sa-error mt-2">{documentError}</p>}
-        </section>
-        <section className="sa-ops-section"><h3>Supplier procurement</h3>
-          <p className="sa-ops-muted mt-2">{receivingText(progress)}</p>
-          {!!progress?.lines?.length && <ul className="mt-2 grid gap-1 text-sm">{progress.lines.map((line) => <li key={line.productId}>
-            {raw.items.find((item) => String(idOf(item.productId)) === line.productId)?.name || line.productId} · {line.received} of {line.required}
-          </li>)}</ul>}
-          <Link className="sa-link" to={allocationLink(workspace, orderId)}>Go to Supplier Allocation</Link>
-        </section>
-        <section className="sa-ops-section"><h3>Delivery</h3>
-          <RecordDetails fields={[['Delivery status', readable(raw.logisticsStatus)], ['Partner', order.deliveryPartner]]} />
-          {!closed.includes(raw.status) && (progress?.eligible && !['PICKED', 'OUT_FOR_DELIVERY', 'DELIVERED', 'COMPLETED'].includes(raw.logisticsStatus)
-            ? <Link className="sa-button mt-3" to={assignmentLink(workspace, orderId, order.deliveryPartner !== 'Not Assigned')}>{order.deliveryPartner !== 'Not Assigned' ? 'Manage delivery' : 'Assign delivery'}</Link>
-            : <p className="sa-ops-muted mt-2">{!progress ? 'Assignment eligibility is unavailable.' : progress.managed && !progress.fullyReceived
-              ? 'Record warehouse receipt for all required quantities before assigning delivery.'
-              : 'The current order, payment or delivery status prevents a new assignment.'}</p>)}
-        </section>
-        {!!raw.operationalTransitions?.length && <OrderStatusForm key={orderId} id={orderId} status={raw.status}
-          transitions={raw.operationalTransitions} onSaved={refresh} />}
-        {raw.statusHistory?.length > 0 && <details className="sa-ops-section"><summary>Order activity</summary>
-          <ul className="dd-timeline grid gap-2 text-sm">{raw.statusHistory.map((entry, index) => <li key={entry._id || index}>{readable(entry.status)} · {dateLabel(entry.changedAt)} {entry.note}</li>)}</ul>
-        </details>}
-      </> : <ListState resource={details} empty="Order details unavailable." />}
+      </>} />
+    {showFilters && <Modal variant="management" isOpen size="lg" title="Filter Orders" onClose={() => setShowFilters(false)}>
+      <FilterForm initial={filters} onApply={apply} onClear={clear} onClose={() => setShowFilters(false)} />
+    </Modal>}
+    <Modal variant="management" size="xl" isOpen={Boolean(orderId)} title={detail.data ? `Order ${orderRef(detail.data)}` : 'Order details'} onClose={() => open('')}>
+      {detail.data ? <OrderDetails order={detail.data} id={orderId} workspace={workspace} />
+        : <ListState resource={detail} empty="Order details unavailable." />}
     </Modal>
   </div>;
 }

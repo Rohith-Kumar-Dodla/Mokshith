@@ -1,3 +1,4 @@
+import { changeHomepage, prepareHomepage } from './homepage.service.js';
 import * as repo from './settings.repository.js';
 import AppError from '../../errors/AppError.js';
 import {
@@ -6,6 +7,7 @@ import {
 
 // 🔥 Allowed keys (for safety)
 const ALLOWED_KEYS = [
+  'homepageMerchandising',
   'maintenanceMode',
   'maintenanceMessage',
   'siteName',
@@ -31,7 +33,7 @@ const ALLOWED_KEYS = [
   'supplierDashboardRefreshSeconds',
 ];
 
-export const updateSetting = async (key, value) => {
+export const updateSetting = async (key, value, { preserveBrands = false } = {}) => {
   if (!key) {
     throw new AppError('Setting key is required', 400);
   }
@@ -41,6 +43,9 @@ export const updateSetting = async (key, value) => {
     throw new AppError('Invalid setting key', 400);
   }
 
+  if (key === 'homepageMerchandising') {
+    return changeHomepage(previous => preserveBrands ? prepareHomepage({ ...value, brands: previous.brands }, previous, true) : prepareHomepage(value, previous));
+  }
   return repo.upsertSetting(key, value);
 };
 

@@ -19,6 +19,7 @@ const orderSchema = new mongoose.Schema(
           required: true,
         },
         name: { type: String, required: true },
+        sku: String,
         unit: String,
         packSize: String,
         price: { type: Number, required: true },
@@ -28,6 +29,7 @@ const orderSchema = new mongoose.Schema(
         specialDiscountAmount: { type: Number, default: 0 },
         bulkDiscountAmount: { type: Number, default: 0 },
         finalPrice: { type: Number },
+        itemSubtotal: { type: Number, min: 0 },
         gstRate: { type: Number, min: 0, max: 100 },
         gstAmount: { type: Number, min: 0 },
         promotionId: { type: mongoose.Schema.Types.ObjectId, ref: 'Promotion' },
@@ -197,6 +199,7 @@ const orderSchema = new mongoose.Schema(
 orderSchema.index({ userId: 1, createdAt: -1 }); // User's orders sorted by date
 orderSchema.index({ status: 1, createdAt: -1 }); // Orders by status and date
 orderSchema.index({ paymentStatus: 1, status: 1 }); // Payment and order status
+orderSchema.index({ 'items.productId': 1, status: 1, paymentStatus: 1 });
 orderSchema.index({ userId: 1, status: 1 }); // User's orders by status
 
 export default mongoose.model('Order', orderSchema);

@@ -31,6 +31,7 @@ export const createOrderSchema = Joi.object({
       }).optional(),
     }).optional(),
     idempotencyKey: Joi.string().pattern(/^[a-zA-Z0-9_-]+$/).max(255).optional(),
+    addressId: Joi.string().pattern(objectIdPattern).optional(),
     expectedTotalMinor: Joi.number().integer().min(0).max(Number.MAX_SAFE_INTEGER).optional(),
   }).unknown(true),
 });
@@ -74,12 +75,21 @@ export const getOrdersQuerySchema = Joi.object({
       .try(Joi.boolean(), Joi.string().valid('true', 'false', '1', '0'))
       .optional(),
     receiving: Joi.boolean().optional(),
+    operations: Joi.boolean().optional(),
+    bucket: Joi.string().valid('total', 'pending', 'delivery', 'completed'),
+    procurementStatus: Joi.string().valid('UNASSIGNED', 'PARTIALLY_ALLOCATED', 'FULLY_ALLOCATED', 'PARTIALLY_RECEIVED', 'RECEIVED'),
+    vendor: Joi.string().trim().max(120).allow(''),
+    partner: Joi.string().trim().max(120).allow(''),
+    minAmount: Joi.number().min(0),
+    maxAmount: Joi.number().min(0),
     allocation: Joi.string().valid('assigned', 'unallocated'),
     customerView: Joi.string().valid('all', 'active', 'delivered', 'cancelled', 'eligible'),
+    customerSummary: Joi.boolean().optional(),
     sort: Joi.string().valid('newest', 'oldest', 'amountHigh', 'amountLow'),
     deliveryStatus: Joi.string()
       .uppercase()
-      .valid('PENDING', 'ASSIGNED', 'ACCEPTED', 'PICKED', 'OUT_FOR_DELIVERY', 'DELIVERED', 'COMPLETED', 'CANCELLED', 'FAILED', 'REJECTED')
+      .valid('PENDING', 'ASSIGNED', 'ACCEPTED', 'PICKED', 'PICKED_UP', 'OUT_FOR_DELIVERY', 'DELIVERED', 'COMPLETED', 'CANCELLED', 'FAILED', 'REJECTED',
+        'UNASSIGNED', 'AWAITING_PROCUREMENT', 'READY_FOR_DELIVERY')
       .optional(),
     deliveryFilter: Joi.string()
       .lowercase()

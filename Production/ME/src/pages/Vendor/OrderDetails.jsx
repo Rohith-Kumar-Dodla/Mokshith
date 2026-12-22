@@ -5,38 +5,62 @@ import { useOrderDetails } from '../../hooks/useOrders';
 import { useBankTransferProof } from '../../hooks/useBankTransfer';
 import { canCheckPayment, canRequestReturn, orderMoney, purchaseDate, purchaseLabel, purchaseMethod, purchasePayment, purchaseState } from '../../utils/postPurchase';
 import { resolveUploadUrl } from '../../utils/bankTransferUtils';
+import { displayProductSku } from '../../utils/productMapper';
 import CatalogImage from '../Home/CatalogImage';
 import invoiceService from '../../services/invoiceService';
-import { unwrapApiData } from '../../utils/apiResponse';
+import orderService from '../../services/orderService';
+import { getUserFacingErrorMessage, unwrapApiData } from '../../utils/apiResponse';
+import CommerceDialog from '../../components/vendor/CommerceDialog';
 import RepeatPurchase from '../../components/vendor/RepeatPurchase';
+import { useAuth } from '../../context/AuthContext';
+import { pendingOrderKey } from '../../utils/vendorCheckout';
+
+const trackingStages = [
+  { label: 'Order processing', states: ['CONFIRMED', 'PROCESSING', 'ACCEPTED'] },
+  { label: 'Packed', states: ['PACKED', 'READY_TO_DISPATCH'] },
+  { label: 'Shipped', states: ['SHIPPED', 'ASSIGNED', 'OUT_FOR_PICKUP', 'PICKED_UP'] },
+  { label: 'Out for delivery', states: ['OUT_FOR_DELIVERY'] },
+  { label: 'Delivered', states: ['DELIVERED', 'COMPLETED'] },
+];
 
 function Tracking({ order }) {
   const rawHistory = order.raw?.statusHistory ?? [];
   const history = rawHistory.filter(event => event.status && event.changedAt)
     .sort((first, second) => new Date(second.changedAt) - new Date(first.changedAt));
   const shipment = order.raw?.shipmentId;
+  const currentStage = trackingStages.findIndex(stage => stage.states.includes(order.backendStatus));
+  const upcoming = currentStage >= 0 || ['CREATED', 'PENDING_PAYMENT', 'PENDING'].includes(order.backendStatus)
+    ? trackingStages.slice(currentStage + 1).filter(stage => !history.some(event => stage.states.includes(event.status))) : [];
   return <section className="vc-panel vc-post-section" id="tracking" aria-labelledby="track-title">
     <h2 id="track-title"><FiTruck aria-hidden="true" /> Tracking</h2>
     <p>Current status <strong className="vc-purchase-tag">{purchaseState(order)}</strong></p>
+    <p>Payment <strong>{purchasePayment(order)}</strong></p>
     {shipment?.trackingNumber && <p>Tracking number <strong>{shipment.trackingNumber}</strong></p>}
     {shipment?.estimatedDelivery && !['DELIVERED', 'COMPLETED', 'CANCELLED'].includes(order.backendStatus) && <p>Estimated delivery {purchaseDate(shipment.estimatedDelivery)}</p>}
     {!history.length && <p>Tracking milestones will appear as fulfilment updates are recorded.</p>}
     <ol className="vc-post-timeline">
-      {history.map((event, index) => <li key={event._id || index}><strong>{purchaseLabel(event.status)}</strong><time dateTime={event.changedAt}>{purchaseDate(event.changedAt)}</time></li>)}
-      {order.createdAt && <li><strong>Order placed</strong><time dateTime={order.createdAt}>{purchaseDate(order.createdAt)}</time></li>}
+      {history.map((event, index) => <li key={event._id || index} aria-current={index === 0 && event.status === order.backendStatus ? 'step' : undefined}><strong>{purchaseLabel(event.status)}</strong><time dateTime={event.changedAt}>{new Date(event.changedAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })}</time>{event.status === 'CANCELLED' && event.note && <p>{event.note}</p>}</li>)}
+      {order.createdAt && !history.some(event => event.status === 'CREATED') && <li><strong>Order placed</strong><time dateTime={order.createdAt}>{purchaseDate(order.createdAt)}</time></li>}
     </ol>
+    {upcoming.length > 0 && <details><summary>Upcoming delivery stages</summary>
+      <ol>{upcoming.map(stage => <li key={stage.label}>{stage.label}</li>)}</ol>
+    </details>}
   </section>;
 }
 
 export default function OrderDetails() {
   const { id } = useParams();
-  const { hash } = useLocation();
+  const { user } = useAuth();
+  const { hash, state } = useLocation();
   const { order, loading, error, loadOrder } = useOrderDetails(id);
   const bank = order?.paymentMethod === 'BANK_TRANSFER';
   const { proof } = useBankTransferProof(bank ? id : null);
   const [invoice, setInvoice] = useState(null);
   const [repeat, setRepeat] = useState(false);
-  const canFetchInvoice = order?.paymentStatus === 'paid' || (order?.paymentMethod === 'COD' && !['cancelled', 'returned'].includes(order.status));
+  const [cancelOpen, setCancelOpen] = useState(Boolean(state?.confirmCancellation));
+  const [cancelling, setCancelling] = useState(false);
+  const [cancelError, setCancelError] = useState('');
+  const canFetchInvoice = Boolean(order?.id);
 
   useEffect(() => {
     if (!canFetchInvoice) return undefined;
@@ -64,6 +88,7 @@ export default function OrderDetails() {
         {canCheckPayment(order) && <Link className="vc-button" to={bank ? `/vendor/orders/${id}/payment` : `/vendor/order-success?orderId=${id}`}>{bank ? 'Bank transfer' : 'Check payment'}</Link>}
         {canRequestReturn(order) && <Link className="vc-outline" to={`/vendor/returns?orderId=${id}`}>Request return</Link>}
         {canRepeat && <button className="vc-outline" onClick={() => setRepeat(true)}>Buy again</button>}
+        {raw.canCancel && <button className="vc-outline" onClick={() => { setCancelError(''); setCancelOpen(true); }}>Cancel order</button>}
       </div>
     </header>
     {review && <p className="vc-panel vc-post-section" role="status">We received your payment. Your order needs an inventory review before fulfilment.</p>}
@@ -76,12 +101,17 @@ export default function OrderDetails() {
             {item.image && <div className="vc-purchase-thumb"><CatalogImage src={resolveUploadUrl(item.image)} alt="" /></div>}
             <span>{item.productName}
               {(item.packSize || item.unit) && <small>{[item.packSize, item.unit].filter(Boolean).join(' · ')}</small>}
+              {displayProductSku(item.sku) && <small>SKU {displayProductSku(item.sku)}</small>}
               <small>{item.quantity} × {orderMoney(item.unitPrice)}</small>
               {item.discountAmount > 0 && <small>Savings {orderMoney(item.discountAmount)}{item.bulkDiscountAmount > 0 && ` including ${orderMoney(item.bulkDiscountAmount)} in bulk savings`}</small>}
             </span><strong>{orderMoney(item.subtotal)}</strong>
             {canRepeat && item.productId && <Link className="vc-link" to={`/vendor/products/${item.productId}`}>Shop item</Link>}
           </li>)}
         </ul></section>
+        {Boolean(raw.returns?.length || raw.refunds?.length) && <section className="vc-panel vc-post-section"><h2>Returns and refunds</h2>
+          {raw.returns?.map(item => <div className="vc-post-row" key={item._id}><Link className="vc-link" to={`/vendor/returns/${item._id}`}>{purchaseLabel(item.reason)}</Link><span>{purchaseLabel(item.status)}</span></div>)}
+          {raw.refunds?.map(item => <div className="vc-post-row" key={item._id}><span>Refund {orderMoney(item.amount)}</span><span>{item.status === 'SUCCESS' ? 'Processed' : purchaseLabel(item.status)}</span></div>)}
+        </section>}
       </div>
       <div className="vc-post-stack">
         <section className="vc-panel vc-post-section"><h2>Payment summary</h2><dl className="vc-cart-totals">
@@ -104,5 +134,22 @@ export default function OrderDetails() {
       </div>
     </div>
     {repeat && <RepeatPurchase order={order} onClose={() => setRepeat(false)} />}
+    {cancelOpen && order.raw?.canCancel && <CommerceDialog title="Cancel order" onClose={() => { if (!cancelling) setCancelOpen(false); }}>
+      <p>Cancel order {order.orderNumber} and release the reserved stock?</p>
+      {cancelError && <p role="alert">{cancelError}</p>}
+      <div className="vc-post-actions"><button className="vc-outline" disabled={cancelling} onClick={() => setCancelOpen(false)}>Keep order</button>
+        <button className="vc-button" disabled={cancelling} onClick={async () => {
+          setCancelling(true);
+          try {
+            await orderService.cancelOrder(id);
+            const key = pendingOrderKey(user);
+            if (localStorage.getItem(key) === id) localStorage.removeItem(key);
+            setCancelOpen(false);
+            await loadOrder();
+          }
+          catch (failure) { setCancelError(getUserFacingErrorMessage(failure, 'Unable to cancel this order.')); }
+          finally { setCancelling(false); }
+        }}>Confirm cancellation</button></div>
+    </CommerceDialog>}
   </div>;
 }

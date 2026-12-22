@@ -13,8 +13,8 @@ const supportService = {
     return unwrap(response);
   },
 
-  getMyTickets: async () => {
-    const response = await api.get('/support/my-tickets');
+  getMyTickets: async (params) => {
+    const response = await (params ? api.get('/support/my-tickets', { params }) : api.get('/support/my-tickets'));
     return unwrap(response);
   },
 

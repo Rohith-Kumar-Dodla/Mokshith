@@ -1,4 +1,4 @@
-import jwt from 'jsonwebtoken';
+import { verifyToken } from '../modules/auth/auth.token.js';
 import { ROLES } from '../constants/roles.js';
 import { USER_STATUS } from '../constants/userStatus.js';
 import { findUserById } from '../modules/auth/auth.repository.js';
@@ -21,7 +21,7 @@ export function registerSocketSessions(io, { revalidationMs = 30_000 } = {}) {
       const authorization = socket.handshake.headers.authorization;
       const token = socket.handshake.auth?.token ||
         (/^Bearer\s+/i.test(authorization || '') && authorization.replace(/^Bearer\s+/i, ''));
-      const claims = jwt.verify(token, process.env.JWT_SECRET);
+      const claims = verifyToken(token);
       if (!claims?.id) throw new Error();
       const user = await findUserById(claims.id);
       if (!isCurrentSession(user, claims) || (claims.exp && claims.exp * 1000 <= Date.now())) throw new Error();

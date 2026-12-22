@@ -94,17 +94,17 @@ describe('Super Admin supplier catalog overview - Phase 4.1', () => {
   it('renders supplier summary cards with counts', async () => {
     renderPage();
     await waitFor(() => expect(screen.getAllByText('ABC Oils').length).toBeGreaterThan(0));
-    expect(screen.getByText('12 Supplier Products')).toBeInTheDocument();
-    expect(screen.getByText('4 Supplier Categories')).toBeInTheDocument();
-    expect(screen.getByText('10 Prices Configured')).toBeInTheDocument();
-    expect(screen.getByText('2 Prices Not Set')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'View supplier ABC Oils' })).toBeInTheDocument();
+    const card = screen.getByRole('article');
+    expect(card).toHaveTextContent('Products12');
+    expect(card).toHaveTextContent('Categories4');
+    expect(card).toHaveTextContent('abc@example.com');
+    expect(screen.getByRole('link', { name: 'View Supplier ABC Oils' })).toHaveAttribute('href', '/supplier-dashboard/suppliers/' + sampleSupplier._id);
   });
 
-  it('opens supplier details from card and shows overview, products, and categories tabs', async () => {
+  it('opens the existing quick view from the supplier table', async () => {
     renderPage();
     await waitFor(() => screen.getAllByText('ABC Oils'));
-    fireEvent.click(screen.getByRole('button', { name: 'View supplier ABC Oils' }));
+    fireEvent.click(screen.getByRole('button', { name: 'View', exact: true }));
 
     expect(screen.getByRole('heading', { name: 'Supplier Details' })).toBeInTheDocument();
     expect(screen.getAllByText('Products').length).toBeGreaterThan(0);
@@ -129,7 +129,7 @@ describe('Super Admin supplier catalog overview - Phase 4.1', () => {
   it('navigates from category card to products tab with category filter', async () => {
     renderPage();
     await waitFor(() => screen.getAllByText('ABC Oils'));
-    fireEvent.click(screen.getByRole('button', { name: 'View supplier ABC Oils' }));
+    fireEvent.click(screen.getByRole('button', { name: 'View', exact: true }));
     fireEvent.click(screen.getByRole('button', { name: 'Categories' }));
     await waitFor(() => screen.getByText('View Products →'));
     fireEvent.click(screen.getByText('View Products →'));
@@ -213,15 +213,16 @@ describe('SupplierCategoriesPanel', () => {
 describe('SupplierSummaryCard', () => {
   it('renders supplier status and loading skeleton', () => {
     render(
-      <SupplierSummaryCard
+      <MemoryRouter><SupplierSummaryCard
         supplier={{
+          id: sampleSupplier._id,
           supplierName: 'ABC Oils',
           companyName: 'ABC Oils Pvt Ltd',
           status: 'active',
-          catalogSummary: sampleSummary,
+          categoryCount: 4,
+          productCount: 12,
         }}
-        onView={vi.fn()}
-      />
+      /></MemoryRouter>
     );
     expect(screen.getByText('ABC Oils')).toBeInTheDocument();
     expect(screen.getByText('active')).toBeInTheDocument();

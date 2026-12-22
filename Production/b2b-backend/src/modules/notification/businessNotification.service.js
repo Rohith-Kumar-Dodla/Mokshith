@@ -56,6 +56,7 @@ const EVENT_DEFINITIONS = {
   PRODUCT_STOCK_CHANGED: { category: 'INVENTORY', type: 'INVENTORY', title: 'Product Stock Changed', severity: 'INFO', route: () => '/super-admin/platform' },
   INVENTORY_LOW_STOCK: { category: 'INVENTORY', type: 'INVENTORY', title: 'Low Stock Alert', severity: 'WARNING', route: () => '/super-admin/platform' },
   SUPPLIER_CREATED: { category: 'SUPPLIER', type: 'SUPPLIER', title: 'Supplier Created', severity: 'SUCCESS', route: ({ entityId }) => `/supplier-dashboard/suppliers/${entityId}` },
+  SUPPLIER_ARCHIVED: { category: 'SUPPLIER', type: 'SUPPLIER', title: 'Supplier Archived', severity: 'INFO', route: () => '/super-admin/user-management?tab=suppliers' },
   SUPPLIER_UPDATED: { category: 'SUPPLIER', type: 'SUPPLIER', title: 'Supplier Updated', severity: 'INFO', route: ({ entityId }) => `/supplier-dashboard/suppliers/${entityId}` },
   SUPPLIER_STATUS_CHANGED: { category: 'SUPPLIER', type: 'SUPPLIER', title: 'Supplier Status Changed', severity: 'WARNING', route: ({ entityId }) => `/supplier-dashboard/suppliers/${entityId}` },
   SUPPLIER_CATEGORY_CHANGED: { category: 'SUPPLIER', type: 'SUPPLIER', title: 'Supplier Category Changed', severity: 'INFO', route: ({ supplierId }) => `/supplier-dashboard/suppliers/${supplierId}/categories` },

@@ -9,7 +9,7 @@ import { orderMoney, purchaseDate } from '../../utils/postPurchase';
 
 const statuses = [['all', 'All invoices'], ['paid', 'Paid'], ['pending', 'Pending'], ['failed', 'Failed'], ['refunded', 'Refunded']];
 
-export default function Invoices() {
+export default function Invoices({ embedded = false }) {
   const [invoices, setInvoices] = useState([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
@@ -57,10 +57,10 @@ export default function Invoices() {
       .some(value => value && String(value).toLowerCase().includes(term))));
 
   return <div className="vc-purchase vc-post">
-    <header className="vc-heading vc-post-head">
+    {!embedded && <header className="vc-heading vc-post-head">
       <Link className="vc-link" to="/vendor/orders"><FiArrowLeft aria-hidden="true" /> My orders</Link>
       <h1>Invoices &amp; billing</h1><p>Find and download invoices for your purchases.</p>
-    </header>
+    </header>}
     <div className="vc-panel vc-post-tools">
       <input type="search" className="vc-input" aria-label="Search invoices" placeholder="Invoice number or order reference" value={search} onChange={event => setSearch(event.target.value)} />
       <div className="vc-post-actions" role="group" aria-label="Invoice payment status">{statuses.map(([key, label]) =>

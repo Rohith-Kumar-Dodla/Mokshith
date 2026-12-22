@@ -131,6 +131,12 @@ refreshTokenSchema.statics.findActiveToken = function(token) {
   });
 };
 
+refreshTokenSchema.statics.findRotatedToken = function(token) {
+  if (typeof token !== 'string' || token.startsWith('sha256:')) return null;
+  return this.findOne({ token: { $in: [digestRefreshToken(token), token] }, isRevoked: true,
+    revokedReason: 'rotated', expiresAt: { $gt: new Date() } });
+};
+
 // Revoke token and entire family (rotation abuse detection)
 refreshTokenSchema.statics.revokeFamily = async function(family, reason = 'rotation_abuse') {
   return this.updateMany(

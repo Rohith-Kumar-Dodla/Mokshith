@@ -12,7 +12,7 @@ export const createNotification = (data) => {
 
 export const findByUser = async (userId, filters = {}) => {
   const page = Number(filters.page || 1);
-  const limit = Number(filters.limit || 20);
+  const limit = Number(filters.limit || 10);
   const query = { userId };
   if (filters.read === 'true') query.isRead = true;
   if (filters.read === 'false') query.isRead = false;

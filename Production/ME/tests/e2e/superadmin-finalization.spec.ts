@@ -127,7 +127,7 @@ test('creates and edits a document with the compact cabinet form', async ({ page
   await form.getByRole('button', { name: 'Save Document' }).click();
   await expect(page.getByText('Document saved.')).toBeVisible();
   await expect(page.getByRole('cell', { name: /Fixture agreement/ }).first()).toBeVisible();
-  await page.locator('summary').filter({ hasText: 'More' }).click();
+  await page.getByRole('row', { name: /Fixture agreement/ }).getByRole('button', { name: 'More' }).click();
   await page.getByRole('button', { name: 'Edit Fixture agreement' }).click();
   await page.getByRole('dialog', { name: 'Edit Document' }).getByLabel('Document Name').fill('Updated fixture agreement');
   await page.getByRole('button', { name: 'Save Document' }).click();
@@ -139,7 +139,8 @@ test('defaults both payment views to all-time and clears an optional date', asyn
   const requests = await fixture(page);
   await page.goto(root + 'payments');
   await expect(page.getByText('FIXTURE-TX-001')).toBeVisible();
-  await page.getByLabel('Transaction date (IST)').fill('2026-10-02');
+  await page.getByLabel('From (IST)').fill('2026-10-02');
+  await page.getByLabel('To (IST)').fill('2026-10-03');
   await expect(page.getByText('No records match these filters.')).toBeVisible();
   await page.getByRole('button', { name: 'Clear date' }).click();
   await expect(page.getByText('FIXTURE-TX-001')).toBeVisible();
@@ -186,14 +187,14 @@ test('Admin requests catalog deletion without removing the visible product', asy
     return route.fallback();
   });
   await page.goto('/admin/products');
-  const request = page.getByRole('button', { name: 'Request deletion of Fixture flour' });
+  const request = page.getByRole('button', { name: 'Delete Fixture flour' });
   await request.click();
   const dialog = page.getByRole('dialog', { name: 'Request deletion' });
   await dialog.getByLabel('Reason', { exact: true }).fill('Duplicate fixture');
   await dialog.getByRole('button', { name: 'Send request' }).click();
   await expect(page.getByText('Deletion request sent to Super Admin for approval.')).toBeVisible();
   await expect(request).toBeVisible();
-  expect(submitted).toEqual({ entityType: 'PRODUCT', entityId: id, reason: 'Duplicate fixture' });
+  expect(submitted).toEqual({ entityType: 'PRODUCT', entityId: id, reason: 'Duplicate fixture', permanentCatalogueRemoval: true });
 });
 
 test('reports use bounded periods and expose underlying chart data', async ({ page }) => {

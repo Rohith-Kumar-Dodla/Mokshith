@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { FiPlus } from 'react-icons/fi';
 import Modal from '../../components/superadmin/Modal';
 import PasswordInput from '../../components/common/PasswordInput';
+import ConfirmDialog from '../../components/common/ConfirmDialog';
 import { ManagementView, RecordDetails, RowActions, contactColumn, formatDate, statusColumn, statusOptions } from '../../components/superadmin/ManagementView';
 import superAdminService from '../../services/superAdminService';
 import { getPasswordRequirementsText } from '../../utils/authValidationPolicy';
@@ -11,7 +12,7 @@ const vehicles = {
   TWO_WHEELER: 'Two-wheeler', THREE_WHEELER: 'Three-wheeler',
   FOUR_WHEELER: 'Four-wheeler', HEAVY_VEHICLE: 'Heavy vehicle',
 };
-const supplierStatuses = ['PENDING', 'APPROVED', 'ACTIVE', 'INACTIVE'];
+const supplierStatuses = ['PENDING', 'APPROVED', 'ACTIVE', 'INACTIVE', 'ARCHIVED'];
 const supplierTransitions = {
   PENDING: ['APPROVED', 'Approve supplier record'], APPROVED: ['ACTIVE', 'Activate'],
   ACTIVE: ['INACTIVE', 'Deactivate'], INACTIVE: ['ACTIVE', 'Activate'],
@@ -20,31 +21,31 @@ const roles = {
   admins: {
     name: 'Admin', title: 'Admin Management', description: 'Create and maintain admin accounts.',
     fields: [['employeeId', 'Employee ID', false]],
-    load: superAdminService.getAdmins, create: superAdminService.createAdmin, update: superAdminService.updateAdmin,
+    load: superAdminService.getAdmins, create: superAdminService.createAdmin, update: superAdminService.updateAdmin, remove: superAdminService.deleteAdmin,
   },
   delivery: {
     name: 'Delivery Partner', title: 'Delivery Partner Management', description: 'Manage delivery accounts, vehicles and service areas.',
     fields: [['vehicleType', 'Vehicle type'], ['vehicleNumber', 'Vehicle number'], ['serviceArea', 'Service area']],
-    load: superAdminService.getDeliveryAgents, create: superAdminService.createDeliveryAgent, update: superAdminService.updateDeliveryAgent,
+    load: superAdminService.getDeliveryAgents, create: superAdminService.createDeliveryAgent, update: superAdminService.updateDeliveryAgent, remove: superAdminService.deleteDeliveryAgent,
   },
   suppliers: {
-    name: 'Supplier', title: 'Supplier Management', description: 'Onboard supplier accounts and manage their linked supplier records.',
+    name: 'Supplier', title: 'Supplier Management', description: 'Register and manage supplier businesses.',
     fields: [
       ['supplierName', 'Supplier name'], ['companyName', 'Company name'], ['contactPerson', 'Contact person', false],
       ['businessAddress', 'Business address', false], ['gstNumber', 'GSTIN', false],
     ],
-    load: superAdminService.getSuppliers, create: superAdminService.createSupplierAccount,
+    load: superAdminService.getSuppliers, create: superAdminService.createSupplier, update: superAdminService.updateSupplier,
+    remove: superAdminService.deleteSupplier,
   },
 };
 
 const dateColumn = (key, label) => ({ key, label, render: formatDate });
 const valueOrDash = (value) => value || '—';
 
-export default function StaffOnboarding({ tab = 'admins' }) {
+export default function StaffOnboarding({ tab = 'admins', initialCreate = false }) {
   const role = roles[tab];
   const supplier = tab === 'suppliers';
   const delivery = tab === 'delivery';
-  const fields = [['name', supplier ? 'Account holder name' : 'Name'], ['email', 'Email'], ['mobile', 'Phone (10 digits)'], ...role.fields];
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState('all');
   const [page, setPage] = useState(1);
@@ -52,11 +53,17 @@ export default function StaffOnboarding({ tab = 'admins' }) {
   const [revision, setRevision] = useState(0);
   const [actionError, setActionError] = useState('');
   const [success, setSuccess] = useState('');
-  const [modal, setModal] = useState(null);
-  const [form, setForm] = useState({});
+  const [modal, setModal] = useState(initialCreate ? { mode: 'create' } : null);
+  const [confirmation, setConfirmation] = useState(null);
+  const [form, setForm] = useState(() => Object.fromEntries(formFields().map(([key]) => [key, ''])));
   const [busy, setBusy] = useState(false);
   const inFlight = useRef(false);
   const [formError, setFormError] = useState('');
+  function formFields() {
+    return [...(supplier ? [] : [['name', 'Name']]),
+      ['email', 'Email'], ['mobile', 'Phone (10 digits)'], ...role.fields];
+  }
+  const fields = formFields();
 
   const refresh = useCallback(() => setRevision((value) => value + 1), []);
   const query = JSON.stringify([page, search.trim(), status, revision]);
@@ -73,7 +80,7 @@ export default function StaffOnboarding({ tab = 'admins' }) {
           setPage(pages);
           return;
         }
-        setResult({ query, pages, rows: Array.isArray(payload) ? payload : (supplier ? payload?.suppliers : payload?.users) || [] });
+        setResult({ query, pages, total: payload?.total, rows: Array.isArray(payload) ? payload : (supplier ? payload?.suppliers : payload?.users) || [] });
       } catch (err) {
         if (active) setResult({ query, error: getUserFacingErrorMessage(err, 'Unable to load accounts.') });
       }
@@ -88,8 +95,8 @@ export default function StaffOnboarding({ tab = 'admins' }) {
   function open(mode, row) {
     setFormError('');
     setForm({
-      ...Object.fromEntries(fields.map(([key]) => [key, row?.[key] || ''])),
-      status: row?.status || 'ACTIVE', password: '', confirmPassword: '',
+      ...Object.fromEntries(fields.map(([key]) => [key, row?.[key] || (key === 'mobile' ? row?.phone : '') || ''])),
+      status: row?.status || 'ACTIVE', ...(!supplier && { password: '', confirmPassword: '' }),
     });
     setModal({ mode, row });
   }
@@ -101,9 +108,10 @@ export default function StaffOnboarding({ tab = 'admins' }) {
     setActionError('');
     setSuccess('');
     try {
-      await action();
-      setSuccess(message);
+      const response = await action();
+      setSuccess(typeof message === 'function' ? message(response) : message);
       setModal(null);
+      setConfirmation(null);
       refresh();
     } catch (err) {
       reportError(getUserFacingErrorMessage(err, 'Unable to save the account.'));
@@ -122,27 +130,32 @@ export default function StaffOnboarding({ tab = 'admins' }) {
       setFormError('Phone must be 10 digits.');
       return;
     }
-    if (form.password !== form.confirmPassword) {
+    if (!supplier && form.password !== form.confirmPassword) {
       setFormError('Passwords do not match.');
       return;
     }
-    if (form.password) payload.password = form.password;
+    if (!supplier && form.password) payload.password = form.password;
     if (!supplier) payload.status = form.status;
     if (!delivery && !supplier && !payload.employeeId) delete payload.employeeId;
     const creating = modal.mode === 'create';
     const id = modal.row?._id || modal.row?.id;
+    if (supplier) {
+      payload.phone = payload.mobile;
+      delete payload.mobile;
+    }
     return mutate(
       () => creating ? role.create(payload) : role.update(id, payload),
       creating ? `${role.name} added.` : `${role.name} updated.`, setFormError,
     );
   }
 
-  function changeStatus(row, next, label) {
-    if (!window.confirm(`${label} ${row.supplierName || row.name}?`)) return;
+  function applyConfirmation() {
+    const { row, next } = confirmation;
     const id = row._id || row.id;
     return mutate(
-      () => supplier ? superAdminService.updateSupplierStatus(id, next) : role.update(id, { status: next }),
-      'Status updated.', setActionError,
+      () => next ? (supplier ? superAdminService.updateSupplierStatus(id, next) : role.update(id, { status: next })) : role.remove(id),
+      next ? 'Status updated.' : supplier ? response => response?.message || 'Supplier archived.' : 'Account deleted.',
+      message => { setConfirmation(null); setActionError(message); },
     );
   }
 
@@ -159,7 +172,8 @@ export default function StaffOnboarding({ tab = 'admins' }) {
       { key: 'serviceArea', label: 'Assigned Area', render: (area, row) => area || row.assignedArea || row.addresses?.[0]?.city || '—' },
       { key: 'completedDeliveries', label: 'Completed Deliveries' },
     ] : []),
-    { ...statusColumn, label: delivery || supplier ? 'Status' : 'Account Status' },
+    { ...statusColumn, label: delivery || supplier ? 'Status' : 'Account Status',
+      render: (value, row) => statusColumn.render(row.archivedAt ? 'ARCHIVED' : value) },
     ...(tab === 'admins' ? [dateColumn('createdAt', 'Joined Date'), dateColumn('lastLoginAt', 'Last Login')] : []),
     { key: 'actions', label: 'Actions', render: (_, row) => {
       const [next, label] = supplier ? supplierTransitions[row.status] || []
@@ -167,9 +181,12 @@ export default function StaffOnboarding({ tab = 'admins' }) {
         : row.status === 'INACTIVE' || row.status === 'SUSPENDED' ? ['ACTIVE', 'Activate'] : [];
       return <RowActions primary={
         <button type="button" className="sa-action" onClick={() => open('view', row)}>View<span className="sr-only"> {row.supplierName || row.name}</span></button>
-      }>{(role.update || next) ? <>
+      }>{!row.archivedAt && (role.update || next) ? <>
         {role.update && <button type="button" className="sa-action" onClick={() => open('edit', row)}>Edit<span className="sr-only"> {row.name}</span></button>}
-        {next && <button type="button" className="sa-action" data-danger={next === 'INACTIVE'} disabled={busy} onClick={() => changeStatus(row, next, label)}>{label}<span className="sr-only"> {row.supplierName || row.name}</span></button>}
+        {next && <button type="button" className="sa-action" data-danger={next === 'INACTIVE'} disabled={busy}
+          onClick={() => setConfirmation({ row, next, label })}>{label}<span className="sr-only"> {row.supplierName || row.name}</span></button>}
+        {role.remove && <button type="button" className="sa-action" data-danger="true" disabled={busy}
+          onClick={() => setConfirmation({ row, label: 'Delete' })}>Delete<span className="sr-only"> {row.supplierName || row.name}</span></button>}
       </> : null}</RowActions>;
     } },
   ];
@@ -181,7 +198,8 @@ export default function StaffOnboarding({ tab = 'admins' }) {
       key === 'mobile' ? 'Phone' : label,
       key === 'vehicleType' ? (vehicles[record[key]] || record[key]) : valueOrDash(record[key] || (key === 'mobile' ? record.phone : null)),
     ]),
-    ['Status', <span className="capitalize">{String(record.status || 'unknown').toLowerCase()}</span>],
+    ['Status', statusColumn.render(record.archivedAt ? 'ARCHIVED' : record.status)],
+    ...(record.archivedAt ? [['Archived', formatDate(record.archivedAt)]] : []),
     ['Created', formatDate(record.createdAt)],
     ...(supplier ? [['Linked account ID', record.userId?._id || record.userId || '—']] : []),
     ...(delivery ? [['Completed deliveries', record.completedDeliveries], ['Rating', record.rating]] : []),
@@ -194,7 +212,7 @@ export default function StaffOnboarding({ tab = 'admins' }) {
         primary={<button type="button" className="sa-button" onClick={() => open('create')}><FiPlus aria-hidden="true" /> Add {role.name}</button>}
         search={search} onSearch={(value) => { setPage(1); setSearch(value); }}
         filter={status} onFilter={(value) => { setPage(1); setStatus(value); }} options={supplier ? supplierStatuses : [...statusOptions, 'REJECTED']}
-        onRefresh={refresh} page={page} pages={result?.pages || 1} onPage={setPage}
+        onRefresh={refresh} page={page} pages={result?.pages || 1} total={result?.total} onPage={setPage}
         data={rows} columns={columns} loading={loading} error={actionError || (!loading && result?.error)} success={success}
         empty={search || status !== 'all' ? 'No accounts match your search or filters.' : `No ${role.name.toLowerCase()} accounts found.`} />
 
@@ -203,7 +221,6 @@ export default function StaffOnboarding({ tab = 'admins' }) {
         {modal?.mode === 'view' ? <RecordDetails fields={detailFields} /> : modal && (
           <form className="sa-form" onSubmit={submit}>
             {formError && <p className="sa-error" role="alert">{formError}</p>}
-            {supplier && <p>Use this form for a new supplier and its linked sign-in account. Manage existing supplier records from the Supplier Dashboard.</p>}
             <div className="sa-form-fields">
               {fields.map(([name, label, required = true]) => {
                 const input = { name, required, value: form[name], onChange: (event) => setForm({ ...form, [name]: event.target.value }) };
@@ -220,7 +237,7 @@ export default function StaffOnboarding({ tab = 'admins' }) {
                   ))}
                 </select>
               </label>}
-              {['password', 'confirmPassword'].map((name) => {
+              {!supplier && ['password', 'confirmPassword'].map((name) => {
                 const label = name === 'confirmPassword' ? 'Confirm password' : modal.mode === 'edit' ? 'New password (optional)' : 'Password';
                 return <label key={name}>{label}
                   <PasswordInput name={name} aria-label={label} autoComplete="new-password" value={form[name]}
@@ -229,7 +246,7 @@ export default function StaffOnboarding({ tab = 'admins' }) {
                 </label>;
               })}
             </div>
-            <p>{getPasswordRequirementsText()}</p>
+            {!supplier && <p>{getPasswordRequirementsText()}</p>}
             <div className="sa-form-footer">
               <button type="button" className="sa-action" disabled={busy} onClick={close}>Cancel</button>
               <button type="submit" className="sa-button" disabled={busy}>{busy ? 'Saving…' : 'Save'}</button>
@@ -237,6 +254,12 @@ export default function StaffOnboarding({ tab = 'admins' }) {
           </form>
         )}
       </Modal>
+      {confirmation && <ConfirmDialog isOpen loading={busy} title={`${confirmation.label} ${confirmation.row.supplierName || confirmation.row.name}?`}
+        message={confirmation.next === 'INACTIVE' ? 'This preserves the account and deactivates its access.' : confirmation.next
+          ? 'This updates the current account status.' : supplier
+            ? 'This archives the supplier, removes it from operational listings and allocation, and revokes sign-in access. Related records are retained.'
+            : 'This removes the account from active management and preserves related history.'}
+        confirmLabel={confirmation.next ? 'Confirm' : 'Delete account'} onConfirm={applyConfirmation} onClose={() => setConfirmation(null)} />}
     </>
   );
 }

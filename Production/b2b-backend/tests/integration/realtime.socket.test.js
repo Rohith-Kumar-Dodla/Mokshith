@@ -13,7 +13,7 @@ let endpoint;
 let clients;
 
 function sign(user, sessionId = user.activeSessionId, expiresIn = 30) {
-  return jwt.sign({ id: String(user._id), sessionId }, process.env.JWT_SECRET, { expiresIn });
+  return jwt.sign({ id: String(user._id), role: user.role, sessionId }, process.env.JWT_SECRET, { expiresIn });
 }
 
 async function connect(token) {

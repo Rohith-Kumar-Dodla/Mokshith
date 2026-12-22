@@ -2,12 +2,13 @@ import { Page } from '@playwright/test';
 
 const API_BASE = '**/api/v1/**';
 
-export async function seedAuthenticatedSession(page: Page, role: 'admin' | 'vendor' | 'delivery' | 'super-admin' = 'admin') {
+export async function seedAuthenticatedSession(page: Page, role: 'admin' | 'vendor' | 'delivery' | 'super-admin' | 'supplier' = 'admin') {
   const roleMap = {
     admin: { backend: 'ADMIN', route: '/admin/dashboard', name: 'Test Admin' },
     vendor: { backend: 'B2B_CUSTOMER', route: '/vendor/dashboard', name: 'Test Vendor' },
     delivery: { backend: 'DELIVERY_PARTNER', route: '/delivery/dashboard', name: 'Test Delivery' },
     'super-admin': { backend: 'SUPER_ADMIN', route: '/super-admin/dashboard', name: 'Test Super Admin' },
+    supplier: { backend: 'SUPPLIER', route: '/supplier-dashboard/my', name: 'Test Supplier' },
   };
 
   const config = roleMap[role];

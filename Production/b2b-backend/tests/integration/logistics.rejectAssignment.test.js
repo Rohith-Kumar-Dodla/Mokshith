@@ -11,6 +11,7 @@ import {
   DEFAULT_SHIPPING_ADDRESS,
 } from '../helpers/integrationFixtures.js';
 import Logistics from '../../src/modules/logistics/logistics.model.js';
+import DeliveryOffer from '../../src/modules/logistics/deliveryOffer.model.js';
 import Order from '../../src/modules/order/order.model.js';
 import Inventory from '../../src/modules/inventory/inventory.model.js';
 import Warehouse from '../../src/modules/warehouse/warehouse.model.js';
@@ -159,6 +160,37 @@ describe('Logistics assignment rejection', () => {
     expect(myAssignments.status).toBe(200);
     const ids = (myAssignments.body.data || []).map((row) => String(row._id));
     expect(ids).not.toContain(String(shipment._id));
+    const history = await request(app).get('/api/v1/logistics/history?page=1&includeRejections=true')
+      .set('Authorization', `Bearer ${partnerAToken}`).expect(200);
+    expect(history.body.data.rejectedAssignments).toEqual(expect.arrayContaining([
+      expect.objectContaining({ orderId: String(order._id), rejectionReason: 'Vehicle breakdown' }),
+    ]));
+    const otherHistory = await request(app).get('/api/v1/logistics/history?page=1&includeRejections=true')
+      .set('Authorization', `Bearer ${partnerBToken}`).expect(200);
+    expect(otherHistory.body.data.rejectedAssignments).toEqual([]);
+  });
+
+  it('requires a current offer response and preserves rejected offers for their original partner', async () => {
+    const { order, shipment } = await createAssignedShipment(partnerA._id);
+    const offer = await DeliveryOffer.create({
+      logisticsId: shipment._id, orderId: order._id, deliveryPartnerId: partnerA._id,
+      attemptNumber: 1, version: 1, status: 'OFFERED', deliveryAmount: 100, distance: 3,
+      origin: { latitude: 17, longitude: 78 }, destination: { latitude: 17.02, longitude: 78.02 },
+      createdBy: partnerA._id, expiresAt: new Date(Date.now() + 3600000),
+    });
+    await Logistics.findByIdAndUpdate(shipment._id, { currentOfferId: offer._id, currentOfferVersion: 1 });
+    await request(app).post(`/api/v1/logistics/${shipment._id}/accept`)
+      .set('Authorization', `Bearer ${partnerAToken}`).expect(409);
+    await request(app).post(`/api/v1/logistics/${shipment._id}/offers/${offer._id}/reject`)
+      .set('Authorization', `Bearer ${partnerAToken}`).send({ rejectionCode: 'VEHICLE_ISSUE', reason: 'Vehicle issue' }).expect(200);
+    const offers = await request(app).get('/api/v1/logistics/my-offers')
+      .set('Authorization', `Bearer ${partnerAToken}`).expect(200);
+    expect(offers.body.data).toEqual(expect.arrayContaining([expect.objectContaining({
+      _id: String(offer._id), status: 'REJECTED', rejectionReason: 'Vehicle issue', orderId: String(order._id),
+    })]));
+    const otherOffers = await request(app).get('/api/v1/logistics/my-offers')
+      .set('Authorization', `Bearer ${partnerBToken}`).expect(200);
+    expect(otherOffers.body.data).toEqual([]);
   });
 
   it('denies reject after accept, other partner, and vendor role', async () => {

@@ -21,24 +21,35 @@ export default function AdminApprovals({ initialRole, initialSearch = '' }) {
   const inFlight = useRef(false);
   const [search, setSearch] = useState(initialSearch);
   const [role, setRole] = useState(roleOf(initialRole) || 'all');
+  const [page, setPage] = useState(1);
+  const [pagination, setPagination] = useState(null);
   const [rejectionReason, setRejectionReason] = useState('');
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (signal) => {
     setLoading(true);
     setError('');
     try {
-      const response = await adminApprovalService.getPending();
+      const response = await adminApprovalService.getPending({ page, limit: 10, role, search: search.trim() || undefined }, signal);
+      if (signal?.aborted) return;
       const payload = response?.data ?? response;
-      setUsers(Array.isArray(payload) ? payload : []);
+      const last = Math.max(1, payload?.pagination?.totalPages || 1);
+      if (page > last) return setPage(last);
+      setPagination(payload?.pagination);
+      setUsers(Array.isArray(payload) ? payload : payload?.users || []);
     } catch (err) {
+      if (signal?.aborted) return;
       setError(getUserFacingErrorMessage(err, 'Unable to load pending registrations.'));
       setUsers([]);
     } finally {
-      setLoading(false);
+      if (!signal?.aborted) setLoading(false);
     }
-  }, []);
+  }, [page, role, search]);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => load(controller.signal), search.trim() ? 180 : 0);
+    return () => { clearTimeout(timer); controller.abort(); };
+  }, [load, search]);
 
   async function decide(decision) {
     if (inFlight.current || !request) return;
@@ -92,9 +103,11 @@ export default function AdminApprovals({ initialRole, initialSearch = '' }) {
   return (
     <>
       <ManagementView title="User Approvals" description="Review pending registrations and verify applicant information."
-        search={search} onSearch={setSearch} searchLabel="Search pending requests" filter={role} onFilter={setRole}
+        search={search} onSearch={value => { setPage(1); setSearch(value); }} searchLabel="Search pending requests"
+        filter={role} onFilter={value => { setPage(1); setRole(value); }} page={page}
+        pages={Math.max(1, pagination?.totalPages || 1)} total={pagination?.totalItems} onPage={setPage}
         filterLabel="Role" options={roles} data={rows} columns={columns} loading={loading} error={error}
-        success={success} onRefresh={load} empty={users.length ? 'No requests match your search or filters.' : 'No pending approval requests.'} />
+        success={success} onRefresh={() => load()} empty={users.length ? 'No requests match your search or filters.' : 'No pending approval requests.'} />
       <Modal variant="management" isOpen={Boolean(request)} onClose={() => { if (!inFlight.current) setRequest(null); }} title="Review Request">
         {request && <>
           {formError && <p role="alert" className="sa-error mb-3">{formError}</p>}

@@ -23,6 +23,7 @@ import { redisClient } from '../../src/config/redis.js';
 import { generateAccessToken } from '../../src/modules/auth/auth.token.js';
 import PasswordResetToken from '../../src/models/PasswordResetToken.model.js';
 import { createHash } from 'node:crypto';
+import jwt from 'jsonwebtoken';
 
 const request = supertest(app);
 
@@ -34,6 +35,31 @@ describe('Authentication Module - Comprehensive Tests', () => {
 
   afterEach(async () => {
     await redisClient.flushdb();
+  });
+
+  it('rejects signed refresh, unsupported algorithm and missing-expiry tokens at the protected boundary', async () => {
+    const account = await seedActiveUser();
+    const claims = { id: String(account.user._id), role: account.user.role, sessionId: account.sessionId };
+    const secret = process.env.JWT_SECRET;
+    for (const token of [
+      jwt.sign({ ...claims, type: 'refresh' }, secret, { expiresIn: '15m' }),
+      jwt.sign(claims, secret, { algorithm: 'HS384', expiresIn: '15m' }),
+      jwt.sign(claims, secret),
+    ]) await request.get('/api/v1/users/me').set('Authorization', `Bearer ${token}`).expect(401);
+    await request.get('/api/v1/users/me').set('Authorization', `Bearer ${account.accessToken}`).expect(200);
+  });
+
+  it('rejects unexpected login fields and never returns cacheable authentication responses', async () => {
+    const response = await request.post('/api/v1/auth/login').send({ identifier: 'unknown@example.com', password: 'password', role: 'SUPER_ADMIN' }).expect(400);
+    expect(response.headers['cache-control']).toContain('no-store');
+  });
+
+  it('keeps password history and backup codes out of the profile response', async () => {
+    const account = await seedActiveUser();
+    await User.updateOne({ _id: account.user._id }, { passwordHistory: [{ hash: 'fixture-digest' }], twoFactorBackupCodes: ['fixture-digest'] });
+    const response = await request.get('/api/v1/users/me').set('Authorization', `Bearer ${account.accessToken}`).expect(200);
+    expect(response.body.data).not.toHaveProperty('passwordHistory');
+    expect(response.body.data).not.toHaveProperty('twoFactorBackupCodes');
   });
 
   describe('POST /api/v1/auth/register - User Registration', () => {
@@ -219,6 +245,36 @@ describe('Authentication Module - Comprehensive Tests', () => {
       expect(await PasswordResetToken.countDocuments({ userId: existing.user._id })).toBe(0);
     });
 
+    it('sends a recovery link through the configured provider and stores only a token digest', async () => {
+      const existing = await seedActiveUser({ role: ROLES.VENDOR });
+      const savedKey = process.env.RESEND_API_KEY;
+      const savedFrom = process.env.AUTH_RECOVERY_FROM;
+      process.env.RESEND_API_KEY = 'local-email-test';
+      process.env.AUTH_RECOVERY_FROM = 'recovery@example.com';
+      const delivery = Promise.withResolvers();
+      const fetch = jest.spyOn(globalThis, 'fetch').mockImplementation(async (url, options) => {
+        delivery.resolve({ url, payload: JSON.parse(options.body) });
+        return new Response(null, { status: 200 });
+      });
+      try {
+        const response = await request.post('/api/v1/auth/forgot-password').send({ identifier: existing.user.mobile }).expect(200);
+        const unknown = await request.post('/api/v1/auth/forgot-password').send({ identifier: 'unknown-recovery@example.com' }).expect(200);
+        expect(unknown.body).toEqual(response.body);
+        const { url, payload } = await delivery.promise;
+        expect(url).toBe('https://api.resend.com/emails');
+        expect(payload.to).toEqual([existing.user.email]);
+        const token = payload.text.match(/#token=([a-f0-9]{64})/)?.[1];
+        expect(token).toBeDefined();
+        const saved = await PasswordResetToken.findOne({ userId: existing.user._id });
+        expect(saved.tokenHash).toBe(createHash('sha256').update(token).digest('hex'));
+        expect(response.text).not.toContain(token);
+      } finally {
+        fetch.mockRestore();
+        if (savedKey === undefined) delete process.env.RESEND_API_KEY; else process.env.RESEND_API_KEY = savedKey;
+        if (savedFrom === undefined) delete process.env.AUTH_RECOVERY_FROM; else process.env.AUTH_RECOVERY_FROM = savedFrom;
+      }
+    });
+
     it('rejects expired recovery tokens and consumes a valid token only once', async () => {
       const existing = await seedActiveUser({ role: ROLES.VENDOR });
       const expired = 'a'.repeat(64);
@@ -247,7 +303,7 @@ describe('Authentication Module - Comprehensive Tests', () => {
 
       await request.post('/api/v1/auth/register').send(userData).expect(201);
 
-      const user = await User.findOne({ email: userData.email }).select('+password');
+      const user = await User.findOne({ email: userData.email }).select('+passwordHistory');
       expect(user.passwordHistory).toBeDefined();
       expect(user.passwordHistory.length).toBe(1);
       expect(user.lastPasswordChange).toBeDefined();
@@ -832,7 +888,7 @@ describe('Authentication Module - Comprehensive Tests', () => {
         newPassword,
       }).expect(200);
 
-      const updatedUser = await User.findById(testUser._id);
+      const updatedUser = await User.findById(testUser._id).select('+passwordHistory');
       expect(updatedUser.passwordHistory.length).toBeGreaterThan(0);
     });
 

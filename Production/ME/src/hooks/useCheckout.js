@@ -199,6 +199,7 @@ export function useCheckout({ onSuccess, rememberOrder } = {}) {
         const payload = {
           paymentMethod: mapPaymentMethodToBackend(paymentMethodId),
           idempotencyKey,
+          ...(formData.addressId && { addressId: formData.addressId }),
           ...(orderTotal != null ? { expectedTotalMinor: Math.round(orderTotal * 100) } : {}),
         };
 

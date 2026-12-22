@@ -4,12 +4,15 @@ import { FiArrowLeft, FiChevronRight, FiHeart, FiMinus, FiPlus, FiShoppingCart, 
 import CatalogImage from '../Home/CatalogImage';
 import CommerceDialog from '../../components/vendor/CommerceDialog';
 import BulkPricingTable from '../../components/vendor/BulkPricingTable';
-import ProductCard from '../../components/vendor/ProductCard';
+import ProductCard from '../Home/StorefrontProductCard';
 import { StorefrontError, StorefrontNotice, StorefrontSkeleton, useStorefrontActions } from '../../components/vendor/StorefrontFeedback';
 import useProductDetails from '../../hooks/useProductDetails';
 import useProductPricing from '../../hooks/useProductPricing';
 import { clampCartQuantity, getDefaultCartQuantity, isProductSelectable } from '../../utils/bulkAddToCartUtils';
-import { getProductImageKey } from '../../utils/productMapper';
+import { displayProductSku, getProductImageKey } from '../../utils/productMapper';
+import { resolveUploadUrl } from '../../utils/bankTransferUtils';
+import '../Home/home.css';
+import './shopping.css';
 
 const amount = value => '₹' + Number(value).toFixed(2);
 
@@ -17,7 +20,7 @@ export default function ProductDetails() {
   const { id } = useParams();
   const location = useLocation();
   const navigate = useNavigate();
-  const { product, relatedProducts = [], loading, error, refetch } = useProductDetails(id);
+  const { product, relatedProducts = [], supplierProducts = [], supplier, supplierLoading, selectSupplier, loading, error, refetch } = useProductDetails(id);
   const minimum = getDefaultCartQuantity(product);
   const [selection, setSelection] = useState({ id: null, value: 1 });
   const quantity = selection.id === id ? selection.value : minimum;
@@ -35,7 +38,7 @@ export default function ProductDetails() {
     window.scrollTo(0, 0);
   }, [id]);
 
-  if (loading) return <StorefrontSkeleton label="Loading product details" count={2} />;
+  if (loading || (product?.id && product.id !== id)) return <StorefrontSkeleton label="Loading product details" count={2} />;
   if (error || !product) return <div className="vc-flow vc-flow-tight">
     <StorefrontError title={error?.toLowerCase().includes('not found') || !error ? 'Product not found' : 'Product unavailable'}
       message={error} retry={refetch} />
@@ -45,14 +48,16 @@ export default function ProductDetails() {
   const catalogFrom = location.state?.catalogFrom;
   const safeBack = typeof catalogFrom === 'string' && /^\/vendor\/products(?:\?|$)/.test(catalogFrom);
   const categoryUrl = product.categoryId ? '/vendor/products?categoryId=' + encodeURIComponent(product.categoryId) : '/vendor/products';
-  const photos = product.images?.length ? product.images : [product.imageUrl || product.image].filter(Boolean);
+  const photos = [...new Set([product.imageUrl || product.image, ...(product.images || [])].filter(value => typeof value === 'string' && value).map(resolveUploadUrl))];
   const image = photos[selectedImage] || photos[0];
   const nextTier = product.bulkPricing?.find(tier => tier.minQty > quantity && tier.price > 0
     && tier.price < pricing.unitPrice && (product.stock == null || tier.minQty <= product.stock));
   const isSaved = actions.saved.has(product.id);
   const attributes = [
     ['Category', product.category], ['Brand', product.brand], ['Pack size', product.packSize],
-    ['Unit', product.unit], ['Minimum order', minimum], ['SKU', product.sku],
+    ['Unit', product.unit], ['Minimum order', minimum], ['SKU', displayProductSku(product.sku)], ['Manufacturer', product.manufacturer],
+    ['Weight', product.weight > 0 ? product.weight : null], ['Material', product.material], ['Packaging', product.packaging],
+    ['Shelf life', product.shelfLife], ['Country of origin', product.countryOfOrigin],
     ['GST rate', product.gst != null && Number.isFinite(Number(product.gst)) ? Number(product.gst) + '%' : null],
   ].filter(([, value]) => value);
   const changeQuantity = value => {
@@ -64,11 +69,15 @@ export default function ProductDetails() {
   };
   const finalQuantity = clampCartQuantity(product, quantity);
   const pricePending = pricing.pricingLoading;
+  const related = [...relatedProducts, ...supplierProducts];
+  const commerce = { savedIds: actions.saved, cartBusy: actions.busy, wishlistBusy: actions.busy,
+    addToCart: (id, quantity) => actions.purchase({ ...related.find(item => item.id === id), selectedQuantity: quantity }),
+    addToWishlist: id => actions.toggleSaved(related.find(item => item.id === id)), removeFromWishlist: id => actions.toggleSaved(related.find(item => item.id === id)) };
 
-  return <div className="vc-flow">
+  return <div className="dd-home vc-flow vd-shopping vd-detail-page">
     <div className="vc-section">
       <nav aria-label="Breadcrumb" className="vc-breadcrumb"><Link to="/vendor/dashboard">Home</Link><FiChevronRight />
-        <Link to="/vendor/products">Products</Link><FiChevronRight />
+        <Link to="/vendor/categories">Categories</Link><FiChevronRight />
         {product.category && <><Link to={categoryUrl}>{product.category}</Link><FiChevronRight /></>}
         <span aria-current="page">{product.name}</span>
       </nav>
@@ -90,8 +99,12 @@ export default function ProductDetails() {
         <section className="vc-buy vc-panel">
           {(product.category || product.brand) && <p>{[product.category, product.brand].filter(Boolean).join(' · ')}</p>}
           <h1>{product.name}</h1>
+          {displayProductSku(product.sku) && <p>SKU {displayProductSku(product.sku)}</p>}
+          {product.description && <p className="vd-description-preview">{product.description.split('\n')[0]}</p>}
+          <span className={'vd-stock-tag' + (available ? '' : ' vd-stock-unavailable')}>{available ? `${product.stock} available` : 'Currently unavailable'}</span>
           <div className="vc-price"><strong>{amount(validQuantity ? pricing.unitPrice : product.price)}</strong><small>per {product.unit || 'item'}</small>
-            {Number(product.mrp) > (validQuantity ? pricing.unitPrice : product.price) && <s aria-label="MRP">{amount(product.mrp)}</s>}</div>
+            {validQuantity && pricing.unitPrice < product.price ? <s aria-label="Regular unit price">{amount(product.price)}</s>
+              : Number(product.mrp) > product.price && <s aria-label="MRP">{amount(product.mrp)}</s>}</div>
           <p>{[product.packSize, 'Minimum order: ' + minimum, available ? 'Available to order' : 'Unavailable'].filter(Boolean).join(' · ')}</p>
 
           {product.activePromotions?.length > 0 && <div className="vc-offers">
@@ -102,7 +115,7 @@ export default function ProductDetails() {
               </p>;
             })}
           </div>}
-          <BulkPricingTable bulkPricing={product.bulkPricing} basePrice={product.price} currentQuantity={quantity} />
+          <BulkPricingTable bulkPricing={product.bulkPricing} basePrice={product.price} currentQuantity={quantity} unit={product.unit} />
           {nextTier && available && quantity !== '' && <p>Add {nextTier.minQty - quantity} more to reach {amount(nextTier.price)} per {product.unit || 'item'}.</p>}
 
           {available && <div className="vc-buy-actions">
@@ -118,6 +131,10 @@ export default function ProductDetails() {
               onClick={() => actions.purchase({ ...product, selectedQuantity: finalQuantity })}>
               <FiShoppingCart aria-hidden="true" />Add to Cart
             </button>
+            <button type="button" className="vc-outline" disabled={actions.busy || !validQuantity} onClick={async () => {
+              const result = await actions.purchase({ ...product, selectedQuantity: finalQuantity });
+              if (result) navigate('/vendor/checkout');
+            }}>Add &amp; Checkout</button>
             <button className="vc-outline vc-icon" type="button" aria-label={isSaved ? 'Remove from wishlist' : 'Add to wishlist'}
               disabled={actions.busy} aria-pressed={isSaved} onClick={() => actions.toggleSaved(product)}>
               <FiHeart aria-hidden="true" fill={isSaved ? 'currentColor' : 'none'} />
@@ -138,14 +155,21 @@ export default function ProductDetails() {
         </section>
       </div>
     </div>
-    {(product.description || attributes.length > 0) && <section className="vc-panel vc-information">
-      <h2>Product information</h2>{product.description && <p>{product.description}</p>}
+    {product.description && <section className="vc-panel vc-information vd-description"><h2>Product Description</h2><p>{product.description}</p></section>}
+    {attributes.length > 0 && <section className="vc-panel vc-information">
+      <h2>Product Specifications</h2>
       <dl>{attributes.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
     </section>}
     {relatedProducts.length > 0 && <section className="vc-section">
-      <div className="vc-section-head"><h2>Related Products</h2><Link to={categoryUrl} className="vc-link">Shop this category</Link></div>
-      <div className="vc-product-grid">{relatedProducts.map(item => <ProductCard key={item.id} product={item}
-        onAddToCart={actions.purchase} saved={actions.saved.has(item.id)} onAddToWishlist={actions.toggleSaved} busy={actions.busy} />)}</div>
+      <div className="vc-section-head"><h2>Products Related to This Item</h2><Link to={categoryUrl} className="vc-link">See More</Link></div>
+      <div className="dd-product-grid vd-product-grid">{relatedProducts.map(item => <ProductCard key={item.id} product={item} directLink vendorPricing brandName={item.brand} commerce={commerce} sectionId="related" />)}</div>
+    </section>}
+    {supplier && <section className="vc-section">
+      <div className="vc-section-head"><div><h2>More Products From This Supplier</h2><p>{supplier.companyName || supplier.supplierName}</p></div>
+        <Link to={'/vendor/products?supplierId=' + encodeURIComponent(supplier._id)} className="vc-link">See More</Link></div>
+      {product.suppliers?.length > 1 && <label className="vd-supplier-select">Supplier <select className="vc-input" value={supplier._id} onChange={event => selectSupplier(event.target.value)}>{product.suppliers.map(item => <option key={item._id} value={item._id}>{item.companyName || item.supplierName}</option>)}</select></label>}
+      {supplierLoading ? <StorefrontSkeleton label="Loading supplier products" count={6} /> : supplierProducts.length ? <div className="dd-product-grid vd-product-grid">{supplierProducts.map(item => <ProductCard key={item.id} product={item} directLink vendorPricing brandName={item.brand} commerce={commerce} sectionId="supplier" />)}</div>
+        : <p className="vc-panel vc-status">No other available products from this supplier.</p>}
     </section>}
     {zoom && <CommerceDialog title="Product image" onClose={() => setZoom(false)} variant="vc-image-dialog">
       <div className="vc-gallery-main"><CatalogImage src={image} alt={product.name} /></div>

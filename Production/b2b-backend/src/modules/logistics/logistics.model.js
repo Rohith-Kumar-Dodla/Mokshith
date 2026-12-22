@@ -55,6 +55,10 @@ const logisticsSchema = new mongoose.Schema(
     },
 
     estimatedDelivery: Date,
+    assignedAt: Date,
+    acceptedAt: Date,
+    pickedAt: Date,
+    startedAt: Date,
 
     deliveredAt: Date,
     completedAt: Date,

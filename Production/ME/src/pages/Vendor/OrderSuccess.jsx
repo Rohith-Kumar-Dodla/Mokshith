@@ -52,6 +52,20 @@ export default function OrderSuccess() {
   const review = !closed && (order?.raw?.metadata?.inventoryNeedsReview || order?.raw?.metadata?.capturedPaymentNeedsReview);
   const onlinePending = pending && !review && !bank && order.paymentMethod !== 'CREDIT';
   const invoiceCandidate = !closed && !review && (paid || cod) ? order?.id : null;
+  useEffect(() => {
+    if (!review || !orderId) return;
+    let active = true;
+    const check = () => {
+      if (!document.hidden) refresh().then(current => { if (active) setOrder(current); }).catch(() => {});
+    };
+    const timer = window.setInterval(check, 30_000);
+    document.addEventListener('visibilitychange', check);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', check);
+    };
+  }, [review, orderId, refresh]);
 
   useEffect(() => {
     if (!invoiceCandidate) return undefined;
@@ -113,7 +127,6 @@ export default function OrderSuccess() {
     <div className="vc-confirmation-actions">
       {onlinePending && <><button className="vc-button" type="button" disabled={busy} onClick={() => checkPayment()}>{busy ? 'Checking payment…' : 'Check payment status'}</button>
         <button className="vc-outline" type="button" disabled={busy} onClick={() => checkPayment(true)}>Complete payment</button></>}
-      {review && <button className="vc-outline" type="button" disabled={busy} onClick={() => checkPayment()}>Refresh order status</button>}
       {bank && pending && <Link className="vc-button" to={`/vendor/orders/${order.id}/payment`}>Submit payment proof</Link>}
       <Link className="vc-outline" to={`/vendor/orders/${order.id}`}>{!review && !closed && (paid || cod) ? 'Track order' : 'View order details'}</Link>
       {invoiceCandidate && invoiceCandidate === invoiceOrderId && <Link className="vc-link" to={`/vendor/invoices/${order.id}`}>View invoice</Link>}

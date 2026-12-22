@@ -60,7 +60,11 @@ async function fixture(page: Page) {
       { _id: 'order-1', orderNumber: 'DD-2847', totalAmount: 9320, status: 'PENDING', userId: { name: 'Test Bazaar', businessName: 'Test Bazaar' }, createdAt: date },
       { _id: 'order-2', orderNumber: 'DD-2846', totalAmount: 14100, status: 'CONFIRMED', userId: { name: 'Test Stores', businessName: 'Test Stores' }, createdAt: date },
     ], pagination: { page: 1, total: 2, pages: 1 } });
-    if (path === 'admin-approvals/pending') return send(requests);
+    if (path === 'admin-approvals/pending') {
+      const role = url.searchParams.get('role');
+      const users = filter(requests).filter(row => !role || role === 'all' || row.role === role);
+      return send({ users, pagination: { totalPages: 1, totalItems: users.length } });
+    }
     if (method === 'PATCH' && path.startsWith('admin-approvals/')) {
       requests = requests.filter((item) => item.id !== path.split('/')[1]);
       writes.push({ path, body: {} });
@@ -83,11 +87,17 @@ async function fixture(page: Page) {
       { ...active, supplierName: 'Test Grains', companyName: 'Test Grains Company', contactPerson: 'Test Contact', userId: 'linked-account', phone: '9000000100' },
     ]), pages: 1 });
     if (path === 'super-admin/internal-staff' && method === 'GET') return send({ users: filter(staff), pagination: { pages: 1 } });
+    if (path === 'users/staff-person' && method === 'DELETE') {
+      staff = staff.filter(row => row._id !== 'staff-person');
+      writes.push({ path, body: {} });
+      return send({});
+    }
     if (path.startsWith('super-admin/') && ['POST', 'PATCH'].includes(method)) {
       const body = route.request().postDataJSON();
       writes.push({ path, body });
       if (path === 'super-admin/admins/fixture-account') adminStatus = body.status;
       if (path === 'super-admin/internal-staff') staff = [...staff, { ...active, ...body, _id: 'created-staff', joiningDate: date }];
+      if (path === 'super-admin/internal-staff/staff-person') staff = staff.map(row => row._id === 'staff-person' ? { ...row, ...body } : row);
       return send({ _id: 'created-test-record' });
     }
     return route.fallback();
@@ -122,7 +132,12 @@ for (const [index, width] of widths.entries()) {
     await fixture(page);
     await page.goto('/super-admin/dashboard');
     await expect(page.getByRole('heading', { name: 'Business Overview' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Business Overview' })).toHaveCSS('color', 'rgb(255, 255, 255)');
+    await expect(page.getByText('Track business performance, orders and supplier operations.', { exact: true })).toBeVisible();
+    await expect(page.getByText('Data loaded', { exact: false })).toHaveCount(0);
     await expect(page.getByText('DD-2847')).toBeVisible();
+    await expect(page.locator('.sa-overview-metric[data-accent=revenue]')).toHaveCSS('border-top-color', 'rgb(20, 115, 84)');
+    await expect(page.locator('[data-stage=fullyAllocated] dd')).toHaveText('43');
     await assertWidth(page, width);
     const [, label, heading] = tabs[index % tabs.length];
     if (width < 1024) await page.getByRole('button', { name: 'Open menu' }).press('Enter');
@@ -169,7 +184,7 @@ test('desktop sidebar, deferred destinations, aliases, tab history and header co
   await expect(page.getByText('128.0 MiB', { exact: true })).toBeVisible();
   await capture(page, 'platform-monitoring');
   await page.route('**/api/v1/super-admin/monitoring', (route) => route.abort());
-  await page.getByRole('button', { name: 'Refresh' }).click();
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
   await expect(page.getByRole('alert')).toContainText('Showing the last successful check');
   await expect(page.getByText('Stale', { exact: true })).toBeVisible();
   await expect(page.getByText('96 ms', { exact: true })).toBeVisible();
@@ -257,11 +272,13 @@ test('account search, status filter, pagination, review and confirmed mutations'
   await expect(page.getByText('No accounts match your search or filters.')).toBeVisible();
   await page.getByRole('button', { name: 'Clear', exact: true }).click();
   const row = page.getByRole('row', { name: /Meera Test/ });
-  await row.locator('summary').click();
-  await row.getByRole('button', { name: /Deactivate Meera/ }).click();
+  await row.getByRole('button', { name: 'More' }).click();
+  await page.getByRole('button', { name: /Deactivate Meera/ }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Confirm' }).click();
   await expect(row.getByText(/^inactive$/i)).toBeVisible();
-  await row.locator('summary').click();
-  await row.getByRole('button', { name: /Activate Meera/ }).click();
+  await row.getByRole('button', { name: 'More' }).click();
+  await page.getByRole('button', { name: /Activate Meera/ }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Confirm' }).click();
   await expect(row.getByText(/^active$/i)).toBeVisible();
 
   await page.getByRole('link', { name: 'Vendors', exact: true }).click();
@@ -279,6 +296,111 @@ test('account search, status filter, pagination, review and confirmed mutations'
     'super-admin/admins/fixture-account', 'super-admin/admins/fixture-account',
     'admin-approvals/request-vendor/approve', 'admin-approvals/request-admin/reject',
   ]);
+});
+
+test('user deletion confirms the account, preserves rows on failure and refreshes pagination', async ({ page }) => {
+  await fixture(page);
+  for (const [tab, endpoint, id, label] of [
+    ['admins', 'super-admin/admins', 'final-admin', 'Last Admin'],
+    ['suppliers', 'super-admin/suppliers', 'final-supplier', 'Last Supplier'],
+    ['delivery', 'super-admin/delivery-agents', 'final-partner', 'Last Driver'],
+    ['vendors', 'admin/users', 'final-vendor', 'Last Vendor'],
+  ]) {
+    let archived = false;
+    let attempts = 0;
+    const supplier = tab === 'suppliers';
+    const deletion = tab === 'vendors' ? 'users' : endpoint;
+    const selected = { ...active, _id: id, id, name: label, supplierName: label, companyName: label, businessName: label };
+    const first = { ...active, name: 'Remaining account', businessName: 'Remaining account', supplierName: 'Remaining account' };
+    const list = (url: URL) => url.pathname === '/api/v1/' + endpoint;
+    const remove = api + '/' + deletion + '/' + id;
+    await page.route(list, route => {
+      const params = new URL(route.request().url()).searchParams;
+      const pageNumber = Number(params.get('page'));
+      const archiveView = params.get('status') === 'ARCHIVED';
+      const pages = archived || archiveView ? 1 : 2;
+      const total = archiveView ? Number(archived) : archived ? 10 : 11;
+      const rows = archiveView ? [{ ...selected, archivedAt: date, status: 'INACTIVE' }]
+        : pageNumber === 1 ? [first] : archived ? [] : [selected];
+      return route.fulfill({ json: { data: { [supplier ? 'suppliers' : 'users']: rows, pages, total,
+        pagination: { totalPages: pages, totalItems: total } } } });
+    });
+    await page.route(remove, route => {
+      expect(route.request().method()).toBe('DELETE');
+      attempts += 1;
+      if (supplier && attempts === 1) return route.fulfill({ status: 409, json: { success: false, message: 'Supplier update conflicted. Refresh and try again.' } });
+      archived = true;
+      return route.fulfill({ json: { success: true, message: 'Supplier archived. Related records were retained.', data: {} } });
+    });
+    await page.goto(management + '?tab=' + tab);
+    await page.getByRole('button', { name: 'Next', exact: true }).click();
+    const row = page.getByRole('row').filter({ hasText: label });
+    const open = async () => {
+      await row.getByRole('button', { name: 'More' }).click();
+      await page.getByRole('button', { name: 'Delete ' + label, exact: true }).click();
+      return page.getByRole('dialog', { name: 'Delete ' + label + '?' });
+    };
+    let dialog = await open();
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    expect(attempts).toBe(0);
+    dialog = await open();
+    await dialog.getByRole('button', { name: 'Delete account' }).click();
+    if (supplier) {
+      await expect(page.getByRole('alert')).toContainText('Supplier update conflicted.');
+      await expect(row).toBeVisible();
+      dialog = await open();
+      await dialog.getByRole('button', { name: 'Delete account' }).click();
+      await expect(page.getByText('Supplier archived. Related records were retained.')).toBeVisible();
+    }
+    await expect(page.getByText('10 records', { exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Previous', exact: true })).toBeDisabled();
+    await expect(row).toHaveCount(0);
+    if (supplier) {
+      await page.getByRole('combobox', { name: 'Status' }).selectOption('ARCHIVED');
+      await expect(row.getByText(/^archived$/i)).toBeVisible();
+      await expect(row.getByRole('button', { name: 'More' })).toHaveCount(0);
+    }
+    await page.unroute(list);
+    await page.unroute(remove);
+  }
+});
+
+test('Other Roles edits a custom role and confirms deletion of the selected account', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 700 });
+  const writes = await fixture(page);
+  await page.goto(management + '?tab=other-roles');
+  await expect(page.getByText('Joined Date')).toHaveCount(0);
+  const row = page.getByRole('row').filter({ hasText: 'Test Warehouse Staff' });
+  const more = row.getByRole('button', { name: 'More' });
+  await more.scrollIntoViewIfNeeded();
+  await more.evaluate(button => window.scrollBy(0, button.getBoundingClientRect().bottom - window.innerHeight + 24));
+  await more.click();
+  const popover = page.locator('.sa-row-menu-popover');
+  await expect(popover).toBeVisible();
+  const menuBounds = (await popover.boundingBox())!;
+  expect(menuBounds.y).toBeGreaterThanOrEqual(0);
+  expect(menuBounds.y + menuBounds.height).toBeLessThanOrEqual(700);
+  await page.keyboard.press('Escape');
+  await expect(more).toBeFocused();
+  await more.click();
+  await page.getByRole('button', { name: 'Edit Test Warehouse Staff' }).click();
+  const form = page.getByRole('dialog', { name: 'Edit Staff' });
+  await expect(form.getByLabel('Specify Role')).toHaveCount(0);
+  await form.getByLabel('Assigned role').selectOption('OTHER');
+  await form.getByLabel('Specify Role').fill('Cold-chain coordinator');
+  await form.getByRole('button', { name: 'Save' }).click();
+  await expect(row.getByText('Cold-chain coordinator')).toBeVisible();
+  expect(writes.at(-1)?.body.customInternalRole).toBe('Cold-chain coordinator');
+  await more.click();
+  await page.getByRole('button', { name: 'Delete Test Warehouse Staff' }).click();
+  const confirm = page.getByRole('dialog', { name: 'Delete Test Warehouse Staff?' });
+  await confirm.getByRole('button', { name: 'Cancel' }).click();
+  expect(writes).toHaveLength(1);
+  await more.click();
+  await page.getByRole('button', { name: 'Delete Test Warehouse Staff' }).click();
+  await confirm.getByRole('button', { name: 'Delete account' }).click();
+  await expect(row).toHaveCount(0);
+  expect(writes.at(-1)?.path).toBe('users/staff-person');
 });
 
 test('all four onboarding forms submit role-specific data once and refresh', async ({ page }) => {

@@ -291,3 +291,12 @@ export const fetchRefund = async (refundId) => {
     throw new Error(`Failed to fetch refund: ${error.message}`);
   }
 };
+
+export async function findRefundByReceipt(paymentId, receipt, createdAt) {
+  const response = await withGatewayDeadline(getRazorpay().payments.fetchMultipleRefund(paymentId, {
+    from: Math.max(0, Math.floor(createdAt.getTime() / 1000) - 60), count: 100,
+  }), 10000);
+  if (!Array.isArray(response?.items)) throw new Error('Unexpected gateway refund response');
+  const match = response.items.find(refund => refund.receipt === receipt);
+  return match && { ...match, amount: match.amount / 100 };
+}

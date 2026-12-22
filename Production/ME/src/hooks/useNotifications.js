@@ -6,7 +6,7 @@ import { useRealtimeRefresh } from './useOrderStatusSync';
 
 const NOTIFICATION_EVENTS = ['notification', 'notifications:read'];
 const inboxChanged = 'dailydropp:notifications-updated';
-export function useNotifications({ autoLoad = true, page = 1, limit = 20, read, category } = {}) {
+export function useNotifications({ autoLoad = true, page = 1, limit = 10, read, category } = {}) {
   const [notifications, setNotifications] = useState([]);
   const [loading, setLoading] = useState(Boolean(autoLoad));
   const [error, setError] = useState(null);

@@ -12,7 +12,7 @@ import { syncOrderStatusFromLogistics } from '../order/orderStatusSync.js';
 import { assertInventoryClearedForFulfilment } from '../order/order.workflow.js';
 import { PAYMENT_STATUS } from '../../constants/paymentStatus.js';
 import mongoose from 'mongoose';
-import { logAction } from '../audit/audit.service.js';
+import { logAction, fetchLogs } from '../audit/audit.service.js';
 import DeliveryOffer from './deliveryOffer.model.js';
 import { DELIVERY_OFFER_STATUS, DELIVERY_REJECTION_REASONS } from '../../constants/deliveryOfferStatus.js';
 import Warehouse from '../warehouse/warehouse.model.js';
@@ -23,6 +23,7 @@ import { getDeliveryOrigin } from '../warehouse/warehouse.service.js';
 import { notifyAssignedAdmin, publishSuperAdminEvent } from '../notification/businessNotification.service.js';
 import { emitToSocketAudience } from '../../config/realtime.js';
 import { ensureWarehouseAssignment } from '../procurement/orderReceiving.js';
+import { buildPaginationMeta, parsePaginationParams } from '../../utils/pagination.js';
 
 const LOGISTICS_TRANSITIONS = {
   [DELIVERY_STATUS.PENDING]: [DELIVERY_STATUS.ASSIGNED],
@@ -137,7 +138,10 @@ async function notifyDeliveryStakeholders(shipment, logisticsStatus) {
 
   await Promise.all(
     [...recipients].map((userId) =>
-      sendNotification({ userId, ...payload }).catch((err) => {
+      sendNotification({ userId, ...payload, category: 'ORDER', eventType: 'DELIVERY_' + logisticsStatus,
+        entityType: 'ORDER', entityId: orderId, eventKey: `delivery:${shipment._id}:${logisticsStatus}:${shipment.updatedAt?.getTime?.() || ''}`,
+        ...(String(vendorId) === userId && { actionUrl: '/vendor/orders/' + orderId + '#tracking' }),
+      }).catch((err) => {
         logger.warn('Delivery notification failed', { userId, logisticsStatus, error: err.message });
       })
     )
@@ -251,6 +255,7 @@ export const autoAssignDelivery = async (orderId) => {
   if (shipment) {
     shipment.deliveryPartnerId = chosenPartner._id;
     shipment.status = 'ASSIGNED';
+    shipment.assignedAt = new Date();
     await shipment.save();
   } else {
     const user = order.userId;
@@ -264,6 +269,7 @@ export const autoAssignDelivery = async (orderId) => {
       deliveryPartnerId: chosenPartner._id,
       trackingNumber: `TRK-${Date.now()}`,
       status: 'ASSIGNED',
+      assignedAt: new Date(),
       estimatedDelivery: new Date(Date.now() + 2 * 24 * 60 * 60 * 1000), // 2 days
       address: fullAddress || 'Address not provided',
       customerName: user?.name || 'Customer',
@@ -320,10 +326,14 @@ function parseHistoryQuery(query = {}) {
 
   const dateFilter = {};
   if (query.from && !Number.isNaN(Date.parse(query.from))) dateFilter.$gte = new Date(query.from);
-  if (query.to && !Number.isNaN(Date.parse(query.to))) dateFilter.$lte = new Date(query.to);
+    if (query.to && !Number.isNaN(Date.parse(query.to))) {
+    const end = new Date(query.to);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(query.to)) end.setUTCDate(end.getUTCDate() + 1);
+    dateFilter.$lt = end;
+  }
   if (Object.keys(dateFilter).length) filter.updatedAt = dateFilter;
 
-  const search = String(query.search || '').trim();
+  const search = String(query.search || '').trim().slice(0, 100).replace(/[.*+?^${}()|[\]\\]/g, '\$&');
   if (search) {
     const terms = [
       { address: { $regex: search, $options: 'i' } },
@@ -350,8 +360,12 @@ export const getDeliveryHistory = async (user, query = {}) => {
   }
 
   const result = await repo.findHistoryPage(filter, { skip: (page - 1) * limit, limit });
+  const rejectedAssignments = !isAdmin && query.includeRejections === 'true'
+    ? (await fetchLogs({ userId: user._id, entity: 'Logistics', action: 'DELIVERY_ASSIGNMENT_REJECTED' })).map(entry => ({ _id: entry._id, orderId: entry.data?.orderId, rejectedAt: entry.createdAt, rejectionReason: entry.data?.reason }))
+    : undefined;
   return {
     items: result.items,
+    ...(rejectedAssignments && { rejectedAssignments }),
     pagination: {
       page,
       limit,
@@ -367,11 +381,14 @@ export const updateStatus = async (id, status, userId, extra = {}) => {
 
   if (userId) {
     const partnerId = shipment.deliveryPartnerId?._id || shipment.deliveryPartnerId;
-    if (partnerId && String(partnerId) !== String(userId)) {
+    if (!partnerId || String(partnerId) !== String(userId)) {
       throw new AppError('You are not assigned to this delivery', 403);
     }
   }
 
+  if (status === DELIVERY_STATUS.ACCEPTED && shipment.currentOfferId && userId) {
+    throw new AppError('Respond to the current delivery offer before beginning this delivery.', 409);
+  }
   validateLogisticsTransition(shipment.status, status);
 
   const linkedOrderId = resolveOrderId(shipment.orderId);
@@ -382,7 +399,10 @@ export const updateStatus = async (id, status, userId, extra = {}) => {
   const update = { status, ...extra };
   if (status === DELIVERY_STATUS.ACCEPTED && userId) {
     update.deliveryPartnerId = userId;
+    update.acceptedAt = new Date();
   }
+  if (status === DELIVERY_STATUS.PICKED) update.pickedAt = new Date();
+  if (status === DELIVERY_STATUS.OUT_FOR_DELIVERY) update.startedAt = new Date();
   if (status === DELIVERY_STATUS.DELIVERED) {
     update.deliveredAt = new Date();
   }
@@ -390,7 +410,10 @@ export const updateStatus = async (id, status, userId, extra = {}) => {
     update.completedAt = new Date();
   }
 
-  const updated = await repo.updateShipment(id, update);
+  const updated = await Logistics.findOneAndUpdate({ _id: id, status: shipment.status,
+    ...(userId && { deliveryPartnerId: userId }),
+    ...(status === DELIVERY_STATUS.ACCEPTED && userId && { currentOfferId: null }) }, { $set: update }, { new: true });
+  if (!updated) throw new AppError('The delivery assignment changed. Review its current status and retry.', 409);
   const populated = await repo.findById(updated._id);
 
   const actor = userId
@@ -420,7 +443,7 @@ export const collectCodPayment = async (id, userId, payload = {}) => {
   }
 
   const orderId = resolveOrderId(shipment.orderId);
-  const order = await Order.findById(orderId);
+  let order = await Order.findById(orderId);
   if (!order) throw new AppError('Order not found', 404);
 
   if (!isCodOrder(order)) {
@@ -450,26 +473,18 @@ export const collectCodPayment = async (id, userId, payload = {}) => {
     }
   }
 
-  order.paymentStatus = PAYMENT_STATUS.PAID;
-  order.collectionMode = collectionMode;
-  order.paymentCollectedBy = userId;
-  order.paymentCollectedAt = new Date();
-  order.collectionNotes = payload.notes || '';
-
-  if (collectionMode === 'CASH') {
-    order.cashCollectionProof = payload.cashCollectionProof;
-    order.cashProofUploadedAt = new Date();
-  }
-
-  order.statusHistory = order.statusHistory || [];
-  order.statusHistory.push({
-    status: order.status,
-    changedBy: userId,
-    changedAt: new Date(),
-    note: `COD payment collected via ${collectionMode}`,
-  });
-
-  await order.save();
+  const collectedAt = new Date();
+  order = await Order.findOneAndUpdate({
+    _id: orderId, paymentStatus: PAYMENT_STATUS.PENDING, status: order.status,
+  }, {
+    $set: {
+      paymentStatus: PAYMENT_STATUS.PAID, collectionMode, paymentCollectedBy: userId, paymentCollectedAt: collectedAt,
+      collectionNotes: payload.notes || '',
+      ...(collectionMode === 'CASH' && { cashCollectionProof: payload.cashCollectionProof, cashProofUploadedAt: collectedAt }),
+    },
+    $push: { statusHistory: { status: order.status, changedBy: userId, changedAt: collectedAt, note: `COD payment collected via ${collectionMode}` } },
+  }, { new: true });
+  if (!order) throw new AppError('The order or payment changed before collection could be recorded.', 409);
 
   emitToSocketAudience('order:paymentCollected', {
       orderId: order._id,
@@ -538,7 +553,7 @@ export const getShipmentById = async (id, user = null) => {
   return shipment;
 };
 
-export const getMyAssignments = async (deliveryBoyId) => {
+export const getMyAssignments = async (deliveryBoyId, query = {}) => {
   const filter = {
     deliveryPartnerId: deliveryBoyId,
     status: {
@@ -550,7 +565,43 @@ export const getMyAssignments = async (deliveryBoyId) => {
       ],
     },
   };
-  return await repo.findAll(filter);
+  if (query.includeHistory === 'true' || query.includeHistory === true) filter.status = { $ne: DELIVERY_STATUS.REJECTED };
+  if (query.page === undefined && query.limit === undefined) return repo.findAll(filter);
+  const groups = {
+    assigned: ['ASSIGNED', 'PENDING'], accepted: ['ACCEPTED'], picked_up: ['PICKED', 'PICKED_UP'],
+    out_for_delivery: ['OUT_FOR_DELIVERY'], delivered: ['DELIVERED', 'COMPLETED'], failed: ['FAILED', 'CANCELLED'],
+  };
+  const { page, limit, skip } = parsePaginationParams({ ...query, limit: query.limit ?? 10 });
+  const filters = [{ ...filter }];
+  if (Object.hasOwn(groups, query.status)) filters.push({ status: { $in: groups[query.status] } });
+  const search = String(query.search || '').trim().slice(0, 100);
+  if (search) {
+    const pattern = new RegExp(search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+    const matches = [{ address: pattern }, { customerName: pattern }, { trackingNumber: pattern }];
+    if (mongoose.isValidObjectId(search)) matches.push({ _id: search }, { orderId: search });
+    filters.push({ $or: matches });
+  }
+  if (/^\d{4}-\d{2}-\d{2}$/.test(String(query.date || ''))) {
+    const start = new Date(query.date);
+    if (Number.isFinite(start.valueOf())) filters.push({ createdAt: { $gte: start, $lt: new Date(start.valueOf() + 86_400_000) } });
+  }
+  const twoHours = new Date(Date.now() + 7_200_000);
+  const sixHours = new Date(Date.now() + 21_600_000);
+  if (query.priority === 'high') filters.push({ estimatedDelivery: { $ne: null, $lte: twoHours } });
+  if (query.priority === 'medium') filters.push({ $or: [{ estimatedDelivery: null }, { estimatedDelivery: { $gt: twoHours, $lte: sixHours } }] });
+  if (query.priority === 'low') filters.push({ estimatedDelivery: { $gt: sixHours } });
+  const match = { $and: filters };
+  const [items, total, statusCounts] = await Promise.all([
+    repo.findAll(match).sort({ updatedAt: -1, _id: -1 }).skip(skip).limit(limit),
+    Logistics.countDocuments(match),
+    repo.countByStatus(filter),
+  ]);
+  const counts = Object.fromEntries(statusCounts.map(row => [row._id, row.count]));
+  return { items, pagination: buildPaginationMeta(page, limit, total), summary: {
+    total: statusCounts.reduce((sum, row) => sum + row.count, 0),
+    assigned: (counts.ASSIGNED || 0) + (counts.PENDING || 0), accepted: counts.ACCEPTED || 0,
+    pickedUp: (counts.PICKED || 0) + (counts.PICKED_UP || 0), outForDelivery: counts.OUT_FOR_DELIVERY || 0,
+  } };
 };
 
 export const updateLocation = async (id, location, userId) => {
@@ -580,6 +631,7 @@ export const rejectAssignment = async (shipmentId, userId, { reason } = {}) => {
       _id: shipmentId,
       deliveryPartnerId: userId,
       status: DELIVERY_STATUS.ASSIGNED,
+      currentOfferId: null,
     },
     {
       $set: {
@@ -691,10 +743,12 @@ export const assignDeliveryPartner = async (shipmentId, deliveryPartnerId, actor
   if (!partner) throw new AppError('Delivery partner not found or inactive', 404);
 
   await ensureWarehouseAssignment(resolveOrderId(shipment.orderId), shipment.contextType);
+  const previousOfferId = shipment.currentOfferId?._id || shipment.currentOfferId || null;
   // Atomic: do not overwrite in-transit / concurrent reject→reassign races incorrectly
   const updated = await repo.updateShipmentIf(
     {
       _id: shipmentId,
+      currentOfferId: previousOfferId,
       status: {
         $in: [
           DELIVERY_STATUS.PENDING,
@@ -708,6 +762,11 @@ export const assignDeliveryPartner = async (shipmentId, deliveryPartnerId, actor
       $set: {
         deliveryPartnerId,
         status: DELIVERY_STATUS.ASSIGNED,
+        assignedAt: new Date(),
+        acceptedAt: null,
+        pickedAt: null,
+        startedAt: null,
+        ...(previousOfferId && { currentOfferId: null, deliveryAmount: null }),
         rejectionReason: null,
         rejectedAt: null,
       },
@@ -719,6 +778,11 @@ export const assignDeliveryPartner = async (shipmentId, deliveryPartnerId, actor
       'Assignment could not be updated due to a concurrent status change. Please refresh and retry.',
       409
     );
+  }
+
+  if (previousOfferId) {
+    await DeliveryOffer.updateOne({ _id: previousOfferId, status: { $in: ['OFFERED', 'ACCEPTED'] } },
+      { $set: { status: DELIVERY_OFFER_STATUS.CANCELLED, respondedAt: new Date() } });
   }
 
   const populated = await repo.findById(updated._id);
@@ -794,7 +858,7 @@ export const getDeliveryAnalytics = async (user) => {
 
   const totalAttempts = completedCount + failedCount;
   const completionRate = totalAttempts > 0 ? Math.round((completedCount / totalAttempts) * 100) : 100;
-  const acceptanceRate = activeCount + completedCount > 0
+  let acceptanceRate = activeCount + completedCount > 0
     ? Math.round((completedCount / (activeCount + completedCount)) * 100)
     : 100;
 
@@ -807,11 +871,12 @@ export const getDeliveryAnalytics = async (user) => {
   const startOfWeek = new Date(startOfToday);
   startOfWeek.setDate(startOfWeek.getDate() - startOfWeek.getDay());
   const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
-  const completedAt = (shipment) => shipment.completedAt || shipment.deliveredAt || shipment.updatedAt;
-  const amountFor = (shipment) => Number.isFinite(Number(shipment.deliveryAmount))
+  const completedAt = (shipment) => shipment.completedAt || shipment.deliveredAt;
+  const earnedHistory = history.filter((shipment) => ['DELIVERED', 'COMPLETED'].includes(shipment.status));
+  const amountFor = (shipment) => shipment.deliveryAmount != null && Number.isFinite(Number(shipment.deliveryAmount))
     ? Number(shipment.deliveryAmount)
     : null;
-  const sumSince = (start) => history.reduce((sum, shipment) => {
+  const sumSince = (start) => earnedHistory.reduce((sum, shipment) => {
     const amount = amountFor(shipment);
     const date = new Date(completedAt(shipment));
     return amount !== null && date >= start ? sum + amount : sum;
@@ -819,7 +884,30 @@ export const getDeliveryAnalytics = async (user) => {
   const todayEarnings = sumSince(startOfToday);
   const weekEarnings = sumSince(startOfWeek);
   const monthEarnings = sumSince(startOfMonth);
-  const earningsUnavailableCount = history.filter((shipment) => amountFor(shipment) === null).length;
+  const earningsUnavailableCount = earnedHistory.filter((shipment) => amountFor(shipment) === null).length;
+  const totalEarnings = earnedHistory.reduce((sum, shipment) => sum + (amountFor(shipment) ?? 0), 0);
+  const dailyEarnings = new Map();
+  const durations = [];
+  for (const shipment of earnedHistory) {
+    const amount = amountFor(shipment);
+    const completed = shipment.completedAt || shipment.deliveredAt;
+    if (completed && amount !== null) {
+      const key = new Date(completed).toISOString().slice(0, 10);
+      dailyEarnings.set(key, (dailyEarnings.get(key) || 0) + amount);
+    }
+    if (shipment.acceptedAt && shipment.deliveredAt && shipment.deliveredAt > shipment.acceptedAt) {
+      durations.push((shipment.deliveredAt - shipment.acceptedAt) / 60000);
+    }
+  }
+  let rejectedOffers = null;
+  if (isPartner) {
+    const [accepted, rejected] = await Promise.all([
+      DeliveryOffer.countDocuments({ deliveryPartnerId: user._id, acceptedAt: { $ne: null } }),
+      DeliveryOffer.countDocuments({ deliveryPartnerId: user._id, rejectedAt: { $ne: null } }),
+    ]);
+    rejectedOffers = rejected;
+    acceptanceRate = accepted + rejected ? Math.round(100 * accepted / (accepted + rejected)) : null;
+  }
 
   return {
     totalDeliveries: activeCount + completedCount + failedCount,
@@ -832,6 +920,10 @@ export const getDeliveryAnalytics = async (user) => {
     todayEarnings,
     weekEarnings,
     monthEarnings,
+    totalEarnings,
+    rejectedOffers,
+    averageDeliveryMinutes: durations.length ? Math.round(durations.reduce((sum, value) => sum + value, 0) / durations.length) : null,
+    earningsByDay: [...dailyEarnings.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([date, amount]) => ({ date, amount })),
     earningsUnavailableCount,
     averageRating: null,
     statusBreakdown: statusCounts,
@@ -1013,6 +1105,10 @@ export const createDeliveryOffer = async ({ logisticsId, deliveryPartnerId, deli
         currentOfferVersion: version,
         deliveryPartnerId,
         status: DELIVERY_STATUS.ASSIGNED,
+        assignedAt: new Date(),
+        acceptedAt: null,
+        pickedAt: null,
+        startedAt: null,
         rejectionReason: null,
         rejectedAt: null,
         distanceKm: route.distance,
@@ -1095,11 +1191,16 @@ export const getMyDeliveryOffers = async (user) => {
     expiresAt: { $lte: new Date() },
   }).select('_id logisticsId');
   await Promise.all(staleOffers.map((offer) => expireOfferIfNeeded(offer.logisticsId, offer._id)));
-  return DeliveryOffer.find({ deliveryPartnerId: user._id, status: { $in: [DELIVERY_OFFER_STATUS.OFFERED, DELIVERY_OFFER_STATUS.ACCEPTED] } })
+  const offers = await DeliveryOffer.find({ deliveryPartnerId: user._id })
     .sort({ createdAt: -1 })
     .populate({ path: 'orderId', populate: { path: 'userId', select: 'name businessName mobile email' } })
-    .populate('logisticsId', 'status address warehouseId rejectionCount currentOfferVersion')
+    .populate('logisticsId', 'status address warehouseId rejectionCount currentOfferId currentOfferVersion estimatedDelivery')
     .lean();
+  return offers.map(offer => {
+    const current = String(offer.logisticsId?.currentOfferId) === String(offer._id);
+    if (current && ['OFFERED', 'ACCEPTED'].includes(offer.status)) return offer;
+    return { ...offer, orderId: offer.orderId?._id || offer.orderId, logisticsId: offer.logisticsId?._id || offer.logisticsId };
+  });
 };
 
 export const acceptDeliveryOffer = async ({ logisticsId, offerId, partnerId, requestId }) => {
@@ -1119,7 +1220,7 @@ export const acceptDeliveryOffer = async ({ logisticsId, offerId, partnerId, req
       status: DELIVERY_STATUS.ASSIGNED,
       deliveryPartnerId: partnerId,
     },
-    { $set: { status: DELIVERY_STATUS.ACCEPTED, deliveryAmount: offer.deliveryAmount } },
+    { $set: { status: DELIVERY_STATUS.ACCEPTED, acceptedAt: new Date(), deliveryAmount: offer.deliveryAmount } },
     { new: true }
   );
   if (!updated) throw offerConflict('This offer is stale or the delivery was already accepted.', 'DELIVERY_OFFER_STALE');

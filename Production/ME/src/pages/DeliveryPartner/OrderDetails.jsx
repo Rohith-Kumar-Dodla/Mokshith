@@ -48,6 +48,8 @@ const OrderDetails = () => {
   const {
     loadShipment,
     acceptDelivery,
+    acceptOffer,
+    rejectOffer,
     rejectAssignment,
     pickUpDelivery,
     startDelivery,
@@ -128,7 +130,10 @@ const OrderDetails = () => {
     setActionError(null);
     setSuccessMessage(null);
     try {
-      if (nextAction.action === 'accept') await acceptDelivery(id);
+      if (nextAction.action === 'accept') {
+        if (order.offerId) await acceptOffer(id, order.offerId);
+        else await acceptDelivery(id);
+      }
       else if (nextAction.action === 'pick') await pickUpDelivery(id);
       else if (nextAction.action === 'start') await startDelivery(id);
       else if (nextAction.action === 'deliver') await markAsDelivered(id);
@@ -147,7 +152,8 @@ const OrderDetails = () => {
     setSuccessMessage(null);
 
     try {
-      await rejectAssignment(id, { reason: rejectReason.trim() || undefined });
+      if (order.offerId) await rejectOffer(id, order.offerId, { rejectionCode: 'OTHER', reason: rejectReason.trim() });
+      else await rejectAssignment(id, { reason: rejectReason.trim() });
       setShowRejectConfirm(false);
       setSuccessMessage('Delivery assignment rejected. The order is now available for reassignment.');
       window.setTimeout(() => {
@@ -260,7 +266,7 @@ const OrderDetails = () => {
           </Link>
           <div>
             <h1 className="text-xl sm:text-2xl lg:text-3xl font-bold text-gray-900">Order Details</h1>
-            <p className="text-xs sm:text-sm text-gray-600 mt-1">{order.id}</p>
+            <p className="text-xs sm:text-sm text-gray-600 mt-1">{order.orderRef || order.id}</p>
           </div>
         </div>
         <StatusBadge status={status} />
@@ -435,7 +441,7 @@ const OrderDetails = () => {
           </div>
           <div>
             <label htmlFor="reject-reason" className="block text-sm font-medium text-gray-700 mb-1">
-              Reason (optional)
+              Reason
             </label>
             <textarea
               id="reject-reason"
@@ -459,7 +465,7 @@ const OrderDetails = () => {
             <button
               type="button"
               onClick={handleRejectAssignment}
-              disabled={rejectInFlight || actionLoading}
+              disabled={rejectInFlight || actionLoading || !rejectReason.trim()}
               className="px-4 py-2.5 h-11 bg-red-600 text-white rounded-lg text-sm font-medium hover:bg-red-700 disabled:opacity-50"
             >
               {rejectInFlight ? 'Rejecting…' : 'Reject Assignment'}
@@ -474,6 +480,7 @@ const OrderDetails = () => {
         </div>
         <div>
           <TimelineTracker
+            order={order}
             currentStatus={status}
             isCod={isCod}
             paymentPaid={paymentPaid}

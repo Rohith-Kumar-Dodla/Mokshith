@@ -19,16 +19,17 @@ export function mapLoginError(error) {
     return message || 'Your account is not active yet.';
   }
 
-  if (message && status === 403) {
-    return message;
-  }
+  if (status === 403) return getUserFacingErrorMessage(error, 'We could not sign you in. Please try again.');
 
   if (!error?.response) {
+    if (error?.code === 'ECONNABORTED' || error?.code === 'ETIMEDOUT') return 'Sign-in took too long. Please try again.';
     return "We couldn't reach the server. Please check your connection and try again.";
   }
 
   if (status === 429) {
-    return 'Too many sign-in attempts. Please wait a moment and try again.';
+    const retryAfter = Number(error.response.headers?.['retry-after']);
+    return retryAfter > 0 ? `Too many sign-in attempts. Try again in about ${Math.ceil(retryAfter / 60)} minute${retryAfter > 60 ? 's' : ''}.`
+      : 'Too many sign-in attempts. Please wait a moment and try again.';
   }
 
   if (status >= 500) {

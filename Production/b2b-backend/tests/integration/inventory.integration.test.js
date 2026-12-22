@@ -42,6 +42,13 @@ describe('Inventory Module - Integration Tests', () => {
     await redisClient.flushdb();
   });
 
+  it('paginates eligible inventory with search and status applied before counting', async () => {
+    const response = await request.get(`/api/v1/inventory?page=1&status=healthy&search=${testProduct._id}`)
+      .set('Authorization', `Bearer ${adminSession.accessToken}`).expect(200);
+    expect(response.body.data.pagination).toMatchObject({ totalItems: 1, currentPage: 1, itemsPerPage: 10 });
+    expect(response.body.data.items[0].productId._id).toBe(String(testProduct._id));
+  });
+
   describe('POST /api/v1/inventory - Add Stock', () => {
     it('should add stock to inventory with valid data', async () => {
       const inventoryData = {

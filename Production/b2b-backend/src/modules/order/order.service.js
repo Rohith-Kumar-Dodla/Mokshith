@@ -3,6 +3,9 @@ import { findPrivateMedia } from '../../utils/privateMedia.js';
 import * as cartRepo from '../cart/cart.repository.js';
 import * as orderRepo from './order.repository.js';
 import Product from '../product/product.model.js';
+import Payment from '../payment/payment.model.js';
+import { listOrderOperations } from './orderOperations.service.js';
+import { emitToSocketAudience } from '../../config/realtime.js';
 import Order from './order.model.js';
 import User from '../user/user.model.js';
 import Logistics from '../logistics/logistics.model.js';
@@ -20,13 +23,16 @@ import { checkStock, reduceStock, reserveInventory, releaseReservation, withInve
 import { deductCredit } from '../credit/credit.service.js';
 import { fetchSetting } from '../settings/settings.service.js';
 import { vendorAddressToShippingAddress } from '../../utils/vendorAddress.utils.js';
+import Invoice from '../invoice/invoice.model.js';
+import ReturnRequest from '../return/return.model.js';
+import Refund from '../payment/refund.model.js';
 import { idFromOrderReference, withOrderReference } from '../../utils/orderReference.js';
 
 import { ORDER_STATUS } from '../../constants/orderStatus.js';
 import { PAYMENT_STATUS } from '../../constants/paymentStatus.js';
 import { logger } from '../../config/logger.js';
 import { calculateLinePricing } from '../../utils/bulkPricing.utils.js';
-import { getAllowedNextStatuses, needsInventoryReview } from './order.workflow.js';
+
 import Category from '../category/category.model.js';
 import SupplierAllocation from '../procurement/supplierAllocation.model.js';
 import { applyBestProductPromotion } from '../../utils/bulkPricing.utils.js';
@@ -43,7 +49,7 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 export const createOrder = async (userId, data) => {
-  const { paymentMethod = 'COD', shippingAddress, items: requestItems, idempotencyKey, expectedTotalMinor } = data;
+  const { paymentMethod = 'COD', shippingAddress, addressId, items: requestItems, idempotencyKey, expectedTotalMinor } = data;
   const start = Date.now();
   logger.debug('START createOrder', { userId, idempotencyKey, paymentMethod, items: Array.isArray(requestItems) ? requestItems.length : undefined });
 
@@ -51,7 +57,7 @@ export const createOrder = async (userId, data) => {
   if (idempotencyKey) {
     const existingOrder = await Order.findOne({ idempotencyKey, userId }).lean();
     if (existingOrder) {
-      if (expectedTotalMinor != null && (existingOrder.paymentMethod !== paymentMethod.toUpperCase() || Math.round(existingOrder.totalAmount * 100) !== expectedTotalMinor)) {
+      if ((addressId || null) !== (existingOrder.metadata?.checkoutAddressId || null) || (expectedTotalMinor != null && (existingOrder.paymentMethod !== paymentMethod.toUpperCase() || Math.round(existingOrder.totalAmount * 100) !== expectedTotalMinor))) {
         throw new AppError('This cart already has an order. Open My Orders to continue.', 409, 'CHECKOUT_ALREADY_CREATED');
       }
       return existingOrder;
@@ -63,6 +69,16 @@ export const createOrder = async (userId, data) => {
   const buyer = await User.findById(userId).lean();
   if (!buyer) throw new AppError('User not found', 404);
   let resolvedShippingAddress = shippingAddress;
+  if (addressId) {
+    const saved = buyer.addresses?.find(address => String(address._id) === addressId);
+    if (!saved) throw new AppError('Saved delivery address is unavailable.', 404);
+    const { name, phone, addressLine, city, state, pincode } = saved;
+    const contact = String(phone || '').replace(/\D/g, '').slice(-10);
+    if (!name?.trim() || !/^\d{10}$/.test(contact) || !/^\d{6}$/.test(pincode) || addressLine?.trim().length < 5 || !city?.trim() || !state?.trim()) {
+      throw new AppError('Update your saved delivery address before placing an order.', 400);
+    }
+    resolvedShippingAddress = { name, phone: contact, addressLine, city, state, pincode };
+  }
   if (!resolvedShippingAddress) {
     resolvedShippingAddress = vendorAddressToShippingAddress(buyer);
     if (!resolvedShippingAddress) {
@@ -194,6 +210,7 @@ export const createOrder = async (userId, data) => {
     items.push({
       productId: product._id,
       name: product.name,
+      sku: product.sku,
       unit: product.unit,
       packSize: product.packSize,
       price: productPrice,
@@ -203,6 +220,7 @@ export const createOrder = async (userId, data) => {
       specialDiscountAmount: linePricing.specialDiscountAmount || 0,
       bulkDiscountAmount: linePricing.bulkDiscountAmount || 0,
       finalPrice: linePricing.unitPrice,
+      itemSubtotal: linePricing.itemTotal,
       gstRate,
       gstAmount,
       promotionId: linePricing.promotion?._id,
@@ -242,7 +260,7 @@ export const createOrder = async (userId, data) => {
     paymentStatus: PAYMENT_STATUS.PENDING,
     requiresHeavyVehicle: totalWeight > 100,
     idempotencyKey,
-    metadata: { inventoryReservationRequired: !['COD', 'CREDIT'].includes(paymentMethod.toUpperCase()), cartRevision },
+    metadata: { inventoryReservationRequired: !['COD', 'CREDIT'].includes(paymentMethod.toUpperCase()), cartRevision, ...(addressId && { checkoutAddressId: addressId }) },
     warehouseReceiptRequired: ['VENDOR', 'B2B_CUSTOMER'].includes(buyer.role),
   };
 
@@ -259,6 +277,9 @@ export const createOrder = async (userId, data) => {
 
   // 🔥 5. Atomic Order Creation + Stock Deduction using Transactions
   const order = await withInventoryTransaction(async session => {
+    const removed = await Product.exists({ _id: { $in: items.map((item) => item.productId) },
+      $or: [{ catalogRemovedAt: { $ne: null } }, { catalogScope: 'SUPPLIER_ONLY' }, { isActive: false }] }).session(session);
+    if (removed) throw new AppError('A product is no longer available for checkout.', 409);
     if (paymentMethod === 'CREDIT') await deductCredit(userId, finalTotal, { session });
     const created = await orderRepo.createOrder(orderData, { session });
     if (orderData.metadata.inventoryReservationRequired) {
@@ -283,6 +304,8 @@ export const createOrder = async (userId, data) => {
       await generateInvoice(order._id);
       await sendNotification({
         userId,
+        type: 'ORDER', category: 'ORDER', eventType: 'ORDER_CONFIRMED', entityType: 'ORDER', entityId: order._id,
+        actionUrl: '/vendor/orders/' + order._id, eventKey: 'order:' + order._id + ':confirmed',
         title: 'Order Confirmed',
         message: `Your order #${order._id} for ₹${finalTotal.toLocaleString()} has been placed successfully via ${paymentMethod}.`,
       });
@@ -301,6 +324,8 @@ export const createOrder = async (userId, data) => {
       // For non-COD, just notify about pending order
       await sendNotification({
         userId,
+        type: 'PAYMENT', category: 'PAYMENT', eventType: 'PAYMENT_INITIATED', entityType: 'ORDER', entityId: order._id,
+        actionUrl: '/vendor/orders/' + order._id, eventKey: 'order:' + order._id + ':payment-pending',
         title: 'Order Initiated',
         message: `Your order #${order._id} has been initiated. Please complete the payment to finalize it.`,
       });
@@ -315,6 +340,7 @@ export const createOrder = async (userId, data) => {
     logger.warn('Slow operation: createOrder overall took >1s', { userId, orderId: order?._id, durationMs: totalDuration });
   }
   await publishSuperAdminEvent('ORDER_CREATED', { entityType: 'ORDER', entityId: order._id, actorId: userId, businessKey: String(order.createdAt?.getTime?.() || order._id), status: order.status, message: `Order #${order._id} was created for ${finalTotal.toLocaleString('en-IN')} via ${paymentMethod.toUpperCase()}.` });
+  emitToSocketAudience('order:operationsUpdated', { orderId: String(order._id) }, [], { operators: true });
   return order;
 };
 
@@ -386,6 +412,9 @@ export const buildPaymentCompletedFilter = () => ({
 });
 
 export const getOrders = async (user, query = {}) => {
+  if (String(query.operations) === 'true' && ['ADMIN', 'SUPER_ADMIN'].includes(user.role)) {
+    return listOrderOperations(query);
+  }
   const {
     page = 1,
     limit = 20,
@@ -421,7 +450,7 @@ export const getOrders = async (user, query = {}) => {
     if (customerView === 'all') {
       if (!status || status === 'all') delete filter.status;
     } else if (customerView === 'active') {
-      filter.status = { $nin: ['CANCELLED', 'FAILED', 'REJECTED', 'DELIVERY_FAILED', 'DELIVERED', 'COMPLETED', 'RETURNED', 'REFUNDED'] };
+      filter.status = { $in: CUSTOMER_ACTIVE_STATUSES };
     } else if (customerView === 'cancelled') {
       filter.status = { $in: ['CANCELLED', 'FAILED', 'REJECTED', 'DELIVERY_FAILED'] };
     } else {
@@ -567,12 +596,70 @@ export const getOrders = async (user, query = {}) => {
   }
 
   const customerOrders = enriched.map(withOrderReference);
-  if (customerView) return { orders: customerOrders, pagination: { page: pageNum, limit: limitNum, total, pages: Math.ceil(total / limitNum) || 1 } };
+  if (customerView) {
+    let summary;
+    if (String(query.customerSummary) === 'true') {
+      const owner = new mongoose.Types.ObjectId(user.id || user._id);
+      const [statuses, returns, invoices] = await Promise.all([
+        Order.aggregate([{ $match: { userId: owner } }, { $group: { _id: '$status', count: { $sum: 1 } } }]),
+        ReturnRequest.countDocuments({ customerId: owner }), Invoice.countDocuments({ userId: owner }),
+      ]);
+      const all = statuses.reduce((sum, row) => sum + row.count, 0);
+      const delivered = statuses.filter(row => ['DELIVERED', 'COMPLETED'].includes(row._id)).reduce((sum, row) => sum + row.count, 0);
+      const cancelled = statuses.filter(row => ['CANCELLED', 'FAILED', 'REJECTED', 'DELIVERY_FAILED'].includes(row._id)).reduce((sum, row) => sum + row.count, 0);
+      const active = statuses.filter(row => CUSTOMER_ACTIVE_STATUSES.includes(row._id)).reduce((sum, row) => sum + row.count, 0);
+      summary = { all, active, delivered, cancelled, returns, invoices };
+      const cancellationCandidates = customerOrders.filter(customerCanCancel).map(order => order._id);
+      const [generated, attempted] = await Promise.all([
+        Invoice.find({ userId: owner, orderId: { $in: customerOrders.map(order => order._id) } }).select('orderId invoiceNumber').lean(),
+        cancellationCandidates.length ? Payment.distinct('orderId', { orderId: { $in: cancellationCandidates } }) : [],
+      ]);
+      const byOrder = new Map(generated.map(invoice => [String(invoice.orderId), invoice.invoiceNumber]));
+      const attemptedIds = new Set(attempted.map(String));
+      customerOrders.forEach(order => {
+        order.invoiceNumber = byOrder.get(String(order._id));
+        order.canCancel = Boolean(customerCanCancel(order) && !attemptedIds.has(String(order._id)));
+      });
+    }
+    return { orders: customerOrders, pagination: { page: pageNum, limit: limitNum, total, pages: Math.ceil(total / limitNum) || 1 }, ...(summary && { summary }) };
+  }
   return customerOrders;
 };
 
 export const getOrderById = async (id) => {
   throw new AppError('Use getOrderByIdWithUser for ownership-checked lookup', 400);
+};
+
+const CUSTOMER_ACTIVE_STATUSES = ['CONFIRMED', 'PROCESSING', 'PACKED', 'READY_TO_DISPATCH', 'SHIPPED',
+  'ASSIGNED', 'ACCEPTED', 'OUT_FOR_PICKUP', 'PICKED_UP', 'OUT_FOR_DELIVERY', 'CUSTOMER_UNAVAILABLE'];
+
+const customerCanCancel = order => ['CREATED', 'PENDING_PAYMENT', 'PENDING'].includes(order.status)
+  && order.paymentStatus === 'PENDING' && order.metadata?.inventoryReservationRequired
+  && ['ONLINE', 'RAZORPAY', 'CARD', 'UPI'].includes(order.paymentMethod);
+
+export const cancelCustomerOrder = async (id, user) => {
+  if (!mongoose.isValidObjectId(id)) throw new AppError('Order not found.', 404);
+  const owner = user.id || user._id;
+  if (!await Order.exists({ _id: id, userId: owner })) throw new AppError('Order not found.', 404);
+  const result = await withPaymentOperation(id, async order => {
+    if (order.status === ORDER_STATUS.CANCELLED) return order;
+    if (!customerCanCancel(order) || await Payment.exists({ orderId: id })) throw new AppError('This order can no longer be cancelled online. Contact support.', 409);
+    return withInventoryTransaction(async session => {
+      const updated = await Order.findOneAndUpdate({ _id: id, userId: owner, status: order.status, paymentStatus: 'PENDING' }, {
+        $set: { status: ORDER_STATUS.CANCELLED }, $push: { statusHistory: {
+          status: ORDER_STATUS.CANCELLED, changedBy: owner, changedAt: new Date(), note: 'Cancelled by customer',
+        } },
+      }, { session, returnDocument: 'after' });
+      if (!updated) throw new AppError('This order has changed.', 409);
+      await releaseReservation(id, { session });
+      return updated;
+    });
+  });
+  await sendNotification({ userId: owner, type: 'ORDER', category: 'ORDER', eventType: 'ORDER_CANCELLED', title: 'Order cancelled',
+    message: 'Your order was cancelled.', entityType: 'ORDER', entityId: result._id, actionUrl: '/vendor/orders/' + id,
+    eventKey: 'order:' + id + ':cancelled' }).catch(() => {});
+  emitToSocketAudience('order:statusUpdated', { orderId: id, status: 'CANCELLED' }, [owner], { operators: true });
+  return withOrderReference(result.toObject());
 };
 
 export const getOrderByIdWithUser = async (id, user) => {
@@ -590,15 +677,34 @@ export const getOrderByIdWithUser = async (id, user) => {
 
   const [enriched] = await enrichOrdersWithDeliveryPartner([order]);
   if (role === 'SUPER_ADMIN' || role === 'ADMIN') {
-    enriched.receiving = (await receivingForOrders([enriched])).get(String(enriched._id));
-    const next = [ORDER_STATUS.PROCESSING, ORDER_STATUS.PACKED, ORDER_STATUS.READY_TO_DISPATCH];
-    if (order.paymentMethod === 'COD' || order.paymentStatus === PAYMENT_STATUS.PAID) next.push(ORDER_STATUS.CONFIRMED);
-    if (order.paymentStatus === PAYMENT_STATUS.PENDING && order.metadata?.inventoryReservationRequired) next.push(ORDER_STATUS.CANCELLED);
-    enriched.operationalTransitions = needsInventoryReview(order)
-      ? []
-      : getAllowedNextStatuses(order.status).filter((status) => next.includes(status));
-    return enriched;
+    const [receiving, payment] = await Promise.all([
+      receivingForOrders([enriched], { details: true }),
+      Payment.findOne({ orderId: id, status: order.paymentStatus === PAYMENT_STATUS.PAID ? 'SUCCESS' : { $in: ['PENDING', 'INITIATED'] } })
+        .select('transactionId razorpayPaymentId updatedAt paymentMethod metadata.creditUsed').sort({ updatedAt: -1 }).lean(),
+    ]);
+    enriched.receiving = receiving.get(String(enriched._id));
+    const pendingCredit = order.paymentStatus === PAYMENT_STATUS.PENDING && payment?.paymentMethod === 'HYBRID'
+      ? Math.min(order.totalAmount, Math.max(0, Number(payment.metadata?.creditUsed) || 0)) : 0;
+    const amountPaid = order.paymentStatus === PAYMENT_STATUS.PAID ? order.totalAmount
+      : order.paymentStatus === PAYMENT_STATUS.REFUNDED ? null : pendingCredit;
+    enriched.paymentDetails = {
+      amountPaid,
+      amountPending: amountPaid == null ? null : money(order.totalAmount - amountPaid),
+      reference: payment?.razorpayPaymentId || payment?.transactionId,
+      paidAt: order.paymentCollectedAt || (order.paymentStatus === PAYMENT_STATUS.PAID ? payment?.updatedAt : null),
+    };
+    const deliveryStatuses = ['ASSIGNED', 'ACCEPTED', 'OUT_FOR_PICKUP', 'PICKED_UP', 'OUT_FOR_DELIVERY', 'DELIVERED', 'COMPLETED', 'DELIVERY_FAILED', 'CUSTOMER_UNAVAILABLE'];
+    enriched.deliveryHistory = (enriched.statusHistory || []).filter((entry) => deliveryStatuses.includes(entry.status));
+    await Order.populate(enriched.deliveryHistory, { path: 'changedBy', model: 'User', select: 'name role' });
+    return withOrderReference(enriched);
   }
+  const [refunds, returns] = await Promise.all([
+    Refund.find({ orderId: id, userId }).select('status amount updatedAt').sort({ createdAt: -1 }).lean(),
+    ReturnRequest.find({ orderId: id, customerId: userId }).select('status reason updatedAt').sort({ createdAt: -1 }).lean(),
+  ]);
+  enriched.refunds = refunds;
+  enriched.returns = returns;
+  enriched.canCancel = Boolean(customerCanCancel(order) && !await Payment.exists({ orderId: id }));
   return withOrderReference(enriched);
 };
 
@@ -663,16 +769,23 @@ export const markOrderAsFailedWithUser = async (id, user) => {
     }
     if (order.status === ORDER_STATUS.FAILED) return order;
     if (order.paymentStatus !== PAYMENT_STATUS.PENDING || ['COD', 'CREDIT'].includes(order.paymentMethod)
-      || await mongoose.model('Payment').exists({ orderId: id, status: 'SUCCESS' })) {
+      || await Payment.exists({ orderId: id, $or: [{ status: 'SUCCESS' }, { transactionId: { $type: 'string' }, status: { $in: ['PENDING', 'INITIATED'] } }] })) {
       throw new AppError('Order cannot be marked as an unpaid payment failure', 409);
     }
-    order.status = ORDER_STATUS.FAILED;
-    order.paymentStatus = PAYMENT_STATUS.FAILED;
-    order.metadata = { ...order.metadata, markedFailedAt: new Date() };
-    await order.save();
-    await releaseReservation(id);
+    const failed = await withInventoryTransaction(async session => {
+      const updated = await Order.findOneAndUpdate({ _id: id, paymentStatus: PAYMENT_STATUS.PENDING }, {
+        $set: { status: ORDER_STATUS.FAILED, paymentStatus: PAYMENT_STATUS.FAILED, 'metadata.markedFailedAt': new Date() },
+        $push: { statusHistory: { status: ORDER_STATUS.FAILED, changedBy: userId, changedAt: new Date(), note: 'Payment failed' } },
+      }, { session, returnDocument: 'after' });
+      if (!updated) throw new AppError('The payment status has changed.', 409);
+      await releaseReservation(id, { session });
+      return updated;
+    });
+    await sendNotification({ userId: order.userId, type: 'PAYMENT', category: 'PAYMENT', eventType: 'PAYMENT_FAILED',
+      title: 'Payment failed', message: 'This order’s online payment was not completed.', entityType: 'ORDER', entityId: order._id,
+      actionUrl: '/vendor/orders/' + id, eventKey: 'payment:' + id + ':failed' }).catch(() => {});
     await publishSuperAdminEvent('ORDER_FAILED', { entityType: 'ORDER', entityId: order._id, actorId: userId, businessKey: 'failed', status: 'FAILED' }).catch(() => {});
-    return order;
+    return failed;
   });
 };
 
@@ -680,6 +793,10 @@ export const updateOrderStatus = async (orderId, newStatus, actor = {}, note = '
   const applyStatus = () => applyOrderStatusUpdate(orderId, newStatus, actor, { source: 'admin', note, expectedStatus });
   const isTerminal = [ORDER_STATUS.CANCELLED, ORDER_STATUS.FAILED].includes(newStatus);
   const order = isTerminal ? await withPaymentOperation(orderId, async (current) => {
+    if (current.paymentStatus === PAYMENT_STATUS.PENDING && current.metadata?.inventoryReservationRequired
+      && await Payment.exists({ orderId, status: { $in: ['PENDING', 'INITIATED'] }, transactionId: { $type: 'string' } })) {
+      throw new AppError('This order has a gateway payment attempt. Check its payment status before changing the order.', 409);
+    }
     const updated = await applyStatus();
     if (current.paymentStatus === PAYMENT_STATUS.PENDING && current.metadata?.inventoryReservationRequired) {
       await releaseReservation(orderId);

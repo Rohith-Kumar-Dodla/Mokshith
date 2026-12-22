@@ -24,7 +24,7 @@ const listing = [rice,
     unit: 'case', packSize: '24 × 200 ml', image: artwork('beverages'), images: [], bulkPricing: [] },
 ];
 
-async function setup(page: Page, { savedAtStart = false, historyAtStart = false, activeAtStart = false, expanded = false } = {}) {
+async function setup(page: Page, { savedAtStart = false, historyAtStart = false, activeAtStart = false, expanded = false, homepageExpanded = false, phase2Expanded = false } = {}) {
   const categories = [grain, oil, dry, drinks,
     { ...oil, _id: '507f191e810c19729de860f7', name: 'Cleaning', image: artwork('cleaning') },
     { ...oil, _id: '507f191e810c19729de860f8', name: 'Packaging', image: artwork('packaging') },
@@ -34,7 +34,14 @@ async function setup(page: Page, { savedAtStart = false, historyAtStart = false,
     ...rice, _id: '507f191e810c19729de8610' + index, name, categoryId: categories[index % categories.length],
     image: categories[index % categories.length].image, images: [], bulkPricing: index < 4 ? rice.bulkPricing : [],
   }));
-  const catalog = expanded ? [...listing, ...additional] : listing;
+  const extraOffers = Array.from({ length: 6 }, (_, index) => ({
+    ...rice, _id: '507f191e810c19729de8613' + index, name: 'Wholesale pack ' + (index + 1),
+    categoryId: categories[index % categories.length],
+  }));
+  const supplier = { _id: '507f191e810c19729de86200', companyName: 'Rice Supply', supplierName: 'Rice Supply' };
+  if (phase2Expanded) categories.push(...Array.from({ length: 6 }, (_, index) => ({ ...grain, _id: '507f191e810c19729de8621' + index, name: 'Category ' + index })));
+  const catalog = phase2Expanded ? [...listing, ...Array.from({ length: 61 }, (_, index) => ({ ...rice, _id: (1000 + index).toString(16).padStart(24, '0'), name: 'Wholesale Rice ' + index, price: 100 + index, categoryId: grain, bulkPricing: [{ minQuantity: 5, price: 80 }] }))]
+    : homepageExpanded ? [...listing, ...additional, ...extraOffers] : expanded ? [...listing, ...additional] : listing;
   const { user } = await seedAuthenticatedSession(page, 'vendor');
   let saved = savedAtStart ? [{ productId: rice }] : [];
   let cart: { _id: string; productId: typeof rice; quantity: number; pricing: { finalUnitPrice: number; itemSubtotal: number } }[] = [];
@@ -55,15 +62,36 @@ async function setup(page: Page, { savedAtStart = false, historyAtStart = false,
     const send = (data: unknown) => route.fulfill({ json: { success: true, data } });
     if (path === 'products') {
       const search = (url.searchParams.get('search') || '').toLowerCase();
-      const products = catalog.filter(p => p.name.toLowerCase().includes(search)
+      let products = catalog.filter(p => (p.name.toLowerCase().includes(search) || p.categoryId.name.toLowerCase().includes(search))
         && (!url.searchParams.has('categoryId') || p.categoryId._id === url.searchParams.get('categoryId')));
+      if (url.searchParams.get('discovery') === 'vendor') {
+        const params = url.searchParams;
+        if (params.has('excludeId')) products = products.filter(p => p._id !== params.get('excludeId'));
+        if (params.has('bulk') || params.has('offers')) products = products.filter(p => p.bulkPricing.length > 0);
+        if (params.has('supplierId')) products = products.filter(p => p.categoryId._id === grainId);
+        if (params.has('min')) products = products.filter(p => p.price >= Number(params.get('min')));
+        if (params.has('max')) products = products.filter(p => p.price <= Number(params.get('max')));
+        if (params.has('maxMoq')) products = products.filter(p => p.moq <= Number(params.get('maxMoq')));
+        if (params.get('availability') === 'in_stock' || params.get('availability') === 'purchasable') products = products.filter(p => p.stock >= p.moq);
+        if (params.get('availability') === 'out_of_stock') products = products.filter(p => p.stock === 0);
+        if (params.get('sort') === 'price_low') products.sort((a, b) => a.price - b.price);
+        if (params.get('sort') === 'price_high') products.sort((a, b) => b.price - a.price);
+        const limit = Number(params.get('limit') || 30), currentPage = Number(params.get('page') || 1), totalPages = Math.ceil(products.length / limit);
+        return send({ products: products.slice((currentPage - 1) * limit, currentPage * limit), pagination: { totalItems: products.length, currentPage, totalPages, hasNextPage: currentPage < totalPages }, facets: { brands: [], suppliers: [supplier] } });
+      }
       return send({ products, pagination: { totalItems: products.length, currentPage: 1, totalPages: 1 } });
     }
     if (path.startsWith('products/')) {
       const product = catalog.find(p => path === 'products/' + p._id);
-      return product ? send(product) : route.fulfill({ status: 404, json: { message: 'Product not found' } });
+      return product ? send({ ...product, suppliers: product.categoryId._id === grainId ? [supplier] : [] }) : route.fulfill({ status: 404, json: { message: 'Product not found' } });
     }
-    if (path === 'categories') return send(expanded ? categories : categories.slice(0, 4));
+    if (path === 'categories') {
+      const rows = phase2Expanded || expanded || homepageExpanded ? categories : categories.slice(0, 4);
+      if (!url.searchParams.has('page')) return send(rows);
+      const matches = rows.filter(row => row.name.toLowerCase().includes((url.searchParams.get('search') || '').toLowerCase()));
+      const currentPage = Number(url.searchParams.get('page')), limit = Number(url.searchParams.get('limit') || 10);
+      return send({ categories: matches.slice((currentPage - 1) * limit, currentPage * limit), pagination: { totalItems: matches.length, totalPages: Math.ceil(matches.length / limit) } });
+    }
     if (path === 'wishlist/add') {
       const product = catalog.find(p => p._id === route.request().postDataJSON().productId);
       if (product) saved = [...saved.filter(p => p.productId._id !== product._id), { productId: product }];
@@ -114,17 +142,21 @@ async function setup(page: Page, { savedAtStart = false, historyAtStart = false,
       cart = [];
       return send({ status: 'SUCCESS' });
     }
-    if (path.startsWith('orders')) return send({
-      orders: [...(activeAtStart ? [{ _id: '507f191e810c19729de860f2', orderNumber: 'ACTIVE-1', status: 'OUT_FOR_DELIVERY', items: [] }] : []), ...(historyAtStart ? [{
+    if (path.startsWith('orders')) {
+      const orders = [...(activeAtStart ? [{ _id: '507f191e810c19729de860f2', orderNumber: 'ACTIVE-1', status: 'OUT_FOR_DELIVERY', items: [] }] : []), ...(historyAtStart ? [{
         _id: '507f191e810c19729de860f1', orderNumber: 'BUY-AGAIN-1', status: 'DELIVERED',
-        totalAmount: 625, items: [{ productId: rice, quantity: 1, price: 625 }],
-      }] : [])],
-      pagination: { pages: 1 },
-    });
+        paymentStatus: 'PAID', totalAmount: 625, items: [{ productId: rice, quantity: 1, price: 625 }],
+      }] : [])];
+      const view = url.searchParams.get('customerView');
+      const filtered = view === 'active' ? orders.filter(order => order.status !== 'DELIVERED')
+        : view === 'eligible' || view === 'delivered' ? orders.filter(order => order.status === 'DELIVERED') : orders;
+      return send({ orders: filtered, pagination: { pages: 1 } });
+    }
     if (path === 'notifications') return send({ notifications: [{
       _id: riceId, title: 'Account notification', message: 'Your delivery preferences were updated.', isRead: false,
     }] });
     if (path === 'notifications/unread-count') return send({ unreadCount: 1 });
+    if (path === 'support/contact') return send({ supportPhone: '+91 9000000000', supportEmail: 'support@example.test' });
     if (path === 'settings/public/config') return send({});
     if (path === 'settings') {
       if (route.request().method() === 'PUT') preferences = { ...preferences, ...route.request().postDataJSON().preferences };
@@ -140,12 +172,54 @@ async function setup(page: Page, { savedAtStart = false, historyAtStart = false,
 
 const widths = [320, 375, 390, 425, 768, 1024, 1280, 1440, 1920];
 const routes = [
-  ['home', '/vendor/dashboard', 'Stock up for business.'],
-  ['categories', '/vendor/categories', 'Shop by category'],
+  ['home', '/vendor/dashboard', 'Everything your business needs, all in one place.'],
+  ['categories', '/vendor/categories', 'Shop by Category'],
   ['products', '/vendor/products', 'Browse Products'],
   ['product-details', '/vendor/products/' + riceId, rice.name],
-  ['saved', '/vendor/wishlist', 'Saved products'],
+  ['saved', '/vendor/wishlist', 'My Wishlist'],
 ];
+
+test('phase 2 category pagination, progressive discovery and supplier product navigation', async ({ page }, info) => {
+  test.setTimeout(90000);
+  await setup(page, { phase2Expanded: true });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/vendor/categories');
+  await expect(page.locator('.vc-category')).toHaveCount(10);
+  await page.getByRole('button', { name: 'Next', exact: true }).click();
+  await expect(page.locator('.vc-category')).toHaveCount(2);
+  await page.getByRole('button', { name: 'Previous', exact: true }).click();
+  await expect(page.locator('.vc-category')).toHaveCount(10);
+  await page.getByRole('searchbox', { name: 'Search categories' }).fill('Rice');
+  await expect(page.locator('.vc-category')).toHaveCount(1);
+  await page.getByRole('link', { name: grain.name }).click();
+  await expect(page).toHaveURL(/categoryId=/);
+  await expect(page.locator('[data-product-card]')).toHaveCount(30);
+  await page.getByRole('button', { name: 'Show More Products' }).click();
+  await expect(page.locator('[data-product-card]')).toHaveCount(60);
+  await page.getByRole('button', { name: 'Show More Products' }).click();
+  await expect(page.locator('[data-product-card]')).toHaveCount(62);
+  await expect(page.getByRole('button', { name: 'Show More Products' })).toHaveCount(0);
+  expect(new Set(await page.locator('[data-product-card]').evaluateAll(nodes => nodes.map(node => node.getAttribute('data-product-id')))).size).toBe(62);
+  await expect(page.getByLabel('Minimum price', { exact: true })).toHaveCount(0);
+  await expect(page.getByLabel('Minimum order quantity')).toHaveCount(0);
+  await page.getByLabel('Sort by').selectOption('price_high');
+  await expect(page.locator('[data-product-card]').first()).toContainText(rice.name);
+  await expect(page.locator('[data-product-card]')).toHaveCount(30);
+  await page.getByRole('searchbox', { name: 'Search products' }).fill('Premium Sona');
+  await expect(page.locator('[data-product-card]')).toHaveCount(1);
+  await page.getByRole('link', { name: rice.name, exact: true }).click();
+  await expect(page.getByRole('heading', { name: rice.name, exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Show image 2' }).click();
+  await page.getByRole('button', { name: 'Enlarge product image' }).click();
+  await expect(page.getByRole('dialog', { name: 'Product image' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('heading', { name: 'Products Related to This Item' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'More Products From This Supplier' })).toBeVisible();
+  await page.screenshot({ path: info.outputPath('product-detail-desktop.png'), fullPage: true });
+  await page.getByRole('link', { name: 'See More' }).last().click();
+  await expect(page).toHaveURL(/supplierId=/);
+  await expect(page.locator('[data-product-card]')).toHaveCount(30);
+});
 
 for (const [name, path, heading] of routes) {
   test(name + ' fits all nine widths', async ({ page }, info) => {
@@ -192,9 +266,9 @@ test('mobile search, filters and bulk pricing lead to the existing cart', async 
   await expect(page.getByText('Current tier')).toBeVisible();
   await expect(page.getByRole('main')).toContainText('₹5500.00');
   await page.getByRole('button', { name: 'Add to Cart', exact: true }).first().click();
-  await expect(page.getByRole('status')).toContainText('added to cart');
-  await expect(page.getByRole('status')).toHaveCSS('position', 'fixed');
-  await expect(page.getByRole('status')).toHaveCSS('z-index', '55');
+  await expect(page.getByRole('dialog', { name: 'Shopping cart' }).getByText('Item added to your cart.')).toBeVisible();
+
+
   await expect(page.getByRole('navigation', { name: 'Mobile shopping' }).getByRole('link', { name: /Cart/ })).toContainText('1');
   await page.getByRole('navigation', { name: 'Mobile shopping' }).getByRole('link', { name: /Cart/ }).click();
   const quickCart = page.getByRole('dialog', { name: 'Shopping cart' });
@@ -220,8 +294,9 @@ test('part 2 shares Quick Cart edits and confirms COD as pending collection', as
   await page.goto('/vendor/products/' + riceId);
   await page.getByRole('spinbutton', { name: 'Quantity' }).fill('5');
   await page.getByRole('button', { name: 'Add to Cart', exact: true }).first().click();
-  await expect(page.getByRole('status')).toContainText('added to cart');
+  await expect(page.getByRole('dialog', { name: 'Shopping cart' }).getByText('Item added to your cart.')).toBeVisible();
   const cartTrigger = page.getByRole('button', { name: 'Open quick cart' });
+  await page.keyboard.press('Escape');
   await cartTrigger.click();
   const quick = page.getByRole('dialog', { name: 'Shopping cart' });
   await expect(quick.getByRole('button', { name: 'Close shopping cart' })).toBeFocused();
@@ -272,6 +347,29 @@ test('part 2 shares Quick Cart edits and confirms COD as pending collection', as
   await page.screenshot({ path: info.outputPath('empty-cart.png'), fullPage: true });
 });
 
+test('final phase adds a saved product and another catalog product to the same checkout', async ({ page }) => {
+  const mutations = await setup(page);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/vendor/products');
+  await page.getByRole('button', { name: 'Wishlist: ' + rice.name }).click();
+  await page.goto('/vendor/wishlist');
+  await expect(page.getByRole('heading', { name: 'My Wishlist' })).toBeVisible();
+  await page.getByRole('button', { name: 'Add ' + rice.name + ' to cart' }).click();
+  const quick = page.getByRole('dialog', { name: 'Shopping cart' });
+  await expect(quick.getByText(rice.name, { exact: true })).toBeVisible();
+  await quick.getByRole('button', { name: 'Continue shopping' }).click();
+  await page.goto('/vendor/products');
+  await page.getByRole('button', { name: 'Add Filtered groundnut oil to cart' }).click();
+  await expect(quick).toHaveCount(1);
+  await expect(quick.getByText(rice.name, { exact: true })).toBeVisible();
+  await expect(quick.getByText('Filtered groundnut oil', { exact: true })).toBeVisible();
+  await quick.getByRole('link', { name: 'Checkout' }).click();
+  await expect(page.getByRole('main')).toContainText(rice.name);
+  await expect(page.getByRole('main')).toContainText('Filtered groundnut oil');
+  await expect(page.getByRole('main')).toContainText(/4,410\.00/);
+  expect(mutations).toEqual([{ productId: riceId, quantity: 2 }, { productId: oilId, quantity: 2 }]);
+});
+
 test('part 2 resumes a cancelled mocked Razorpay payment on the same order', async ({ page }, info) => {
   await setup(page);
   await page.addInitScript(() => {
@@ -290,7 +388,7 @@ test('part 2 resumes a cancelled mocked Razorpay payment on the same order', asy
   });
   await page.goto('/vendor/products/' + riceId);
   await page.getByRole('button', { name: 'Add to Cart', exact: true }).first().click();
-  await expect(page.getByRole('status')).toContainText('added to cart');
+  await expect(page.getByRole('dialog', { name: 'Shopping cart' }).getByText('Item added to your cart.')).toBeVisible();
   await page.goto('/vendor/checkout');
   await page.getByRole('radio', { name: /Online payment/i }).check();
   await page.getByRole('button', { name: /Pay ₹2,520\.00/ }).click();
@@ -336,14 +434,17 @@ test('category discovery, list preference and saved products stay connected', as
   await page.screenshot({ path: info.outputPath('quick-order.png'), fullPage: true, animations: 'disabled' });
   await page.reload();
   await expect(toggle).toHaveAttribute('aria-pressed', 'true');
-  await card.getByRole('button', { name: /Add to wishlist/ }).click();
-  await expect(card.getByRole('button', { name: /Remove from wishlist/ })).toHaveAttribute('aria-pressed', 'true');
+  await card.getByRole('button', { name: 'Wishlist: ' + rice.name }).click();
+  await expect(card.getByRole('button', { name: 'Wishlist: ' + rice.name })).toHaveAttribute('aria-pressed', 'true');
   await page.getByRole('link', { name: 'Wishlist', exact: true }).click();
   await expect(page.getByRole('link', { name: rice.name, exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'Add to Cart', exact: true }).click();
+  await page.getByRole('button', { name: 'Add ' + rice.name + ' to cart' }).click();
+  const mini = page.getByRole('dialog', { name: 'Shopping cart' });
+  await expect(mini).toContainText(rice.name);
+  await mini.getByRole('button', { name: 'Continue Shopping' }).click();
   expect(mutations).toEqual([{ productId: riceId, quantity: 2 }]);
-  await page.getByRole('button', { name: /Remove from wishlist/ }).click();
-  await expect(page.getByRole('heading', { name: 'Your wishlist is empty' })).toBeVisible();
+  await page.getByRole('button', { name: 'Wishlist: ' + rice.name }).click();
+  await expect(page.getByRole('heading', { name: 'Your wishlist is waiting.' })).toBeVisible();
   await page.screenshot({ path: info.outputPath('saved-empty.png'), fullPage: true, animations: 'disabled' });
 });
 
@@ -397,11 +498,11 @@ test('catalog loading, failure recovery and targeted accessibility', async ({ pa
 test('Buy Again uses the current MOQ and price; autocomplete supports keyboard selection', async ({ page }) => {
   const mutations = await setup(page, { historyAtStart: true });
   await page.goto('/vendor/dashboard');
-  const repeat = page.getByRole('region', { name: 'Buy again' });
-  await expect(repeat).toContainText('₹1200.00');
+  const repeat = page.getByRole('region', { name: 'Buy Again', exact: true });
+  await expect(repeat).toContainText(/₹1,?200\.00/);
   await expect(repeat).not.toContainText('₹625');
-  await repeat.getByRole('button', { name: 'Add to Cart', exact: true }).click();
-  await expect(page.getByRole('status')).toContainText('added to cart');
+  await repeat.getByRole('button', { name: 'Add ' + rice.name + ' to cart', exact: true }).click();
+  await expect(repeat.locator('.dd-feedback')).toContainText('Added to cart.');
   expect(mutations).toEqual([{ productId: riceId, quantity: 2 }]);
 
   const search = page.getByRole('combobox', { name: 'Search the catalog' });
@@ -414,102 +515,46 @@ test('Buy Again uses the current MOQ and price; autocomplete supports keyboard s
   await expect(page.getByRole('heading', { name: rice.name, level: 1 })).toBeVisible();
 });
 
-test('Vendor home displays three independent discovery shelves and a single desktop navigation row', async ({ page }, info) => {
+test('Vendor homepage displays responsive product grids, eligible deals and existing navigation', async ({ page }, info) => {
   test.setTimeout(90000);
-  await setup(page, { expanded: true, savedAtStart: true });
+  const mutations = await setup(page, { homepageExpanded: true, savedAtStart: true });
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.setViewportSize({ width: 1440, height: 960 });
   await page.goto('/vendor/dashboard');
-  const titles = ['Browse categories', 'Browse products', 'Bulk offers'];
-  const shelves = titles.map(name => page.getByRole('region', { name, exact: true }));
-  await expect(page.getByRole('region', { name: 'Active orders' })).toHaveCount(0);
-  const productIds = async index => shelves[index].locator('[data-product-id]').evaluateAll(nodes => nodes.map(node => node.getAttribute('data-product-id')));
-  for (let index = 0; index < shelves.length; index++) {
-    const shelf = shelves[index];
-    const track = shelf.getByRole('list');
-    const previous = shelf.getByRole('button', { name: 'Previous in ' + titles[index] });
-    const next = shelf.getByRole('button', { name: 'Next in ' + titles[index] });
-    const visible = () => track.evaluate(node => {
-      const box = node.getBoundingClientRect();
-      return [...node.children].filter(item => {
-        const card = item.getBoundingClientRect();
-        return card.left >= box.left - 1 && card.right <= box.right + 1;
-      }).length;
-    });
-    await expect(shelf.getByRole('listitem')).toHaveCount(6);
-    await expect.poll(visible).toBe(4);
-    await expect(previous).toBeDisabled();
-    await expect(next).toBeEnabled();
-    await shelf.screenshot({ path: info.outputPath('shelf-' + index + '-initial.png') });
-    await next.click();
-    await next.click();
-    await expect(next).toBeDisabled();
-    await expect(previous).toBeEnabled();
-    await expect.poll(visible).toBe(4);
-    await shelf.screenshot({ path: info.outputPath('shelf-' + index + '-end.png') });
-    await track.press('ArrowLeft');
-    await previous.click();
-    await expect(previous).toBeDisabled();
-  }
-  expect(new Set([...(await productIds(1)), ...(await productIds(2))]).size).toBe(12);
-
-  await page.evaluate(() => window.scrollTo(0, 0));
-  await page.addScriptTag({ path: createRequire(import.meta.url).resolve('axe-core/axe.min.js') });
-  const homepageViolations = await page.evaluate(async () => {
-    const axe = (window as Window & { axe: typeof import('axe-core') }).axe;
-    const result = await axe.run('.vc-shell', { runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'] } });
-    return result.violations.map(item => ({ id: item.id, targets: item.nodes.map(node => node.target) }));
-  });
-  expect(homepageViolations).toEqual([]);
-  await page.screenshot({ path: info.outputPath('homepage-desktop.png'), fullPage: true });
-  await page.locator('.vc-header').screenshot({ path: info.outputPath('navbar-desktop.png') });
-  for (const width of [...widths, 967]) {
+  const categories = page.getByRole('region', { name: 'Browse Categories', exact: true });
+  const products = page.getByRole('region', { name: 'Explore Products', exact: true });
+  const bulk = page.getByRole('region', { name: 'Best Deals on Bulk Orders', exact: true });
+  await expect(categories.getByRole('listitem')).toHaveCount(6);
+  await expect(products.locator('[data-product-card]')).toHaveCount(12);
+  await expect(bulk.locator('[data-product-card]')).toHaveCount(12);
+  await expect(page.getByRole('region', { name: 'Your Active Orders' })).toContainText('No active orders');
+  await expect(page.getByRole('region', { name: 'Buy Again' })).toContainText('Ready for your first repeat order?');
+  await expect(bulk.getByRole('link', { name: 'Filtered groundnut oil', exact: true })).toHaveCount(0);
+  for (const width of widths) {
     await page.setViewportSize({ width, height: 960 });
-    const main = page.getByRole('main');
-    expect(await main.evaluate(node => node.scrollWidth)).toBeLessThanOrEqual(width + 1);
-    if (width >= 900) {
-      const header = page.locator('.vc-header-inner');
-      const boxes = await header.evaluate(node => [...node.children].map(child => {
-        const rect = child.getBoundingClientRect();
-        return { x: rect.x, right: rect.right, mid: rect.y + rect.height / 2 };
-      }));
-      expect(Math.max(...boxes.map(box => box.mid)) - Math.min(...boxes.map(box => box.mid))).toBeLessThan(2);
-      expect(boxes.every((box, index) => index === 0 || box.x >= boxes[index - 1].right)).toBe(true);
-      expect(boxes.at(-1)!.right).toBeLessThan(width);
-      await expect(page.getByRole('navigation', { name: 'Shop', exact: true }).getByRole('link')).toHaveCount(4);
-      for (const shelf of shelves) {
-        await expect.poll(() => shelf.getByRole('list').evaluate(node => {
-          node.scrollLeft = 0;
-          const box = node.getBoundingClientRect();
-          return [...node.children].filter(item => {
-            const card = item.getBoundingClientRect();
-            return card.left >= box.left - 1 && card.right <= box.right + 1;
-          }).length;
-        })).toBe(4);
-      }
-    }
-    if ([390, 768, 967].includes(width)) await page.screenshot({ path: info.outputPath('homepage-' + width + '.png'), fullPage: true });
+    const count = width >= 1024 ? 6 : width >= 640 ? 3 : 2;
+    await expect.poll(() => products.locator('.dd-product-grid').evaluate(node =>
+      getComputedStyle(node).gridTemplateColumns.split(' ').length)).toBe(count);
+    await expect.poll(() => bulk.locator('.dd-product-grid').evaluate(node =>
+      getComputedStyle(node).gridTemplateColumns.split(' ').length)).toBe(count);
+    expect(await page.getByRole('main').evaluate(node => node.scrollWidth)).toBeLessThanOrEqual(width + 1);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width + 1);
+    await expect(page.getByRole('combobox', { name: 'Search the catalog' })).toBeVisible();
+    if ([390, 768, 1440].includes(width)) await page.screenshot({ path: info.outputPath('homepage-' + width + '.png'), fullPage: true });
   }
-
-  await page.setViewportSize({ width: 390, height: 844 });
-  const track = shelves[1].getByRole('list');
-  await track.scrollIntoViewIfNeeded();
-  const box = await track.boundingBox();
-  const cdp = await page.context().newCDPSession(page);
-  const y = Math.round(Math.min(box!.y + 70, 760));
-  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: 300, y }] });
-  for (const x of [265, 220, 170, 115, 60]) {
-    await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x, y }] });
-  }
-  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-  await expect.poll(() => track.evaluate(node => node.scrollLeft)).toBeGreaterThan(0);
-  await shelves[1].screenshot({ path: info.outputPath('mobile-swipe.png') });
-  await expect(shelves[0].getByRole('link', { name: /^See all/ })).toHaveAttribute('href', '/vendor/categories');
-  await expect(shelves[1].getByRole('link', { name: /^See all/ })).toHaveAttribute('href', '/vendor/products');
-  await shelves[2].getByRole('link', { name: /^See all/ }).click();
+  await page.setViewportSize({ width: 1440, height: 960 });
+  await expect(categories.getByRole('link', { name: 'Show all' })).toHaveAttribute('href', '/vendor/categories');
+  await expect(categories.getByRole('link', { name: grain.name })).toHaveAttribute('href', '/vendor/products?categoryId=' + grainId);
+  await expect(products.getByRole('link', { name: 'See More' })).toHaveAttribute('href', '/vendor/products');
+  const deal = bulk.locator('[data-product-id="' + riceId + '"]');
+  await expect(deal).toContainText(/₹1,?100\.00/);
+  await deal.getByRole('button', { name: 'Add ' + rice.name + ' to cart' }).click();
+  await expect(deal.locator('.dd-feedback')).toContainText('Added to cart.');
+  expect(mutations).toEqual([{ productId: riceId, quantity: 5 }]);
+  await expect(page.getByRole('dialog', { name: 'Shopping cart' })).toContainText(rice.name);
+  await page.keyboard.press('Escape');
+  await bulk.getByRole('link', { name: 'See More Offers' }).click();
   await expect(page).toHaveURL(/bulk=1/);
-  await expect(page.locator('[data-product-card]')).toHaveCount(6);
-  await expect(page.getByRole('link', { name: 'Filtered groundnut oil', exact: true })).toHaveCount(0);
 });
 
 test('Vendor home preserves shelf space while loading and does not pad sparse results', async ({ page }, info) => {
@@ -523,19 +568,19 @@ test('Vendor home preserves shelf space while loading and does not pad sparse re
   });
   await page.setViewportSize({ width: 1440, height: 960 });
   await page.goto('/vendor/dashboard');
-  const products = page.getByRole('region', { name: 'Browse products', exact: true });
-  await expect(products.getByRole('list')).toHaveAttribute('aria-busy', 'true');
+  const products = page.getByRole('region', { name: 'Explore Products', exact: true });
+  await expect(products.locator('.dd-product-grid')).toHaveAttribute('aria-busy', 'true');
   await products.screenshot({ path: info.outputPath('loading.png') });
   release();
-  await expect(products.getByRole('listitem')).toHaveCount(1);
-  await expect(products.getByRole('button', { name: /^Next/ })).toBeDisabled();
-  await expect(page.getByRole('region', { name: 'Bulk offers', exact: true })).toContainText('There are no eligible bulk offers right now.');
+  await expect(products.locator('[data-product-card]')).toHaveCount(1);
+
+  await expect(page.getByRole('region', { name: 'Best Deals on Bulk Orders', exact: true })).toContainText('No bulk offers available right now');
   await products.screenshot({ path: info.outputPath('sparse.png') });
 
   productsResponse = [];
   await page.reload();
-  await expect(products.getByRole('list')).toHaveCount(0);
-  await expect(products.getByRole('link', { name: /^See all/ })).toBeVisible();
+  await expect(products.locator('[data-product-card]')).toHaveCount(0);
+  await expect(products.getByRole('link', { name: 'See More' })).toBeVisible();
   await products.screenshot({ path: info.outputPath('empty.png') });
 });
 
@@ -546,25 +591,21 @@ test('Vendor homepage follows the requested order and the saved appearance appli
   await page.goto('/vendor/dashboard');
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
   await expect(page.locator('.vc-shell')).toHaveCSS('background-color', 'rgb(255, 255, 255)');
-  await expect(page.getByRole('region', { name: 'Active orders' }).getByRole('link', { name: /ACTIVE-1.*Out for delivery/i }))
-    .toHaveAttribute('href', '/vendor/orders/507f191e810c19729de860f2');
-  await expect(page.getByRole('main').getByRole('heading', { level: 2 })).toHaveText([
-    'Active orders', 'Browse categories', 'Browse products', 'Bulk offers', 'Buy again',
-  ]);
-  const firstCards = ['Active orders', 'Browse categories', 'Browse products', 'Bulk offers', 'Buy again']
-    .map(name => page.getByRole('region', { name, exact: true }).getByRole('article').first());
-  for (const card of firstCards) {
-    await expect(card.locator(':scope > .vc-card-media > .vc-card-image')).toBeVisible();
-    await expect(card.locator(':scope > .vc-card-body').getByRole('heading', { level: 3 })).toBeVisible();
-    await expect(card.locator(':scope > .vc-card-body > .vc-card-controls')).toBeVisible();
-  }
-  const mediaSizes = await Promise.all(firstCards.map(card => card.locator('.vc-card-image').boundingBox()));
-  expect(mediaSizes[0]!.height).toBeLessThan(mediaSizes[1]!.height);
-  for (const size of mediaSizes.slice(1)) {
-    expect(size?.height).toBe(mediaSizes[1]?.height);
-    expect(Math.abs(size!.width - mediaSizes[0]!.width)).toBeLessThan(1);
+  await expect(page.getByRole('region', { name: 'Your Active Orders' })).toContainText('Out for delivery');
+  await expect(page.getByRole('region', { name: 'Your Active Orders' }).getByRole('link', { name: 'Track Order' }))
+    .toHaveAttribute('href', '/vendor/orders/507f191e810c19729de860f2#tracking');
+  await expect(page.getByRole('main').getByRole('heading', { level: 2 }).filter({ hasNot: page.locator('footer') }).first()).toHaveText('Browse Categories');
+  const sections = page.locator('.vd-home > section h2');
+  await expect(sections).toHaveText(['Browse Categories', 'Explore Products', 'Best Deals on Bulk Orders', 'Your Active Orders', 'Buy Again']);
+  const productSections = ['Explore Products', 'Best Deals on Bulk Orders', 'Buy Again']
+    .map(name => page.getByRole('region', { name, exact: true }).locator('[data-product-card]').first());
+  for (const card of productSections) {
+    await expect(card.locator('.dd-product-image')).toBeVisible();
+    await expect(card.locator('.dd-product-body').getByRole('heading', { level: 3 })).toBeVisible();
+    await expect(card.locator('.dd-product-controls')).toBeVisible();
   }
   await expect(page.getByRole('contentinfo').getByRole('link', { name: 'Customer support' })).toBeVisible();
+  await expect(page.getByRole('contentinfo').getByRole('link', { name: 'support@example.test' })).toHaveAttribute('href', 'mailto:support@example.test');
   await page.screenshot({ path: info.outputPath('homepage-light.png'), fullPage: true });
 
   await page.goto('/vendor/settings');
@@ -577,7 +618,7 @@ test('Vendor homepage follows the requested order and the saved appearance appli
   await page.screenshot({ path: info.outputPath('preferences-dark.png'), fullPage: true });
   await page.getByRole('link', { name: 'DailyDropp home' }).click();
   await expect(page.locator('.vc-shell')).toHaveCSS('background-color', 'rgb(9, 10, 12)');
-  await expect(page.getByRole('region', { name: 'Buy again' }).locator('[data-product-card]')).toHaveCount(1);
+  await expect(page.getByRole('region', { name: 'Buy Again' }).locator('[data-product-card]')).toHaveCount(1);
   await page.addScriptTag({ path: createRequire(import.meta.url).resolve('axe-core/axe.min.js') });
   const violations = await page.evaluate(async () => {
     const axe = (window as Window & { axe: typeof import('axe-core') }).axe;
@@ -669,7 +710,7 @@ test('part 3 order search, authentic tracking and buy again use current data', a
   await page.getByRole('link', { name: 'Order details' }).click();
   const tracking = page.getByRole('region', { name: 'Tracking' });
   await expect(tracking).toContainText('TRACK-102');
-  await expect(tracking).toContainText('26 Nov 2026');
+  await expect(tracking.locator('time').first()).toHaveAttribute('datetime', /2026-11-26/);
   await expect(tracking).not.toContainText('Packed');
   await expect(page.getByRole('link', { name: 'View and download invoice' })).toBeVisible();
   await page.setViewportSize({ width: 375, height: 850 });

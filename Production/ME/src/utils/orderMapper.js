@@ -131,6 +131,7 @@ export function mapBackendOrderItem(item) {
     id: item._id || item.id,
     productId: item.productId?._id || item.productId || null,
     productName,
+    sku: item.sku || item.productId?.sku,
     unit: item.unit,
     packSize: item.packSize,
     discountAmount: Number(item.discountAmount ?? 0),
@@ -138,7 +139,7 @@ export function mapBackendOrderItem(item) {
     image: item.productId?.imageUrl || item.productId?.image || item.productId?.images?.[0] || null,
     quantity,
     unitPrice,
-    subtotal: unitPrice * quantity,
+    subtotal: item.itemSubtotal ?? item.subtotal ?? unitPrice * quantity,
   };
 }
 

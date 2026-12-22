@@ -1,7 +1,7 @@
 ﻿import { useCallback, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
-import { FiArrowRight, FiShield } from 'react-icons/fi';
+import { FiArrowRight } from 'react-icons/fi';
 import PasswordInput from '../../components/common/PasswordInput';
 import { getDashboardRoute } from '../../utils/roleMap';
 import { purchaseDate } from '../../utils/postPurchase';
@@ -73,10 +73,9 @@ export default function Login() {
     </AccountFrame>;
   }
 
-  return <AccountFrame title={challenge ? 'Two-factor authentication' : 'Welcome back'}
+  return <AccountFrame variant="login" title={challenge ? 'Two-factor authentication' : 'Welcome back'}
     description={challenge ? 'Enter a code from your authenticator app or use a backup code.' : 'Sign in to your DailyDropp account.'}
-    alternate="/register" alternateLabel="Apply for an account"
-    aside={<><h2><FiShield aria-hidden="true" /> DailyDropp business accounts</h2><p>Apply for wholesale ordering or sign in to check the status of an existing application.</p><ApplicationContact /></>}>
+    alternate="/register" alternateLabel="Register">
     {error && <p role="alert" className="vc-cart-alert">{error}</p>}
     <form className="vc-auth-form" onSubmit={submit}>
       {challenge ? <div className="vc-auth-field">
@@ -103,7 +102,7 @@ export default function Login() {
           }}>{email ? 'Use mobile number' : 'Use email address'}</button>
         </div>
       </>}
-      <div className="vc-auth-actions">
+      <div className="vc-auth-actions vc-auth-submit">
         <button className="vc-button" type="submit" disabled={busy}>
           {busy ? (challenge ? 'Verifying…' : 'Signing in…') : challenge ? 'Verify & Sign In' : 'Sign In'}
           <FiArrowRight aria-hidden="true" />

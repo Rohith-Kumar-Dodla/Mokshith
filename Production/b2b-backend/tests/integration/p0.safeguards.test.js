@@ -1,7 +1,7 @@
 import mongoose from 'mongoose';
 import fs from 'node:fs';
 import path from 'node:path';
-import jwt from 'jsonwebtoken';
+import { generateAccessToken } from '../../src/modules/auth/auth.token.js';
 import supertest from 'supertest';
 import app from '../../src/app.js';
 import User from '../../src/modules/user/user.model.js';
@@ -114,7 +114,7 @@ describe('P0 database safeguards', () => {
       await PaymentProof.create({ orderId: order._id, userId: owner._id, amount: 100, utrNumber: 'MEDIA-UTR', screenshot: publicPath });
       const request = supertest(app);
       const download = `/api/v1/payments/bank-transfer/order/${order._id}/file`;
-      const token = actor => `Bearer ${jwt.sign({ id: String(actor._id) }, process.env.JWT_SECRET)}`;
+      const token = actor => `Bearer ${generateAccessToken(actor)}`;
       await request.get(publicPath).expect(404);
       await request.get(download).expect(401);
       await request.get(download).set('Authorization', token(buyer)).expect(403);
@@ -151,7 +151,7 @@ describe('P0 database safeguards', () => {
       name: 'Delivery Fixture', email: 'delivery-media@example.test', mobile: '9999900114',
       password: await hashPassword('Test@12345'), role: 'DELIVERY_PARTNER', status: 'ACTIVE',
     });
-    const token = jwt.sign({ id: String(actor._id) }, process.env.JWT_SECRET);
+    const token = generateAccessToken(actor);
     const image = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jJd8AAAAASUVORK5CYII=', 'base64');
     const request = supertest(app);
     const response = await request.post('/api/v1/upload/image').set('Authorization', `Bearer ${token}`)

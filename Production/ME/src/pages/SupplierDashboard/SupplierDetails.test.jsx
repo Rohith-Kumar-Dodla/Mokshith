@@ -1,31 +1,71 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import SupplierDetails from './SupplierDetails';
 import superAdminService from '../../services/superAdminService';
+import supplierAllocationService from '../../services/supplierAllocationService';
 
-vi.mock('../../services/superAdminService', () => ({ default: { getSupplier: vi.fn(), updateSupplier: vi.fn() } }));
+vi.mock('../../services/superAdminService', () => ({ default: {
+  getSupplier: vi.fn(), updateSupplier: vi.fn(), getSupplierCategories: vi.fn(), getSupplierProducts: vi.fn(), getTransactions: vi.fn(),
+} }));
+vi.mock('../../services/supplierAllocationService', () => ({ default: { composeEmail: vi.fn() } }));
 
 const renderPage = () => render(<MemoryRouter initialEntries={['/supplier-dashboard/suppliers/abc']}><Routes><Route path="/supplier-dashboard/suppliers/:supplierId" element={<SupplierDetails />} /></Routes></MemoryRouter>);
 
 describe('Supplier Details', () => {
   beforeEach(() => vi.clearAllMocks());
 
-  it('renders supplier summary and associated category product counts', async () => {
+  it('renders supplier summaries and scopes the five tabs to the same supplier', async () => {
     superAdminService.getSupplier.mockResolvedValue({ data: {
       _id: 'abc', supplierName: 'Sunrise Staples', companyName: 'Sunrise Pvt Ltd', status: 'ACTIVE',
       contactPerson: 'Asha', phone: '9876501234', email: 'asha@example.com', businessAddress: 'Hyderabad',
-      catalogSummary: { categoryCount: 1, productCount: 2 },
-      categories: [{ _id: '64b000000000000000000001', supplierCategoryId: '64b000000000000000000001', categoryId: '64c000000000000000000002', name: 'Rice & Grains', status: 'ACTIVE', productCount: 2 }],
+      catalogSummary: { categoryCount: 3, productCount: 2 },
+      operationalSummary: { categoryCount: 1, pendingRequests: 1, completedRequests: 2 },
     } });
+    superAdminService.getSupplierCategories.mockResolvedValue({ categories: [
+      { _id: 'c1', categoryId: 'c1', name: 'Rice & Grains', productCount: 2, status: 'ACTIVE' },
+    ] });
+    superAdminService.getSupplierProducts.mockResolvedValue({ mappings: [
+      { _id: 'm1', quantity: 3, currentSupplierPrice: 30, availabilityStatus: 'ACTIVE', product: { name: 'Rice', sku: 'MASTER-ABC', isActive: true } },
+    ] });
+    superAdminService.getTransactions.mockResolvedValue({ transactions: [{
+      _id: 'r1', supplierOrderNumber: 'SO-1', supplier: { supplierName: 'Sunrise Staples', email: 'asha@example.com', phone: '9876501234' },
+      order: { orderNumber: 'ORDER-1' }, status: 'ASSIGNED', amount: 90, verifiedReceiptValue: 0,
+      payable: { eligible: false, amountMinor: 3000, items: [{ itemId: 'i1', acceptedQuantity: 1, unitPrice: 30, amountMinor: 3000 }] },
+      items: [{ _id: 'i1', quantity: 3, unitSnapshot: 'kg', productNameSnapshot: 'Rice', unitSupplierPrice: 30 }],
+    }] });
     renderPage();
     expect(await screen.findByRole('heading', { name: 'Sunrise Staples' })).toBeInTheDocument();
-    expect(screen.getByText('Rice & Grains')).toBeInTheDocument();
-    expect(screen.getByText('2 Supplier Products')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: /Rice & Grains.*View Products/i })).toHaveAttribute(
-      'href',
-      '/supplier-dashboard/suppliers/abc/categories/64c000000000000000000002'
-    );
+    const tabs = within(screen.getByRole('navigation', { name: 'Supplier details' }));
+    expect(tabs.getAllByRole('link')).toHaveLength(5);
+    fireEvent.click(tabs.getByRole('link', { name: 'Categories' }));
+    expect(await screen.findByText('Rice & Grains')).toBeInTheDocument();
+    expect(superAdminService.getSupplierCategories).toHaveBeenCalledWith('abc', expect.objectContaining({ productLinkedOnly: true }));
+    fireEvent.click(tabs.getByRole('link', { name: 'Products' }));
+    expect(await screen.findByText('Rice')).toBeInTheDocument();
+    expect(screen.queryByText('MASTER-ABC')).not.toBeInTheDocument();
+    fireEvent.click(tabs.getByRole('link', { name: 'Requests' }));
+    const request = await screen.findByRole('article');
+    expect(within(request).getByText('3 kg')).toBeInTheDocument();
+    fireEvent.click(within(request).getByRole('button', { name: /Send Order Request/ }));
+    const modal = within(screen.getByRole('dialog'));
+    expect(modal.getByText('9876501234')).toBeInTheDocument();
+    supplierAllocationService.composeEmail.mockResolvedValue({
+      emailUrl: 'mailto:asha@example.com?body=' + encodeURIComponent('Rice · 3 kg\nCustomer order: ORDER-1'),
+    });
+    fireEvent.click(modal.getByRole('button', { name: 'Prepare email draft' }));
+    const href = decodeURIComponent((await modal.findByRole('link', { name: 'Compose email' })).getAttribute('href'));
+    expect(supplierAllocationService.composeEmail).toHaveBeenCalledWith('r1');
+    expect(href).toContain('mailto:asha@example.com?');
+    expect(href).toContain('Rice · 3 kg');
+    expect(href).toContain('Customer order: ORDER-1');
+    fireEvent.click(modal.getByRole('button', { name: /close/i }));
+    fireEvent.click(tabs.getByRole('link', { name: 'Payments' }));
+    expect(await screen.findByText('Receiving in progress', { exact: false })).toBeInTheDocument();
+    expect(within(screen.getByRole('article')).getByText(/Verified value/)).toHaveTextContent('₹30.00');
+    expect(superAdminService.getTransactions).toHaveBeenLastCalledWith(expect.objectContaining({ supplier: 'abc' }));
+    fireEvent.click(tabs.getByRole('link', { name: 'Overview' }));
+    expect(screen.getByRole('heading', { name: 'Sunrise Staples' })).toBeInTheDocument();
     expect(superAdminService.getSupplier).toHaveBeenCalledWith('abc');
   });
 

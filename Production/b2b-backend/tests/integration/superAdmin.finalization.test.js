@@ -5,8 +5,14 @@ import Product from '../../src/modules/product/product.model.js';
 import Category from '../../src/modules/category/category.model.js';
 import Order from '../../src/modules/order/order.model.js';
 import Payment from '../../src/modules/payment/payment.model.js';
+import Refund from '../../src/modules/payment/refund.model.js';
 import Notification from '../../src/modules/notification/notification.model.js';
 import Warehouse from '../../src/modules/warehouse/warehouse.model.js';
+import User from '../../src/modules/user/user.model.js';
+import Wishlist from '../../src/modules/wishlist/wishlist.model.js';
+import Supplier from '../../src/modules/supplier/supplier.model.js';
+import SupplierCategory from '../../src/modules/supplier/supplierCategory.model.js';
+import SupplierProduct from '../../src/modules/supplier/supplierProduct.model.js';
 import { clearDatabase } from '../helpers/testUtils.js';
 import { seedActiveUser, seedRefreshToken } from '../helpers/integrationFixtures.js';
 import { withAuth } from '../helpers/httpTestHelpers.js';
@@ -18,6 +24,136 @@ const requestDeletion = (actor, entityType, entityId) => withAuth(request.post(a
   .send({ entityType, entityId, reason: 'Duplicate catalog entry' });
 const decide = (actor, id, action) => withAuth(request.patch(`${api}/delete-requests/${id}/${action}`), actor);
 beforeEach(clearDatabase);
+
+it('lists ten scoped accounts, validates custom staff roles and preserves deleted account records', async () => {
+  const [admin, reviewer] = await Promise.all([seedActiveUser({ role: 'ADMIN' }), seedActiveUser({ role: 'SUPER_ADMIN' })]);
+  const staff = '/super-admin/internal-staff';
+  const payload = { name: 'Staff member', email: 'staff@example.com', mobile: '9000000010', internalRole: 'OTHER' };
+  const write = (actor, url, body) => withAuth(request.post(api + url), actor).send(body);
+  await write(admin, staff, payload).expect(403);
+  await write(reviewer, staff, payload).expect(400);
+  const created = await write(reviewer, staff, { ...payload, customInternalRole: ' Cold chain coordinator ' }).expect(201);
+  const id = created.body.data._id;
+  const result = await read(staff + '?search=cold+chain', reviewer).expect(200);
+  expect(result.body.data.users[0]).toMatchObject({ _id: id, customInternalRole: 'Cold chain coordinator' });
+  await withAuth(request.patch(api + staff + '/' + id), reviewer).send({ status: 'INACTIVE' }).expect(200);
+  await withAuth(request.delete(api + '/users/' + id), admin).expect(403);
+  await withAuth(request.delete(api + '/users/' + id), reviewer).expect(200);
+  expect(await User.collection.findOne({ _id: new mongoose.Types.ObjectId(id) })).toMatchObject({ isDeleted: true, status: 'INACTIVE' });
+  expect((await read(staff, reviewer).expect(200)).body.data.pagination.total).toBe(0);
+
+  await User.insertMany(Array.from({ length: 11 }, (_, index) => ({
+    name: 'Example Vendor ' + index, businessName: 'Listing fixture ' + index, role: 'VENDOR', status: 'ACTIVE',
+    email: `vendor-paged-${index}@example.com`, mobile: String(9000120000 + index), password: 'fixture-only',
+  })));
+  const first = (await read('/admin/users?role=VENDOR&page=1', admin).expect(200)).body.data;
+  const second = (await read('/admin/users?role=VENDOR&page=2', admin).expect(200)).body.data;
+  expect(first.users).toHaveLength(10);
+  expect(first.pagination).toMatchObject({ totalItems: 11, totalPages: 2, hasNextPage: true });
+  expect(second.users).toHaveLength(1);
+  expect(first.users.map(row => row._id)).not.toContain(second.users[0]._id);
+  await withAuth(request.patch(`${api}/admin/users/${second.users[0]._id}/vendor-contact`), admin)
+    .send({ businessName: 'Renamed business' }).expect(403);
+  await withAuth(request.patch(`${api}/admin/users/${second.users[0]._id}/vendor-contact`), reviewer)
+    .send({ businessName: 'Renamed business' }).expect(200);
+  const searched = (await read('/admin/users?role=VENDOR&page=1&search=Renamed', reviewer).expect(200)).body.data;
+  expect(searched.users).toHaveLength(1);
+});
+
+it('returns bounded wishlist pages and keeps membership scoped to the signed-in buyer', async () => {
+  const first = await seedActiveUser({ role: 'VENDOR' });
+  const second = await seedActiveUser({ role: 'VENDOR' });
+  const items = Array.from({ length: 11 }, () => ({ productId: new mongoose.Types.ObjectId() }));
+  await Wishlist.create({ userId: first.user._id, items });
+  const initial = (await read('/wishlist?page=1', first).expect(200)).body.data;
+  expect(initial.pagination).toMatchObject({ totalPages: 2, totalItems: 11 });
+  expect(initial.items).toHaveLength(10);
+  const secondPage = (await read('/wishlist?page=2', first).expect(200)).body.data;
+  expect(secondPage.items.map(item => item.productId)).toEqual([String(items[10].productId)]);
+  expect((await read('/wishlist?page=1', second).expect(200)).body.data.items).toEqual([]);
+  expect((await read('/wishlist?idsOnly=true', first).expect(200)).body.data.items).toHaveLength(11);
+});
+
+it('archives an active supplier, retains catalogue references and revokes linked access', async () => {
+  const reviewer = await seedActiveUser({ role: 'SUPER_ADMIN' });
+  const login = await seedActiveUser({ role: 'SUPPLIER' });
+  const admin = await seedActiveUser({ role: 'ADMIN' });
+  const supplier = await Supplier.create({ supplierName: 'Shop Supplies', companyName: 'Shop Supplies Ltd',
+    phone: '9000210001', email: 'shop-supplies@example.com', status: 'ACTIVE', userId: login.user._id });
+  const endpoint = `${api}/super-admin/suppliers/${supplier._id}`;
+  const changeStatus = status => withAuth(request.patch(endpoint + '/status'), reviewer).send({ status }).expect(200);
+  await changeStatus('INACTIVE');
+  expect(await User.findById(login.user._id)).toMatchObject({ status: 'INACTIVE', activeSessionId: null });
+  await changeStatus('ACTIVE');
+  expect(await User.findById(login.user._id)).toMatchObject({ status: 'ACTIVE', activeSessionId: null });
+  const category = await Category.create({ name: 'Supplier dependency' });
+  const reference = await SupplierCategory.create({ supplierId: supplier._id, categoryId: category._id });
+  const product = await Product.create({ name: 'Historical supplier item', price: 26, categoryId: category._id });
+  const mapping = await SupplierProduct.create({ supplierId: supplier._id, productId: product._id, minimumOrderQuantity: 1, currentSupplierPrice: 20 });
+  const comparison = `/super-admin/products/${product._id}/supplier-comparison`;
+  expect((await read(comparison, reviewer).expect(200)).body.data.suppliers).toHaveLength(1);
+
+  const credentials = { identifier: login.user.email, password: login.password };
+  const signedIn = await request.post(api + '/auth/login').send(credentials).expect(200);
+  const accessToken = signedIn.body.data.accessToken;
+  expect(accessToken).toBeTruthy();
+  await read('/users/me', { accessToken }).expect(200);
+  await withAuth(request.delete(endpoint), admin).expect(403);
+  const previousCsrfSetting = process.env.ENFORCE_CSRF_IN_TESTS;
+  process.env.ENFORCE_CSRF_IN_TESTS = 'true';
+  try {
+    await request.delete(endpoint).set('Authorization', `Bearer ${reviewer.accessToken}`).expect(403);
+  } finally {
+    if (previousCsrfSetting === undefined) delete process.env.ENFORCE_CSRF_IN_TESTS;
+    else process.env.ENFORCE_CSRF_IN_TESTS = previousCsrfSetting;
+  }
+  const archived = await withAuth(request.delete(endpoint), reviewer).expect(200);
+  expect(archived.body.data).toMatchObject({ outcome: 'archived', retainedHistory: true });
+  expect(await User.collection.findOne({ _id: login.user._id })).toMatchObject({ isDeleted: true, status: 'INACTIVE', activeSessionId: null });
+  await read('/users/me', { accessToken }).expect(401);
+  await request.post(api + '/auth/login').send(credentials).expect(401);
+  const suppliers = '/super-admin/suppliers';
+  expect((await read(suppliers, reviewer).expect(200)).body.data).toMatchObject({ total: 0, pages: 1, suppliers: [] });
+  await read(suppliers + '?status=ARCHIVED', admin).expect(403);
+  const history = (await read(suppliers + '?status=ARCHIVED', reviewer).expect(200)).body.data;
+  expect(history).toMatchObject({ total: 1, suppliers: [{ _id: String(supplier._id), status: 'INACTIVE', archivedAt: expect.any(String) }] });
+  expect((await read(suppliers + '/' + supplier._id, reviewer).expect(200)).body.data.catalogSummary).toMatchObject({ categoryCount: 1, productCount: 1 });
+  expect((await read(comparison, reviewer).expect(200)).body.data.suppliers).toEqual([]);
+  expect(await SupplierCategory.exists({ _id: reference._id, supplierId: supplier._id })).toBeTruthy();
+  expect((await SupplierProduct.findById(mapping._id).populate('supplierId')).supplierId).toMatchObject({ supplierName: 'Shop Supplies', status: 'INACTIVE' });
+  await withAuth(request.patch(endpoint + '/status'), reviewer).send({ status: 'ACTIVE' }).expect(409);
+  await withAuth(request.delete(endpoint), reviewer).expect(200);
+});
+
+it('removes an unused pending supplier from the active listing and reports that no history was linked', async () => {
+  const reviewer = await seedActiveUser({ role: 'SUPER_ADMIN' });
+  const supplier = await Supplier.create({ supplierName: 'Unused Supplier', companyName: 'Unused Supplier Ltd', phone: '9000220001' });
+  const endpoint = '/super-admin/suppliers';
+  const removed = await withAuth(request.delete(`${api}${endpoint}/${supplier._id}`), reviewer).expect(200);
+  expect(removed.body.data).toMatchObject({ outcome: 'archived', retainedHistory: false });
+  expect((await read(endpoint, reviewer).expect(200)).body.data.total).toBe(0);
+});
+
+it.each([
+  ['ADMIN', '/super-admin/admins', '/super-admin/admins', 'admins'],
+  ['DELIVERY_PARTNER', '/super-admin/delivery-agents', '/super-admin/delivery-agents', 'deliveryPartners'],
+  ['VENDOR', '/users', '/admin/users?role=VENDOR&page=1', 'vendors'],
+])('removes only the targeted %s, preserves the record and updates dashboard totals', async (role, endpoint, listing, metric) => {
+  const reviewer = await seedActiveUser({ role: 'SUPER_ADMIN', email: 'reviewer@example.com' });
+  const forbidden = await seedActiveUser({ role: 'ADMIN', email: 'regular-admin@example.com' });
+  const target = await seedActiveUser({ role, email: 'target@example.com' });
+  const other = await seedActiveUser({ role, email: 'other@example.com' });
+  const before = (await read('/super-admin/stats', reviewer).expect(200)).body.data[metric];
+  const url = `${api}${endpoint}/${target.user._id}`;
+  await withAuth(request.delete(url), forbidden).expect(403);
+  await withAuth(request.delete(url), reviewer).expect(200);
+  expect(await User.collection.findOne({ _id: target.user._id })).toMatchObject({ isDeleted: true, status: 'INACTIVE', activeSessionId: null });
+  await read('/users/me', target).expect(401);
+  const { users } = (await read(listing, reviewer).expect(200)).body.data;
+  expect(users.map(row => row._id)).toContain(String(other.user._id));
+  expect(users.map(row => row._id)).not.toContain(String(target.user._id));
+  expect((await read('/super-admin/stats', reviewer).expect(200)).body.data[metric]).toBe(before - 1);
+});
 
 it('blocks direct Admin deletion and allows a single approval without deleting the product record', async () => {
   const [admin, reviewer, vendor] = await Promise.all([
@@ -101,6 +237,12 @@ it('validates and protects uploads, edits, replacements, archives and notificati
   expect(count.body.data.unreadCount).toBe(3);
 });
 
+it('returns an empty supplier transaction summary from an empty database', async () => {
+  const reviewer = await seedActiveUser({ role: 'SUPER_ADMIN' });
+  const result = await read('/super-admin/transactions?type=supplier&page=1&limit=20', reviewer).expect(200);
+  expect(result.body.data).toMatchObject({ transactions: [], authoritativeSourceAvailable: true, summary: { totalAmount: 0 } });
+});
+
 it('paginates all-time payments, counts only dated COD collections and preserves the existing date default', async () => {
   const [reviewer, buyer] = await Promise.all([seedActiveUser({ role: 'SUPER_ADMIN' }), seedActiveUser({ role: 'VENDOR' })]);
   const day = new Date('2025-02-01T04:30:00.000Z');
@@ -113,16 +255,27 @@ it('paginates all-time payments, counts only dated COD collections and preserves
   await Payment.create({ orderId: online._id, userId: buyer.user._id, status: 'SUCCESS', paymentMethod: 'ONLINE', amount: 100, createdAt: day });
   await Payment.create({ orderId: cod._id, userId: buyer.user._id, status: 'SUCCESS', paymentMethod: 'COD', amount: 100, createdAt: day });
   await Payment.create({ orderId: online._id, userId: buyer.user._id, status: 'FAILED', paymentMethod: 'ONLINE', amount: 50, createdAt: day });
+  await Refund.create({ orderId: cod._id, userId: buyer.user._id, amount: 25, refundType: 'PARTIAL',
+    refundMethod: 'MANUAL', status: 'SUCCESS', initiatedBy: reviewer.user._id, createdAt: day, updatedAt: day });
   const base = '/super-admin/transactions';
   expect((await read(base, reviewer).expect(200)).body.data.pagination.total).toBe(0);
   const view = (await read(base + '?scope=all&includeCodCollections=true&combineCodCollections=true&limit=2', reviewer).expect(200)).body.data;
   expect(view.pagination).toMatchObject({ total: 3, pages: 2 });
   expect(view.summary.totalCollections).toBe(200);
+  expect(view.summary).toMatchObject({ successfulCount: 2, pendingCount: 0, failedCount: 1, refundedAmount: 25 });
+  const reference = view.transactions.find((row) => row.order._id === String(online._id))?.order.orderNumber;
+  expect(reference).toMatch(/^DD-O/);
+  const matches = (await read(base + '?scope=all&customer=' + reference, reviewer).expect(200)).body.data;
+  expect(matches.transactions.map((row) => row.order._id)).toEqual([String(online._id), String(online._id)]);
   const cash = (await read(base + '?scope=all&method=COD&includeCodCollections=true', reviewer).expect(200)).body.data;
   expect(cash.transactions.map((row) => row._id)).toEqual([String(cod._id)]);
+  const refunded = (await read(base + '?scope=all&status=REFUNDED&includeCodCollections=true&combineCodCollections=true', reviewer).expect(200)).body.data;
+  expect(refunded.transactions).toEqual([expect.objectContaining({ _id: String(cod._id), displayStatus: 'PARTIALLY_REFUNDED' })]);
   const report = (await read('/super-admin/report-analysis?startDate=2025-02-01&endDate=2025-02-01', reviewer).expect(200)).body.data;
   expect(report.facts).toMatchObject({ collections: 200, failed: 50, activeVendors: 1, repeatVendors: 1,
     returnCohort: { delivered: 2, withReturn: 0 }, outstandingSupplierUnits: 0, partnerPerformance: [] });
+  expect(report.sales).toMatchObject({ orders: 3, grossRevenue: 300 });
+  expect(report.collectionTrend).toEqual([{ date: '2025-02-01', collected: 200, refunded: 25, net: 175 }]);
 });
 
 it('validates and protects scoped configuration writes', async () => {

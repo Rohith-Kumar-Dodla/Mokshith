@@ -20,7 +20,7 @@ export const getShipments = asyncHandler(async (req, res) => {
 });
 
 export const getMyAssignments = asyncHandler(async (req, res) => {
-  const shipments = await service.getMyAssignments(req.user._id);
+  const shipments = await service.getMyAssignments(req.user._id, req.query);
   successResponse(res, shipments || []);
 });
 

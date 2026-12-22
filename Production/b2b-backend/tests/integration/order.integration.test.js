@@ -862,7 +862,7 @@ describe('Order Module - Integration Tests', () => {
       const response = await request
         .patch(`/api/v1/orders/${testOrder._id}/status`)
         .set('Authorization', `Bearer ${adminToken}`)
-        .send({ status: ORDER_STATUS.DELIVERED }) // Cannot jump from CONFIRMED to DELIVERED
+        .send({ status: ORDER_STATUS.READY_TO_DISPATCH })
         .expect(400);
 
       expect(response.body.success).toBe(false);
@@ -884,33 +884,19 @@ describe('Order Module - Integration Tests', () => {
         .send({ status: ORDER_STATUS.PACKED })
         .expect(200);
 
-      // PACKED -> READY_TO_DISPATCH -> SHIPPED -> OUT_FOR_DELIVERY -> DELIVERED
-      await request
+      const response = await request
         .patch(`/api/v1/orders/${testOrder._id}/status`)
         .set('Authorization', `Bearer ${adminToken}`)
         .send({ status: ORDER_STATUS.READY_TO_DISPATCH })
         .expect(200);
 
+      expect(response.body.data.status).toBe(ORDER_STATUS.READY_TO_DISPATCH);
+      // Delivery milestones come from the assigned delivery workflow.
       await request
         .patch(`/api/v1/orders/${testOrder._id}/status`)
         .set('Authorization', `Bearer ${adminToken}`)
         .send({ status: ORDER_STATUS.SHIPPED })
-        .expect(200);
-
-      await request
-        .patch(`/api/v1/orders/${testOrder._id}/status`)
-        .set('Authorization', `Bearer ${adminToken}`)
-        .send({ status: ORDER_STATUS.OUT_FOR_DELIVERY })
-        .expect(200);
-
-      // OUT_FOR_DELIVERY -> DELIVERED
-      const response = await request
-        .patch(`/api/v1/orders/${testOrder._id}/status`)
-        .set('Authorization', `Bearer ${adminToken}`)
-        .send({ status: ORDER_STATUS.DELIVERED })
-        .expect(200);
-
-      expect(response.body.data.status).toBe(ORDER_STATUS.DELIVERED);
+        .expect(403);
     });
   });
 

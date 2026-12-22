@@ -1,4 +1,5 @@
 import Inventory from './inventory.model.js';
+import mongoose from 'mongoose';
 
 /** Soft cap so admin list/API cannot serialize unbounded historical inventory rows. */
 export const DEFAULT_INVENTORY_LIST_LIMIT = 500;
@@ -41,6 +42,29 @@ export const findAll = ({ limit = DEFAULT_INVENTORY_LIST_LIMIT, skip = 0 } = {})
     .maxTimeMS(LIST_QUERY_MAX_TIME_MS)
     .lean();
 };
+
+export async function findPage({ limit, skip, search, status }) {
+  const product = { isActive: true };
+  if (search) {
+    const pattern = new RegExp(search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+    product.$or = [{ name: pattern }, { sku: pattern }];
+    if (mongoose.isValidObjectId(search)) product.$or.push({ _id: new mongoose.Types.ObjectId(search) });
+  }
+  const levels = { healthy: { $gt: LOW_STOCK_THRESHOLD }, low_stock: { $gt: 0, $lte: LOW_STOCK_THRESHOLD }, out_of_stock: { $lte: 0 } };
+  const stock = Object.hasOwn(levels, status) ? levels[status] : null;
+  const [result] = await Inventory.aggregate([
+    ...(stock ? [{ $match: { stock } }] : []),
+    { $lookup: { from: 'products', localField: 'productId', foreignField: '_id', as: 'productId',
+      pipeline: [{ $match: product }, { $project: { name: 1, sku: 1, isActive: 1 } }] } },
+    { $unwind: '$productId' },
+    { $facet: {
+      items: [{ $sort: { updatedAt: -1, _id: -1 } }, { $skip: skip }, { $limit: limit }, { $project: { checkoutHolds: 0, __v: 0 } }],
+      count: [{ $count: 'total' }],
+    } },
+  ]).option({ maxTimeMS: LIST_QUERY_MAX_TIME_MS });
+  const items = await Inventory.populate(result?.items || [], { path: 'warehouseId', select: 'name location' });
+  return { items, total: result?.count[0]?.total || 0 };
+}
 
 export const findByProduct = (productId) =>
   Inventory.find({ productId });

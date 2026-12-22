@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { getUserFacingErrorMessage } from '../../utils/apiResponse';
 import { useSearchParams } from 'react-router-dom';
 import { FiEye, FiCheck, FiX, FiMapPin, FiPhone, FiMail, FiCalendar, FiUsers, FiClock } from 'react-icons/fi';
@@ -10,7 +10,8 @@ import SearchBar from '../../components/admin/SearchBar';
 import FilterDropdown from '../../components/admin/FilterDropdown';
 import Modal from '../../components/admin/Modal';
 import adminService from '../../services/adminService';
-import { mapVendorUser } from '../../utils/vendorMapper';
+import { mapBackendStatus, mapVendorUser } from '../../utils/vendorMapper';
+import { Paginator } from '../../components/superadmin/OperationsView';
 
 const KPI_STATUS = {
   total: 'all',
@@ -42,29 +43,43 @@ const Vendors = () => {
   );
   const [isViewModalOpen, setIsViewModalOpen] = useState(false);
   const [selectedVendor, setSelectedVendor] = useState(null);
+  const [page, setPage] = useState(1);
+  const [pagination, setPagination] = useState(null);
+  const [counts, setCounts] = useState(null);
 
-  const loadVendors = useCallback(async () => {
+  const loadVendors = useCallback(async (signal) => {
     setLoading(true);
     setError('');
     try {
-      const response = await adminService.getUsers({ role: 'VENDOR' });
+      const status = activeKpi === 'suspended' ? 'restricted' : selectedStatus === 'all' ? undefined : mapBackendStatus(selectedStatus);
+      const response = await adminService.getUsers({ role: 'VENDOR', page, limit: 10, status,
+        search: searchTerm.trim() || undefined, summary: true }, signal);
+      if (signal?.aborted) return;
       const payload = response.data ?? response;
+      const lastPage = Math.max(1, payload?.pagination?.totalPages || 1);
+      if (page > lastPage) return setPage(lastPage);
       const users = Array.isArray(payload) ? payload : payload?.users || [];
+      setPagination(payload?.pagination);
+      setCounts(payload?.summary);
       setVendors(users.map(mapVendorUser));
     } catch (err) {
+      if (signal?.aborted) return;
       setError(getUserFacingErrorMessage(err, 'Failed to load vendors'));
       setVendors([]);
     } finally {
-      setLoading(false);
+      if (!signal?.aborted) setLoading(false);
     }
-  }, []);
+  }, [activeKpi, page, searchTerm, selectedStatus]);
 
   useEffect(() => {
-    loadVendors();
-  }, [loadVendors]);
+    const controller = new AbortController();
+    const timer = setTimeout(() => loadVendors(controller.signal), searchTerm.trim() ? 180 : 0);
+    return () => { clearTimeout(timer); controller.abort(); };
+  }, [loadVendors, searchTerm]);
 
   useEffect(() => {
     const next = searchParams.get('status');
+    setPage(1);
     if (!next || next === 'all') {
       setSelectedStatus('all');
       setActiveKpi('total');
@@ -94,7 +109,7 @@ const Vendors = () => {
     { value: 'suspended', label: 'Suspended' },
   ];
 
-  const filteredVendors = useMemo(() => vendors.filter((vendor) => {
+  const filteredVendors = pagination ? vendors : vendors.filter((vendor) => {
     const matchesSearch = vendor.shopName.toLowerCase().includes(searchTerm.toLowerCase()) ||
       vendor.ownerName.toLowerCase().includes(searchTerm.toLowerCase()) ||
       String(vendor.id).toLowerCase().includes(searchTerm.toLowerCase());
@@ -107,9 +122,10 @@ const Vendors = () => {
     }
 
     return matchesSearch && matchesStatus;
-  }), [vendors, searchTerm, selectedStatus, activeKpi]);
+  });
 
   const applyKpi = (kpiKey) => {
+    setPage(1);
     setActiveKpi(kpiKey);
     const status = KPI_STATUS[kpiKey] || 'all';
     setSelectedStatus(status);
@@ -120,6 +136,7 @@ const Vendors = () => {
   };
 
   const handleStatusFilter = (value) => {
+    setPage(1);
     setSelectedStatus(value);
     if (value === 'all') setActiveKpi('total');
     else if (value === 'approved') setActiveKpi('active');
@@ -133,10 +150,10 @@ const Vendors = () => {
   };
 
   const summaryCards = [
-    { key: 'total', title: 'Total Vendors', value: String(vendors.length), icon: FiUsers, color: 'blue' },
-    { key: 'active', title: 'Active Vendors', value: String(vendors.filter((v) => v.status === 'approved').length), icon: FiCheck, color: 'green' },
-    { key: 'pending', title: 'Pending Approval', value: String(vendors.filter((v) => v.status === 'pending').length), icon: FiClock, color: 'orange' },
-    { key: 'suspended', title: 'Suspended Vendors', value: String(vendors.filter((v) => v.status === 'suspended' || v.status === 'rejected').length), icon: FiX, color: 'red' },
+    { key: 'total', title: 'Total Vendors', value: String(counts ? Object.values(counts).reduce((sum, value) => sum + value, 0) : vendors.length), icon: FiUsers, color: 'blue' },
+    { key: 'active', title: 'Active Vendors', value: String(counts ? counts.ACTIVE || 0 : vendors.filter((v) => v.status === 'approved').length), icon: FiCheck, color: 'green' },
+    { key: 'pending', title: 'Pending Approval', value: String(counts ? counts.PENDING || 0 : vendors.filter((v) => v.status === 'pending').length), icon: FiClock, color: 'orange' },
+    { key: 'suspended', title: 'Suspended Vendors', value: String(counts ? (counts.SUSPENDED || 0) + (counts.REJECTED || 0) : vendors.filter((v) => v.status === 'suspended' || v.status === 'rejected').length), icon: FiX, color: 'red' },
   ];
 
   const handleViewVendor = (vendor) => {
@@ -213,8 +230,8 @@ const Vendors = () => {
             <SearchBar
               placeholder="Search vendors by shop name, owner, or ID..."
               value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
-              onClear={() => setSearchTerm('')}
+              onChange={(e) => { setPage(1); setSearchTerm(e.target.value); }}
+              onClear={() => { setPage(1); setSearchTerm(''); }}
             />
           </div>
           <FilterDropdown
@@ -312,6 +329,7 @@ const Vendors = () => {
             <p className="text-sm sm:text-base text-gray-500">No vendors found</p>
           </div>
         )}
+        <Paginator page={page} pages={Math.max(1, pagination?.totalPages || 1)} total={pagination?.totalItems} loading={loading} onPage={setPage} />
       </Card>
 
       <Modal

@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useSearchParams } from 'react-router-dom';
-import { FiTruck, FiUser, FiMapPin, FiClock, FiCheck, FiRefreshCw } from 'react-icons/fi';
+import { FiTruck, FiUser, FiMapPin, FiClock, FiCheck } from 'react-icons/fi';
 import { Paginator, Summary } from '../../components/superadmin/OperationsView';
 import useOrderStatusSync from '../../hooks/useOrderStatusSync';
 import { useRealtimeRefresh } from '../../hooks/useOrderStatusSync';
@@ -17,6 +17,7 @@ import { mapAdminDeliveryQueue } from '../../utils/adminDeliveryMapper';
 
 const locationEvents = ['locationUpdate'];
 const dateFormat = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' });
+const pageSize = 10;
 
 const DeliveryAssignment = () => {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -121,9 +122,9 @@ const DeliveryAssignment = () => {
     );
   });
 
-  const pages = Math.max(1, Math.ceil(currentItems.length / 12));
+  const pages = Math.max(1, Math.ceil(currentItems.length / pageSize));
   const visiblePage = Math.min(page, pages);
-  const visibleOrders = currentItems.slice((visiblePage - 1) * 12, visiblePage * 12);
+  const visibleOrders = currentItems.slice((visiblePage - 1) * pageSize, visiblePage * pageSize);
   const visibleAreas = [...new Set((tabItems[activeTab] || []).map((entry) => entry.area).filter(Boolean))].sort();
   const assignablePartners = availablePartners.filter((partner) => (partner.name + ' ' + partner.area).toLowerCase().includes(partnerSearch.toLowerCase()));
 
@@ -229,17 +230,6 @@ const DeliveryAssignment = () => {
       <PageHeader
         title="Delivery Assignment"
         subtitle="Delivery partners, warehouse readiness, and fulfillment progress"
-        actions={
-          <button
-            type="button"
-            onClick={() => refreshAll({ silent: !isInitialLoad })}
-            disabled={loading}
-            className="sa-action"
-          >
-            <FiRefreshCw size={16} />
-            Refresh
-          </button>
-        }
       />
 
       {error && (
@@ -447,7 +437,7 @@ const DeliveryAssignment = () => {
             </p>
           </div>
         )}
-        <Paginator page={visiblePage} pages={pages} loading={loading} onPage={setPage} />
+        <Paginator page={visiblePage} pages={pages} total={currentItems.length} loading={loading} onPage={setPage} />
       </Card>
       )}
 
@@ -527,6 +517,7 @@ const DeliveryAssignment = () => {
                         <div>
                           <p className="text-xs sm:text-sm font-medium text-gray-900">{partner.name}</p>
                           <p className="text-xs text-gray-600">{partner.vehicle}</p>
+                          {partner.phone && <p className="text-xs text-gray-600">{partner.phone}</p>}
                         </div>
                       </div>
                     </div>

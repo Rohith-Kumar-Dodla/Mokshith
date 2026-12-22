@@ -46,6 +46,7 @@ const validatePasswordRelaxed = (password) => {
   if (typeof password !== 'string') {
     throw new AppError('Password must be a string', 400);
   }
+  if (Buffer.byteLength(password, 'utf8') > 72) throw new AppError('Password must be 72 bytes or fewer', 400);
 
   if (password.length < AUTH_TESTING_PASSWORD_MIN_LENGTH) {
     throw new AppError(
@@ -69,6 +70,7 @@ const validatePasswordStrict = (password, userData = {}) => {
   if (typeof password !== 'string') {
     throw new AppError('Password must be a string', 400);
   }
+  if (Buffer.byteLength(password, 'utf8') > 72) throw new AppError('Password must be 72 bytes or fewer', 400);
 
   if (password.length < PASSWORD_CONFIG.minLength) {
     throw new AppError(

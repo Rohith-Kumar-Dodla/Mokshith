@@ -22,7 +22,7 @@ export default function CompanyDocuments() {
   const [busy, setBusy] = useState(false);
   const action = useRef(false);
   const load = useCallback(async () => {
-    const result = await superAdminService.getCompanyDocuments({ search: search.trim() || undefined, page, limit: 20 });
+    const result = await superAdminService.getCompanyDocuments({ search: search.trim() || undefined, page, limit: 10 });
     return result?.data ?? result;
   }, [search, page]);
   const resource = useOperationsResource(load, 'Unable to load company documents.');
@@ -114,7 +114,7 @@ export default function CompanyDocuments() {
     <OperationsTable label="Company documents" rows={resource.data?.documents} columns={columns} resource={resource} empty="No company documents match your search."
       toolbar={<div className="sa-ops-toolbar"><label className="sa-query">Search documents<input placeholder="Document name or description"
         value={searchInput} onChange={(event) => { setPage(1); setSearchInput(event.target.value); }} /></label></div>}
-      pagination={<Paginator page={page} pages={resource.data?.pagination?.pages} loading={resource.loading} onPage={setPage} />} />
+      pagination={<Paginator page={page} pages={resource.data?.pagination?.pages} total={resource.data?.pagination?.total} loading={resource.loading} onPage={setPage} />} />
     <Modal variant="management" title={editor?.create ? 'Add Document' : 'Edit Document'} isOpen={Boolean(editor)} onClose={() => { if (!busy) setEditor(null); }}>
       {editor && <form className="sa-form" onSubmit={submit}>
         {error && <p role="alert" className="sa-error">{error}</p>}

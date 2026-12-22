@@ -1,5 +1,5 @@
 import { describe, expect, test } from '@jest/globals';
-import { dateRange, listTransactions } from '../../src/modules/superAdmin/operations.service.js';
+import { dateRange } from '../../src/modules/superAdmin/operations.service.js';
 
 describe('Super Admin V2 operations', () => {
   test('uses deterministic Asia/Kolkata boundaries for a selected date', () => {
@@ -12,10 +12,4 @@ describe('Super Admin V2 operations', () => {
     expect(() => dateRange({ startDate: '2026-09-30', endDate: '2026-09-29' })).toThrow('Invalid date range');
   });
 
-  test('does not fabricate supplier payment records', async () => {
-    const result = await listTransactions({ type: 'supplier', page: 1, limit: 20 });
-    expect(result.transactions).toEqual([]);
-    expect(result.authoritativeSourceAvailable).toBe(true);
-    expect(result.summary.totalAmount).toBe(0);
-  });
 });

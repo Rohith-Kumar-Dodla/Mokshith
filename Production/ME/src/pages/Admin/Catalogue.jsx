@@ -9,6 +9,7 @@ import catalog from '../../services/procurementCatalogService';
 import CommercialEditor from './CommercialEditor';
 import SupplierQuotes from './SupplierQuotes';
 import DeleteRequestDialog from '../../components/admin/DeleteRequestDialog';
+import { resolveUploadUrl } from '../../utils/bankTransferUtils';
 import '../../layouts/superAdmin.css';
 
 const statusOptions = [['draft', 'Procurement drafts'], ['unpriced', 'Awaiting pricing'], ['published', 'Published and active'], ['inactive', 'Inactive']];
@@ -21,6 +22,8 @@ export default function Catalogue({ inventory = false }) {
   const [page, setPage] = useState(1);
   const [categoryId, setCategory] = useState('');
   const [selected, setSelected] = useState('');
+  const [picking, setPicking] = useState(false);
+  const [viewingQuotes, setViewingQuotes] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [supplier, setSupplier] = useState(null);
   const [sort, setSort] = useState('name');
@@ -29,11 +32,17 @@ export default function Catalogue({ inventory = false }) {
   const search = useDebouncedValue(searchText, 250);
   const status = params.get('status') || '';
   const stock = params.get('stock') || '';
-  const load = useCallback((signal) => catalog.staffProducts({ search, categoryId: categoryId || undefined, status: status || undefined, stock: stock || undefined, supplierId: supplier?._id, sort, page, limit: 20 }, signal),
+  const load = useCallback((signal) => catalog.staffProducts({ search, categoryId: categoryId || undefined, status: status || undefined, stock: stock || undefined, supplierId: supplier?._id, sort, page, limit: 10 }, signal),
     [search, categoryId, status, stock, supplier?._id, sort, page]);
   const loadDetail = useCallback((signal) => catalog.staffProduct(selected, signal), [selected]);
   const list = useOperationsResource(load, 'Unable to load the catalogue.');
   const details = useOperationsResource(loadDetail, 'Unable to load product details.', Boolean(selected));
+
+  function openProduct(id, quotes = false) {
+    setNotice('');
+    setViewingQuotes(quotes);
+    setSelected(id);
+  }
 
   function filter(key, value) {
     setPage(1);
@@ -48,16 +57,17 @@ export default function Catalogue({ inventory = false }) {
   const columns = [
     { key: 'name', label: 'Product', render: (_, row) => <span className="flex items-center gap-2">
       <span className="dd-product-image"><FiBox aria-hidden="true" />{(row.imageUrl || row.image) &&
-        <img src={row.imageUrl || row.image} alt="" onError={(event) => { event.currentTarget.hidden = true; }} />}</span>
-      <span>{row.name}<small className="block text-slate-600">{[row.sku, row.unit, row.packSize].filter(Boolean).join(' · ')}</small></span>
+        <img src={resolveUploadUrl(row.imageUrl || row.image)} alt="" onError={(event) => { event.currentTarget.hidden = true; }} />}</span>
+      <span>{row.name}</span>
     </span> },
     { key: 'category', label: 'Category', render: (value) => value?.name || 'Unavailable' },
     ...(!inventory ? [
       { key: 'price', label: 'Selling price', render: (value) => value > 0 ? inr(value) : 'Awaiting price' },
       { key: 'gst', label: 'GST', render: (value) => value == null ? 'Unavailable' : value + '%' },
       { key: 'moq', label: 'MOQ', render: (_, row) => row.minOrderQty || row.moq || 1 },
-      { key: 'catalogScope', label: 'Publication', render: (value, row) => value === 'SUPPLIER_ONLY'
-        ? 'Draft' : row.isActive === false || row.category?.isActive === false ? 'Inactive' : 'Published' },
+      { key: 'isActive', label: 'Product status', render: (value) => <OpsStatus value={value === false ? 'inactive' : 'active'} /> },
+      { key: 'catalogScope', label: 'Publication', render: (value, row) => value === 'SUPPLIER_ONLY' ? 'Unpublished'
+        : row.isActive === false || row.category?.isActive === false || row.category?.procurementOnly ? 'Hidden' : 'Published' },
     ] : [
       { key: 'reorderLevel', label: 'Reorder threshold', render: (value) => value ?? 'Not configured' },
       { key: 'stockStatus', label: 'Inventory status', render: (value) => <OpsStatus value={value} label={stockLabel(value)} /> },
@@ -66,9 +76,12 @@ export default function Catalogue({ inventory = false }) {
     { key: 'supplierCount', label: 'Eligible / mapped suppliers', render: (value, row) => row.eligibleSupplierCount + ' / ' + value },
     { key: 'stock', label: 'Checkout stock' },
     { key: '_id', label: 'Actions', render: (id, row) => <div className="sa-row-actions">
-      <button type="button" className="sa-action" onClick={() => { setNotice(''); setSelected(id); }}>
-        {inventory ? 'View inventory' : 'Configure listing'}<span className="sr-only"> for {row.name}</span>
+      <button type="button" className="sa-action" onClick={() => openProduct(id)}>
+        {inventory ? 'View inventory' : row.price > 0 ? 'Edit commercial settings' : 'Configure pricing'}<span className="sr-only"> for {row.name}</span>
       </button>
+      {!inventory && <button type="button" className="sa-action" onClick={() => openProduct(id, true)}>
+        View supplier prices<span className="sr-only"> for {row.name}</span>
+      </button>}
       {!inventory && <button type="button" className="sa-action" aria-label={'Request deletion of ' + row.name} onClick={() => setDeleteTarget({ ...row, id })}>Request deletion</button>}
     </div> },
   ];
@@ -77,7 +90,10 @@ export default function Catalogue({ inventory = false }) {
   return <div className="sa-page">
     <OperationsHeading title={inventory ? 'Inventory' : 'Products'} description={inventory
       ? 'Monitor checkout stock and supplier quotes for the shared catalogue.'
-      : 'Set customer prices and publication for products in the global catalogue.'} refresh={list.refresh} loading={list.loading} actions={!inventory && <button type="button" className="sa-button" onClick={() => filter('status', 'draft')}><FiPlus aria-hidden="true" /> Add Product to Store</button>} />
+      : 'Review master products, compare supplier prices and configure customer listings.'}
+      actions={!inventory && <button type="button" className="sa-button" onClick={() => setPicking(true)}>
+        <FiPlus aria-hidden="true" /> Add Product
+      </button>} />
     {notice && <p role="status">{notice}</p>}
     {deleteTarget && <DeleteRequestDialog target={deleteTarget} entityType="PRODUCT" onClose={() => setDeleteTarget(null)}
       onSent={() => { setDeleteTarget(null); setNotice('Deletion request sent to Super Admin for approval.'); }} />}
@@ -95,7 +111,7 @@ export default function Catalogue({ inventory = false }) {
     ]} />}
     <OperationsTable label={inventory ? 'Inventory' : 'Catalogue products'} rows={list.data?.products} resource={list}
       columns={columns} empty="No catalogue products match these filters."
-      pagination={<Paginator page={page} pages={list.data?.pages} loading={list.loading} onPage={setPage} />}
+      pagination={<Paginator page={page} pages={list.data?.pages} total={list.data?.total} loading={list.loading} onPage={setPage} />}
       toolbar={<div className="sa-ops-toolbar">
         <label className="sa-query">Search products<input maxLength={100} placeholder="Name or SKU" value={searchText}
           onChange={(event) => { setPage(1); setSearchText(event.target.value); }} /></label>
@@ -107,9 +123,13 @@ export default function Catalogue({ inventory = false }) {
           options={[[ 'stock', 'Lowest stock' ], [ 'updated', 'Recently updated' ]]}
           onChange={(value) => { setPage(1); setSort(value || 'name'); }} />}
         {supplier && <button className="sa-action" type="button" onClick={() => { setPage(1); setSupplier(null); }}>Clear supplier {supplier.supplierName}</button>}
-        {!inventory && status === 'draft' && <p className="sa-ops-muted">Select a draft below. New product identities are created in the global catalogue by Super Admin.</p>}
+        {!inventory && status === 'draft' && <p className="sa-ops-muted">Select a draft to configure its customer price and publication.</p>}
       </div>} />
-    {selected && (inventory && details.data ? <Modal variant="management" presentation="drawer" isOpen title={details.data.name} onClose={() => setSelected('')}>
+    {picking && <CommercialEditor adding onClose={() => setPicking(false)}
+      onSaved={() => { setPicking(false); setNotice('Customer listing saved.'); list.refresh(); }} />}
+    {selected && (details.data && viewingQuotes ? <Modal variant="management" isOpen size="lg" title={details.data.name} onClose={() => setSelected('')}>
+      <SupplierQuotes suppliers={details.data.suppliers} productId={selected} />
+    </Modal> : inventory && details.data ? <Modal variant="management" presentation="drawer" isOpen title={details.data.name} onClose={() => setSelected('')}>
       <section className="dd-detail-section">
         <h3>Checkout inventory</h3>
         <dl className="dd-detail-grid">

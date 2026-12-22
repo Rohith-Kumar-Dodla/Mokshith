@@ -4,6 +4,7 @@ import Product from '../product/product.model.js';
 import Category from './category.model.js';
 import SupplierCategory from '../supplier/supplierCategory.model.js';
 import { publishSuperAdminEvent } from '../notification/businessNotification.service.js';
+import { buildPaginationMeta, parsePaginationParams } from '../../utils/pagination.js';
 
 const nameCollation = { locale: 'en', strength: 2 };
 const duplicateError = () => new AppError('Category already exists under this parent', 400);
@@ -36,8 +37,25 @@ export const createCategory = async (data) => {
   }
 };
 
-export const getCategories = async ({ staff = false } = {}) => {
-  return repo.findAllCategories(staff ? {} : { procurementOnly: { $ne: true } });
+export const getCategories = async ({ staff = false, activeOnly = false, query = {} } = {}) => {
+  const filter = staff ? {} : { procurementOnly: { $ne: true } };
+  if (activeOnly) filter.isActive = { $ne: false };
+  if (query.page === undefined && query.limit === undefined) return repo.findAllCategories(filter);
+  const { page, limit, skip } = parsePaginationParams({ ...query, limit: query.limit ?? 10 });
+  const term = String(query.search || '').trim().slice(0, 100);
+  if (term) filter.name = new RegExp(term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+  if (staff && query.status === 'procurement') filter.procurementOnly = true;
+  if (!staff && query.rootsOnly === 'true') filter.parentId = null;
+  if (['active', 'inactive'].includes(query.status)) {
+    filter.procurementOnly = { $ne: true };
+    filter.isActive = query.status === 'active' ? { $ne: false } : false;
+  }
+  const sort = query.sort === 'updated' ? { updatedAt: -1, _id: -1 } : { name: 1, _id: 1 };
+  const [categories, total] = await Promise.all([
+    repo.findAllCategories(filter, { sort, skip, limit }),
+    Category.countDocuments(filter),
+  ]);
+  return { categories, pagination: buildPaginationMeta(page, limit, total) };
 };
 
 export const getCategoryById = async (id) => {

@@ -28,11 +28,13 @@ async function attachProductCounts(categories = []) {
   }));
 }
 
-export const findAllCategories = async (filter = {}) => {
-  const categories = await Category.find(filter)
+export const findAllCategories = async (filter = {}, pagination) => {
+  const query = Category.find(filter)
     .populate('parentId', 'name')
     .select('-__v')
     .lean();
+  if (pagination) query.sort(pagination.sort).skip(pagination.skip).limit(pagination.limit);
+  const categories = await query;
 
   return attachProductCounts(categories);
 };

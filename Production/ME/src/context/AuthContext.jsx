@@ -70,8 +70,7 @@ export const AuthProvider = ({ children }) => {
   }, []);
 
   const restoreSession = useCallback(async () => {
-    const refreshToken = getRefreshToken();
-    if (!refreshToken) {
+    if (!getRefreshToken()) {
       clearSession();
       return;
     }
@@ -79,23 +78,13 @@ export const AuthProvider = ({ children }) => {
     try {
       const currentUser = await fetchCurrentUser();
       applyUserSession(currentUser);
-      await ensureCsrfToken();
-    } catch {
-      try {
-        const refreshResponse = await authService.refreshToken(refreshToken);
-        const { accessToken, refreshToken: newRefreshToken, user: refreshedUser } =
-          refreshResponse.data;
-
-        persistSession({ accessToken, refreshToken: newRefreshToken });
-
-        const currentUser = refreshedUser || (await fetchCurrentUser());
-        applyUserSession(currentUser, { accessToken, refreshToken: newRefreshToken });
-        await ensureCsrfToken(true);
-      } catch {
-        clearSession();
-      }
+      void ensureCsrfToken().catch(() => {});
+    } catch (error) {
+      // The API client owns refresh and retries the profile request once.
+      if ([401, 403].includes(error?.response?.status)) clearSession();
+      else clearSessionState();
     }
-  }, [applyUserSession, clearSession, ensureCsrfToken, fetchCurrentUser]);
+  }, [applyUserSession, clearSession, clearSessionState, ensureCsrfToken, fetchCurrentUser]);
 
   useEffect(() => {
     window.addEventListener(AUTH_SESSION_CLEARED, clearSessionState);

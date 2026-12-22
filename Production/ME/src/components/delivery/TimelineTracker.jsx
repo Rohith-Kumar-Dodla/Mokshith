@@ -1,7 +1,12 @@
 import React from 'react';
 import { FiCheck, FiClock, FiPackage, FiTruck, FiCheckCircle, FiCreditCard } from 'react-icons/fi';
 
-const TimelineTracker = ({ currentStatus, isCod = false, paymentPaid = false }) => {
+const TimelineTracker = ({ currentStatus, isCod = false, paymentPaid = false, order }) => {
+  const timestamps = {
+    assigned: order?.assignedTime, accepted: order?.acceptedAt, picked_up: order?.pickedAt,
+    out_for_delivery: order?.startedAt, payment_collected: order?.paymentCollectedAt,
+    delivered: order?.deliveredAt, completed: order?.completedAt,
+  };
   const steps = [
     { key: 'assigned', label: 'Order Assigned', icon: FiPackage },
     { key: 'accepted', label: 'Accepted', icon: FiCheck },
@@ -30,7 +35,7 @@ const TimelineTracker = ({ currentStatus, isCod = false, paymentPaid = false }) 
           {steps.map((step, index) => {
             const isPaymentStep = step.key === 'payment_collected';
             const isCompleted =
-              index < currentStepIndex ||
+              (!isPaymentStep && (index < currentStepIndex || Boolean(timestamps[step.key]) || (normalizedStatus === 'completed' && index === currentStepIndex))) ||
               (isPaymentStep && paymentPaid && ['delivered', 'completed', 'out_for_delivery'].includes(normalizedStatus) && index <= currentStepIndex) ||
               (isPaymentStep && paymentPaid && ['delivered', 'completed'].includes(normalizedStatus));
             const isCurrent = index === currentStepIndex && !(isPaymentStep && paymentPaid && normalizedStatus === 'out_for_delivery');
@@ -38,13 +43,13 @@ const TimelineTracker = ({ currentStatus, isCod = false, paymentPaid = false }) 
             const Icon = step.icon;
 
             return (
-              <div key={step.key} className="relative flex items-start gap-3 sm:gap-4">
+              <div key={step.key} aria-current={isCurrent ? 'step' : undefined} className="relative flex items-start gap-3 sm:gap-4">
                 <div
                   className={`relative z-10 flex items-center justify-center w-10 h-10 sm:w-12 sm:h-12 rounded-full border-2 ${
-                    showCompleted
-                      ? 'bg-green-500 border-green-500'
-                      : isCurrent
-                        ? 'bg-blue-500 border-blue-500'
+                    isCurrent
+                      ? 'bg-blue-600 border-blue-600 ring-4 ring-blue-100'
+                      : showCompleted
+                        ? 'bg-green-500 border-green-500'
                         : 'bg-white border-gray-300'
                   }`}
                 >
@@ -59,12 +64,14 @@ const TimelineTracker = ({ currentStatus, isCod = false, paymentPaid = false }) 
                   >
                     {step.label}
                   </p>
-                  {isCurrent && !showCompleted && (
-                    <p className="text-xs sm:text-sm text-blue-600 mt-1">In Progress</p>
+                  {isCurrent && (
+                    <p className="text-xs sm:text-sm text-blue-600 mt-1">Current stage</p>
                   )}
-                  {showCompleted && (
+                  {showCompleted && !isCurrent && (
                     <p className="text-xs sm:text-sm text-green-600 mt-1">Completed</p>
                   )}
+                  {(showCompleted || isCurrent) && <p className="text-xs text-gray-500 mt-1">{timestamps[step.key] ? new Date(timestamps[step.key]).toLocaleString('en-IN') : 'Timestamp unavailable'}</p>}
+                  {['assigned', 'picked_up', 'delivered'].includes(step.key) && order && <p className="text-xs text-gray-500 mt-1">{step.key === 'delivered' ? order.deliveryLocation : order.pickupLocation}</p>}
                 </div>
               </div>
             );

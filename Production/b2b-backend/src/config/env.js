@@ -85,12 +85,14 @@ export const env = {
 };
 
 export function isRedisRequired() {
-  return env.ENABLE_QUEUE === 'true' || env.ENABLE_WORKERS === 'true';
+  return env.NODE_ENV === 'production' || env.ENABLE_QUEUE === 'true' || env.ENABLE_WORKERS === 'true';
 }
 
 export function validateEnv({ logger = console } = {}) {
   const errors = [];
   const warnings = [];
+
+  if (process.env.TRUST_PROXY_HOPS !== undefined && !/^\d+$/.test(process.env.TRUST_PROXY_HOPS)) errors.push('TRUST_PROXY_HOPS must be a nonnegative integer');
 
   if (!env.JWT_SECRET) {
     errors.push('Missing JWT_SECRET');
@@ -106,6 +108,7 @@ export function validateEnv({ logger = console } = {}) {
     if (env.JWT_REFRESH_SECRET && env.JWT_REFRESH_SECRET.length < 64) {
       errors.push('JWT_REFRESH_SECRET must be at least 64 characters in production');
     }
+    if (env.JWT_SECRET && env.JWT_SECRET === env.JWT_REFRESH_SECRET) errors.push('Access and refresh signing secrets must be distinct in production');
   } else if (env.JWT_SECRET && env.JWT_SECRET.length < 64) {
     warnings.push('JWT_SECRET is shorter than 64 characters (allowed in non-production only)');
   }
@@ -194,7 +197,7 @@ export function validateEnv({ logger = console } = {}) {
   }
 
   if (isRedisRequired() && !process.env.REDIS_URL && !process.env.REDIS_HOST) {
-    errors.push('ENABLE_QUEUE/ENABLE_WORKERS requires REDIS_URL or REDIS_HOST');
+    errors.push('Production authentication or enabled queues/workers require REDIS_URL or REDIS_HOST');
   }
 
   for (const warning of warnings) {

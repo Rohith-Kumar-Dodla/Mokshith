@@ -25,7 +25,7 @@ export default function DeleteRequests() {
   const [message, setMessage] = useState(null);
   const writing = useRef(false);
   const load = useCallback(async () => unwrap(await superAdminService.getDeleteRequests({
-    status: status || undefined, entityType: entityType || undefined, page, limit: 20, ...(search.trim() && { search: search.trim() }),
+    status: status || undefined, entityType: entityType || undefined, page, limit: 10, ...(search.trim() && { search: search.trim() }),
   })), [status, entityType, page, search]);
   const loadReview = useCallback(async () => unwrap(await superAdminService.getDeleteRequest(reviewId)), [reviewId]);
   const queue = useOperationsResource(load, 'Unable to load deletion requests.');

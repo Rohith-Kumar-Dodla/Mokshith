@@ -114,10 +114,10 @@ const questions = [
   ['Where can I track orders and find invoices?', 'Sign in and open Orders to track a purchase. Available invoices appear under Invoices & Billing.'],
 ];
 
-export function BusinessSections({ isAuthenticated }) {
+export function BusinessSections({ isAuthenticated, informationOnly = false }) {
   return (
     <>
-      <section className="dd-story dd-section" id="features" aria-labelledby="why-title">
+      {informationOnly && <><section className="dd-story dd-section" id="features" aria-labelledby="why-title">
         <Photo name="shopkeeper" />
         <div>
           <p className="dd-kicker">Why DailyDropp?</p>
@@ -143,6 +143,7 @@ export function BusinessSections({ isAuthenticated }) {
         </div>
       </section>
 
+      </>}
       <section className="dd-faq dd-section" id="faq" aria-labelledby="faq-title">
         <div><p className="dd-kicker">Shopping help</p><h2 id="faq-title">Frequently asked questions</h2></div>
         <div>{questions.map(([question, answer]) => (

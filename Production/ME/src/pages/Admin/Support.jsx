@@ -66,7 +66,7 @@ const AdminSupport = () => {
         search: debouncedSearch || undefined,
         status,
         priority,
-        page, limit: 20, assignee: assigneeFilter || undefined,
+        page, limit: 10, assignee: assigneeFilter || undefined,
       });
       if (revision !== listRevision.current) return;
       setTickets(data?.tickets || []);

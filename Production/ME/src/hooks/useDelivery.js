@@ -46,10 +46,11 @@ async function loadSafely(loader, fallback = null) {
 
 
 
-export function useDelivery({ autoLoad = true } = {}) {
+export function useDelivery({ autoLoad = true, assignmentQuery } = {}) {
 
   const [assignments, setAssignments] = useState([]);
   const [offers, setOffers] = useState([]);
+  const [assignmentPage, setAssignmentPage] = useState(null);
 
   const [history, setHistory] = useState([]);
 
@@ -72,8 +73,11 @@ export function useDelivery({ autoLoad = true } = {}) {
 
   const [actionLoading, setActionLoading] = useState(false);
   const hasLoadedOnceRef = useRef(false);
+  const assignedRequest = useRef(0);
 
   const refreshAll = useCallback(async ({ silent = false } = {}) => {
+    const assignmentRequest = assignmentQuery ? ++assignedRequest.current : null;
+    const current = () => assignmentRequest === null || assignmentRequest === assignedRequest.current;
     if (!silent) {
       setLoading(true);
     }
@@ -84,6 +88,19 @@ export function useDelivery({ autoLoad = true } = {}) {
 
 
     try {
+      if (assignmentQuery) {
+        const [response, offerResponse] = await Promise.all([
+          deliveryService.getMyAssignments(assignmentQuery), deliveryService.getMyOffers(),
+        ]);
+        if (!current()) return;
+        const payload = response?.data ?? response;
+        const offerRows = offerResponse?.data ?? offerResponse;
+        setAssignments(mapShipmentsToDeliveryOrders(response));
+        setOffers(Array.isArray(offerRows) ? offerRows.map(mapDeliveryOffer).filter(Boolean) : []);
+        setAssignmentPage(payload?.pagination ? { ...payload.pagination, summary: payload.summary } : null);
+        hasLoadedOnceRef.current = true;
+        return;
+      }
 
       const [
 
@@ -100,10 +117,10 @@ export function useDelivery({ autoLoad = true } = {}) {
 
       ] = await Promise.all([
 
-        loadSafely(() => deliveryService.getMyAssignments(), { data: [] }),
-        loadSafely(() => deliveryService.getMyOffers(), { data: [] }),
+        deliveryService.getMyAssignments(),
+        deliveryService.getMyOffers(),
 
-        loadSafely(() => deliveryService.getDeliveryHistory({ page: 1, limit: 100 }), { data: { items: [] } }),
+        deliveryService.getDeliveryHistory({ page: 1, limit: 100 }),
 
         deliveryService.getProfile().catch((profileLoadError) => {
 
@@ -139,6 +156,7 @@ export function useDelivery({ autoLoad = true } = {}) {
 
 
 
+      if (!current()) return;
       setAssignments(mappedAssignments);
       setOffers(Array.isArray(mappedOffers) ? mappedOffers.map(mapDeliveryOffer).filter(Boolean) : []);
 
@@ -196,17 +214,17 @@ export function useDelivery({ autoLoad = true } = {}) {
 
     } catch (loadError) {
 
-      setError(getUserFacingErrorMessage(loadError, 'Failed to load delivery data'));
+      if (current()) setError(getUserFacingErrorMessage(loadError, 'Failed to load delivery data'));
 
     } finally {
 
-      if (!silent) {
+      if (current() && (!silent || assignmentRequest !== null)) {
         setLoading(false);
       }
 
     }
 
-  }, []);
+  }, [assignmentQuery]);
 
   useOrderStatusSync(
     () => refreshAll({ silent: true }),
@@ -653,6 +671,7 @@ export function useDelivery({ autoLoad = true } = {}) {
     profileError,
 
     actionLoading,
+    assignmentPage,
 
     refreshAll,
 

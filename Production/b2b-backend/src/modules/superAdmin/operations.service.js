@@ -20,8 +20,10 @@ import { s3Service } from '../../services/s3.service.js';
 import { cloudinaryService } from '../../services/cloudinary.service.js';
 import { publishSuperAdminEvent } from '../notification/businessNotification.service.js';
 import { logger } from '../../config/logger.js';
-import { reportFacts } from './reportFacts.js';
-import { receivedQuantity } from '../procurement/orderReceiving.js';
+import { aggregateOperationsReport, reportFacts } from './reportFacts.js';
+import { receivedQuantity, supplierPayable } from '../procurement/orderReceiving.js';
+import Supplier from '../supplier/supplier.model.js';
+import { idFromOrderReference, withOrderReference } from '../../utils/orderReference.js';
 
 const DAY = 86400000;
 const requestStages = {
@@ -63,13 +65,39 @@ export async function listTransactions(query) {
       match.status = 'COLLECTED';
       if (query.receiving === 'partial') match['items.receivedQuantity'] = { $gt: 0 };
     }
+    if (query.verifiedOnly) {
+      match.$and = [{ status: { $nin: ['CANCELLED', 'REJECTED'] } }];
+      match.receiptHistory = { $elemMatch: { items: { $elemMatch: { inventoryId: { $type: 'objectId' }, quantity: { $gt: 0 } } } } };
+    }
+    if (query.groupSuppliers) {
+      const [groups] = await SupplierOrder.aggregate([
+        { $match: match },
+        { $group: { _id: '$supplierId', total: { $sum: 1 },
+          pending: { $sum: { $cond: [{ $in: ['$status', requestStages.pending] }, 1, 0] } },
+          accepted: { $sum: { $cond: [{ $in: ['$status', requestStages.accepted] }, 1, 0] } },
+          completed: { $sum: { $cond: [{ $eq: ['$status', 'RECEIVED_AT_WAREHOUSE'] }, 1, 0] } },
+          updatedAt: { $max: '$updatedAt' } } },
+        { $facet: {
+          rows: [{ $sort: { updatedAt: -1, _id: 1 } }, { $skip: (page - 1) * limit }, { $limit: limit },
+            { $lookup: { from: Supplier.collection.name, localField: '_id', foreignField: '_id', as: 'supplier' } },
+            { $set: { name: { $ifNull: [{ $first: '$supplier.supplierName' }, 'Supplier unavailable'] } } }, { $unset: 'supplier' }],
+          count: [{ $count: 'total' }],
+        } },
+      ]);
+      const total = groups?.count?.[0]?.total || 0;
+      return { type: 'supplier', supplierGroups: groups?.rows || [], pagination: { page, limit, total, pages: Math.ceil(total / limit) } };
+    }
     const [requests, total, grouped] = await Promise.all([
       SupplierOrder.find(match).sort({ createdAt: -1, _id: -1 }).skip((page - 1) * limit).limit(limit)
         .populate('supplierId', 'supplierName companyName contactPerson email phone')
-        .populate('customerOrderId', 'orderNumber status paymentStatus createdAt')
+        .populate({ path: 'customerOrderId', select: 'orderNumber status paymentStatus createdAt', transform: (order, id) => order || { _id: id } })
         .populate('assignedBy', 'name email role').lean(),
       SupplierOrder.countDocuments(match),
-      SupplierOrder.aggregate([{ $match: match }, { $group: { _id: '$status', count: { $sum: 1 }, amount: { $sum: '$totalSupplierCost' } } }]),
+      SupplierOrder.aggregate([{ $match: match }, { $group: { _id: '$status', count: { $sum: 1 }, amount: { $sum: '$totalSupplierCost' },
+        initiatedCount: { $sum: { $cond: [{ $eq: ['$payment.status', 'PENDING_EXTERNAL'] }, 1, 0] } },
+        initiatedMinor: { $sum: { $cond: [{ $eq: ['$payment.status', 'PENDING_EXTERNAL'] }, '$payment.amountMinor', 0] } },
+        paidMinor: { $sum: { $cond: [{ $eq: ['$payment.status', 'PAID'] }, '$payment.amountMinor', 0] } },
+      } }]),
     ]);
     const completed = new Set(['COLLECTED', 'RECEIVED_AT_WAREHOUSE']);
     const rejected = new Set(['REJECTED', 'CANCELLED']);
@@ -78,9 +106,23 @@ export async function listTransactions(query) {
     const rejectedAmount = grouped.filter((row) => rejected.has(row._id)).reduce((sum, row) => sum + Number(row.amount || 0), 0);
     let receivingSummary;
     if (query.includeSupplierReceiving === true || query.includeSupplierReceiving === 'true') {
+      const receiptMatch = { $match: { $and: [match, { status: { $nin: [...rejected] } }] } };
+      const verifiedLedger = [
+        receiptMatch, { $unwind: '$receiptHistory' },
+        { $match: { 'receiptHistory.receivedBy': { $type: 'objectId' }, 'receiptHistory.receivedAt': { $type: 'date' },
+          'receiptHistory.warehouseId': { $type: 'objectId' } } },
+        { $unwind: '$receiptHistory.items' },
+        { $match: { 'receiptHistory.items.inventoryId': { $type: 'objectId' }, 'receiptHistory.items.quantity': { $gt: 0 } } },
+        { $project: { accepted: '$receiptHistory.items.quantity', item: { $first: { $filter: { input: '$items',
+          cond: { $eq: ['$$this._id', '$receiptHistory.items.itemId'] } } } } } },
+        { $group: { _id: { request: '$_id', item: '$item._id' }, accepted: { $sum: '$accepted' }, item: { $first: '$item' } } },
+        { $group: { _id: null, cents: { $sum: { $multiply: [
+          { $round: [{ $multiply: ['$item.unitSupplierPrice', 100] }, 0] }, { $min: ['$accepted', '$item.quantity'] },
+        ] } } } },
+      ];
       const [verified, partial] = await Promise.all([
-        SupplierOrder.aggregate([
-          { $match: { $and: [match, { status: { $nin: [...rejected] } }] } }, { $unwind: '$items' },
+        SupplierOrder.aggregate(query.verifiedOnly ? verifiedLedger : [
+          receiptMatch, { $unwind: '$items' },
           { $group: { _id: null, cents: { $sum: { $multiply: [
             { $round: [{ $multiply: ['$items.unitSupplierPrice', 100] }, 0] },
             { $cond: [{ $eq: ['$status', 'RECEIVED_AT_WAREHOUSE'] }, '$items.quantity', { $ifNull: ['$items.receivedQuantity', 0] }] },
@@ -95,10 +137,13 @@ export async function listTransactions(query) {
       transactions: requests.map((request) => {
         const verifiedReceiptValue = rejected.has(request.status) ? 0 : request.items.reduce((cents, item) =>
           cents + receivedQuantity(item, request) * Math.round(item.unitSupplierPrice * 100), 0) / 100;
-        return { ...request, amount: request.totalSupplierCost, verifiedReceiptValue, order: request.customerOrderId, supplier: request.supplierId, requestedBy: request.assignedBy };
+        return { ...request, amount: request.totalSupplierCost, verifiedReceiptValue, payable: supplierPayable(request),
+          order: withOrderReference(request.customerOrderId), supplier: request.supplierId, requestedBy: request.assignedBy };
       }),
       pagination: { page, limit, total, pages: Math.ceil(total / limit) },
-      summary: { totalTransactions: total, totalAmount, paidAmount: 0, pendingAmount: totalAmount - completedAmount - rejectedAmount, completedAmount, rejectedAmount, ...receivingSummary },
+      summary: { totalTransactions: total, totalAmount, paidAmount: grouped.reduce((sum, row) => sum + row.paidMinor, 0) / 100,
+        initiatedCount: grouped.reduce((sum, row) => sum + row.initiatedCount, 0), initiatedAmount: grouped.reduce((sum, row) => sum + row.initiatedMinor, 0) / 100,
+        pendingAmount: totalAmount - completedAmount - rejectedAmount, completedAmount, rejectedAmount, ...receivingSummary },
       authoritativeSourceAvailable: true,
       financialTransaction: false,
     };
@@ -107,23 +152,36 @@ export async function listTransactions(query) {
   const page = Number(query.page || 1);
   const limit = Number(query.limit || 20);
   const match = dates ? { createdAt: { $gte: dates.start, $lte: dates.end } } : {};
-  const codFilter = { paymentMethod: 'COD', paymentStatus: 'PAID', paymentCollectedAt: dates ? { $gte: dates.start, $lte: dates.end } : { $type: 'date' } };
-  if (query.method) match.paymentMethod = query.method;
-  if (query.status) match.status = query.status;
+  const codFilter = { paymentMethod: 'COD', paymentStatus: { $in: ['PAID', 'REFUNDED'] }, paymentCollectedAt: dates ? { $gte: dates.start, $lte: dates.end } : { $type: 'date' } };
+  if (['UPI', 'CARD', 'NETBANKING', 'WALLET'].includes(query.method)) match['metadata.gatewayMethod'] = query.method.toLowerCase();
+  else if (query.method) match.paymentMethod = query.method;
+  if (query.status === 'REFUNDED') {
+    match._id = { $in: await Refund.distinct('paymentId', { status: 'SUCCESS', paymentId: { $type: 'objectId' } }) };
+    codFilter._id = { $in: await Refund.distinct('orderId', { status: 'SUCCESS' }) };
+  } else if (query.status) match.status = query.status;
   if (query.customer) {
     const term = new RegExp(escapeRegex(query.customer), 'i');
-    const users = await User.find({ $or: [{ name: term }, { email: term }, { companyName: term }, { businessName: term }] }).select('_id').lean();
-    match.$or = [{ userId: { $in: users.map((u) => u._id) } }, { transactionId: term }, { razorpayPaymentId: term }];
-    if (/^[a-f\d]{24}$/i.test(query.customer)) match.$or.push({ orderId: new Order.base.Types.ObjectId(query.customer) });
-    codFilter.$or = [{ userId: { $in: users.map((u) => u._id) } }];
-    if (/^[a-f\d]{24}$/i.test(query.customer)) codFilter.$or.push({ _id: new Order.base.Types.ObjectId(query.customer) });
+    const [users, refs, proofs] = await Promise.all([
+      User.distinct('_id', { $or: [{ name: term }, { email: term }, { companyName: term }, { businessName: term }] }),
+      Order.distinct('_id', { orderNumber: term }),
+      PaymentProof.distinct('orderId', { utrNumber: term }),
+    ]);
+    const foundId = idFromOrderReference(query.customer) || (/^[a-f\d]{24}$/i.test(query.customer) ? query.customer : null);
+    const refsAndId = foundId ? [...refs, new Order.base.Types.ObjectId(foundId)] : refs;
+    match.$or = [{ userId: { $in: users } }, { orderId: { $in: [...refsAndId, ...proofs] } }, { transactionId: term }, { razorpayPaymentId: term }];
+    if (foundId && !match._id) match.$or.push({ _id: new Order.base.Types.ObjectId(foundId) });
+    codFilter.$or = [{ userId: { $in: users } }, { _id: { $in: refsAndId } }];
   }
   const includeCod = query.includeCodCollections && (!query.method || query.method === 'COD')
-    && (!query.status || query.status === 'SUCCESS');
+    && (!query.status || ['SUCCESS', 'REFUNDED'].includes(query.status));
   const showCod = includeCod && query.method === 'COD';
   const combineCod = includeCod && !query.method && query.combineCodCollections;
-  const readPayments = (criteria) => Payment.find(criteria).populate('userId', 'name email mobile').populate('orderId').lean();
-  const readCod = (criteria) => Order.find(criteria).populate('userId', 'name companyName businessName').lean();
+  const orderFields = 'orderNumber totalAmount subtotal discountAmount taxAmount deliveryCharge paymentMethod paymentStatus paymentCollectedBy paymentCollectedAt collectionMode cashCollectionProof metadata.failureReason';
+  const userFields = 'name email mobile companyName businessName';
+  const readPayments = (criteria) => Payment.find(criteria)
+    .select('orderId userId amount status paymentMethod transactionId razorpayPaymentId createdAt updatedAt metadata.failureReason metadata.gatewayMethod metadata.gatewayStatus')
+    .populate('userId', userFields).populate('orderId', orderFields).lean();
+  const readCod = (criteria) => Order.find(criteria).select(orderFields + ' userId').populate('userId', userFields).lean();
   const skip = (page - 1) * limit;
   const [initialPayments, total, grouped, refundTotals, codTotals, initialCod, timeline] = await Promise.all([
     showCod || combineCod ? [] : readPayments(match).sort({ createdAt: -1, _id: -1 }).skip(skip).limit(limit),
@@ -133,12 +191,14 @@ export async function listTransactions(query) {
       codAmount: { $sum: { $cond: [{ $eq: ['$paymentMethod', 'COD'] }, '$amount', 0] } },
       codRecords: { $sum: { $cond: [{ $eq: ['$paymentMethod', 'COD'] }, 1, 0] } },
     } }]),
-    Payment.aggregate([
-      { $match: match },
-      { $lookup: { from: Refund.collection.name, localField: '_id', foreignField: 'paymentId', as: 'refund' } },
-      { $unwind: '$refund' },
-      { $match: { 'refund.status': 'SUCCESS' } },
-      { $group: { _id: null, amount: { $sum: '$refund.amount' } } },
+    Refund.aggregate([
+      { $match: { status: 'SUCCESS', ...(dates && { updatedAt: { $gte: dates.start, $lte: dates.end } }) } },
+      { $lookup: { from: Payment.collection.name, localField: 'paymentId', foreignField: '_id',
+        pipeline: [{ $match: match }, { $project: { _id: 1 } }], as: 'matchingPayment' } },
+      ...(includeCod ? [{ $lookup: { from: Order.collection.name, localField: 'orderId', foreignField: '_id',
+        pipeline: [{ $match: codFilter }, { $project: { _id: 1 } }], as: 'matchingCod' } }] : []),
+      { $match: { $or: [{ 'matchingPayment.0': { $exists: true } }, { 'matchingCod.0': { $exists: true } }] } },
+      { $group: { _id: null, amount: { $sum: '$amount' } } },
     ]),
     includeCod ? Order.aggregate([{ $match: codFilter }, { $group: { _id: null, amount: { $sum: '$totalAmount' }, records: { $sum: 1 } } }]) : [],
     showCod ? readCod(codFilter).sort({ paymentCollectedAt: -1, _id: -1 }).skip(skip).limit(limit) : [],
@@ -157,29 +217,40 @@ export async function listTransactions(query) {
   ]) : [initialPayments, initialCod];
   const orderIds = payments.map((p) => p.orderId?._id || p.orderId).filter(Boolean);
   const paymentIds = payments.map((p) => p._id);
-  const [proofs, invoices, logistics, refunds] = await Promise.all([
+  const [proofs, invoices, logistics, refunds, codRefunds] = await Promise.all([
     PaymentProof.find({ orderId: { $in: orderIds } }).lean(),
     Invoice.find({ orderId: { $in: orderIds } }).lean(),
     Logistics.find({ orderId: { $in: orderIds } }).populate('deliveryPartnerId', 'name mobile').lean(),
-    Refund.find({ paymentId: { $in: paymentIds } }).lean(),
+    Refund.find({ paymentId: { $in: paymentIds } }).select('paymentId amount status refundType refundMethod razorpayRefundId createdAt updatedAt').lean(),
+    Refund.find({ orderId: { $in: collectedOrders.map((order) => order._id) } })
+      .select('orderId amount status refundType refundMethod razorpayRefundId createdAt updatedAt').lean(),
   ]);
   const byOrder = (rows) => new Map(rows.map((row) => [String(row.orderId), row]));
   const proofByOrder = byOrder(proofs); const invoiceByOrder = byOrder(invoices); const logisticsByOrder = byOrder(logistics);
   const refundsByPayment = new Map(); refunds.forEach((r) => { const key = String(r.paymentId); refundsByPayment.set(key, [...(refundsByPayment.get(key) || []), r]); });
   const transactions = payments.map((payment) => {
-    const order = payment.orderId || {}; const key = String(order._id || '');
-    return { ...payment, order, invoice: invoiceByOrder.get(key) || null, paymentProof: proofByOrder.get(key) || null, logistics: logisticsByOrder.get(key) || null, refunds: refundsByPayment.get(String(payment._id)) || [], cod: order.paymentMethod === 'COD' ? { collectionMode: order.collectionMode, collectedBy: order.paymentCollectedBy, collectedAt: order.paymentCollectedAt, proof: order.cashCollectionProof, notes: order.collectionNotes } : null };
+    const order = withOrderReference(payment.orderId) || {}; const key = String(order._id || '');
+    const paymentRefunds = refundsByPayment.get(String(payment._id)) || [];
+    const refunded = paymentRefunds.filter((refund) => refund.status === 'SUCCESS').reduce((total, refund) => total + Math.round(refund.amount * 100), 0);
+    return { ...payment, order, displayStatus: refunded ? (refunded >= Math.round(payment.amount * 100) ? 'REFUNDED' : 'PARTIALLY_REFUNDED') : payment.status,
+      invoice: invoiceByOrder.get(key) || null, paymentProof: proofByOrder.get(key) || null, logistics: logisticsByOrder.get(key) || null, refunds: paymentRefunds,
+      cod: order.paymentMethod === 'COD' ? { collectionMode: order.collectionMode, collectedBy: order.paymentCollectedBy, collectedAt: order.paymentCollectedAt, proof: order.cashCollectionProof } : null };
   });
   const amount = (status) => grouped.find((row) => row._id === status)?.amount || 0;
+  const count = (status) => grouped.find((row) => row._id === status)?.count || 0;
   const refundTotal = refundTotals[0]?.amount || 0;
   const codAmount = codTotals[0]?.amount || 0;
   const codRecords = codTotals[0]?.records || 0;
   const successCodRecords = grouped.find((row) => row._id === 'SUCCESS')?.codRecords || 0;
   const displayedTotal = showCod ? codRecords : combineCod ? total - successCodRecords + codRecords : total;
-  const recordedCod = collectedOrders.map((order) => ({
-    _id: order._id, order, userId: order.userId, status: 'SUCCESS', paymentMethod: 'COD', amount: order.totalAmount,
-    createdAt: order.paymentCollectedAt, cod: { collectedAt: order.paymentCollectedAt, collectionMode: order.collectionMode, proof: order.cashCollectionProof },
-  }));
+  const recordedCod = collectedOrders.map((order) => {
+    const associated = codRefunds.filter((refund) => String(refund.orderId) === String(order._id));
+    const refundedMinor = associated.filter((refund) => refund.status === 'SUCCESS').reduce((sum, refund) => sum + Math.round(refund.amount * 100), 0);
+    return { _id: order._id, order: withOrderReference(order), userId: order.userId, status: 'SUCCESS', paymentMethod: 'COD',
+      displayStatus: refundedMinor ? (refundedMinor >= Math.round(order.totalAmount * 100) ? 'REFUNDED' : 'PARTIALLY_REFUNDED') : 'SUCCESS',
+      amount: order.totalAmount, refunds: associated, createdAt: order.paymentCollectedAt,
+      cod: { collectedAt: order.paymentCollectedAt, collectionMode: order.collectionMode, proof: order.cashCollectionProof } };
+  });
   const paymentsById = new Map(transactions.map((row) => [String(row._id), row]));
   const codById = new Map(recordedCod.map((row) => [String(row._id), row]));
   return {
@@ -192,6 +263,8 @@ export async function listTransactions(query) {
       totalTransactions: displayedTotal, totalAmount: grouped.reduce((sum, row) => sum + row.amount, 0), paidAmount: amount('SUCCESS'),
       totalCollections: includeCod ? amount('SUCCESS') - (grouped.find((row) => row._id === 'SUCCESS')?.codAmount || 0) + codAmount : amount('SUCCESS'),
       pendingAmount: amount('PENDING') + amount('INITIATED'), failedAmount: amount('FAILED'), refundedAmount: refundTotal,
+      successfulCount: showCod ? codRecords : combineCod ? count('SUCCESS') - successCodRecords + codRecords : count('SUCCESS'),
+      failedCount: showCod ? 0 : count('FAILED'), pendingCount: showCod ? 0 : count('PENDING') + count('INITIATED'),
     },
   };
 }
@@ -324,17 +397,20 @@ export async function archiveDocument(id, actor, ip) {
 }
 
 export async function listInternalStaff(query) {
-  const page = Number(query.page || 1), limit = Number(query.limit || 20); const match = { role: ROLES.INTERNAL_STAFF };
+  const page = Number(query.page || 1), limit = Number(query.limit || 10); const match = { role: ROLES.INTERNAL_STAFF, isDeleted: { $ne: true } };
   if (query.status && query.status !== 'all') match.status = query.status;
-  if (query.search) match.$or = [{ name: new RegExp(escapeRegex(query.search), 'i') }, { email: new RegExp(escapeRegex(query.search), 'i') }, { mobile: new RegExp(escapeRegex(query.search), 'i') }];
-  const [users, total] = await Promise.all([User.find(match).sort({ createdAt: -1 }).skip((page - 1) * limit).limit(limit).lean(), User.countDocuments(match)]);
+  if (query.search) {
+    const term = new RegExp(escapeRegex(query.search), 'i');
+    match.$or = ['name', 'email', 'mobile', 'customInternalRole'].map(field => ({ [field]: term }));
+  }
+  const [users, total] = await Promise.all([User.find(match).sort({ createdAt: -1, _id: -1 }).skip((page - 1) * limit).limit(limit).lean(), User.countDocuments(match)]);
   return { users, pagination: { page, limit, total, pages: Math.ceil(total / limit) } };
 }
 
 export async function createInternalStaff(data, actor, ip) {
   if (await User.exists({ $or: [{ email: data.email.toLowerCase() }, { mobile: data.mobile }] })) throw new AppError('Email or mobile already exists', 409);
   const password = await bcrypt.hash(crypto.randomBytes(32).toString('hex'), 12);
-  const user = await User.create({ name: data.name, email: data.email, mobile: data.mobile, phone: data.mobile, password, role: ROLES.INTERNAL_STAFF, internalRole: data.internalRole, department: data.department || '', joiningDate: data.joiningDate || undefined, staffNotes: data.notes || '', status: data.status, isVerified: false });
+  const user = await User.create({ name: data.name, email: data.email, mobile: data.mobile, phone: data.mobile, password, role: ROLES.INTERNAL_STAFF, internalRole: data.internalRole, customInternalRole: data.customInternalRole, department: data.department || '', joiningDate: data.joiningDate || undefined, staffNotes: data.notes || '', status: data.status, isVerified: false });
   await Audit.create({ userId: actor, action: 'CREATE_INTERNAL_STAFF', entity: 'USER', entityId: user._id, details: `Created internal staff: ${user.email} (${user.internalRole})`, ip, severity: 'INFO' });
   await publishSuperAdminEvent('INTERNAL_STAFF_CHANGED', { entityType: 'USER', entityId: user._id, actorId: actor,
     message: 'An internal staff record was created.' });
@@ -343,7 +419,10 @@ export async function createInternalStaff(data, actor, ip) {
 
 export async function updateInternalStaff(id, data, actor, ip) {
   const updates = { ...data }; if ('notes' in updates) { updates.staffNotes = updates.notes; delete updates.notes; }
-  const user = await User.findOneAndUpdate({ _id: id, role: ROLES.INTERNAL_STAFF }, updates, { new: true, runValidators: true });
+  if (updates.mobile) updates.phone = updates.mobile;
+  const update = { $set: updates };
+  if (updates.internalRole && updates.internalRole !== 'OTHER') update.$unset = { customInternalRole: 1 };
+  const user = await User.findOneAndUpdate({ _id: id, role: ROLES.INTERNAL_STAFF }, update, { returnDocument: 'after', runValidators: true });
   if (!user) throw new AppError('Internal staff member not found', 404);
   await Audit.create({ userId: actor, action: 'UPDATE_INTERNAL_STAFF', entity: 'USER', entityId: user._id, details: `Updated internal staff: ${user.email}`, ip, severity: 'INFO' });
   await publishSuperAdminEvent('INTERNAL_STAFF_CHANGED', { entityType: 'USER', entityId: user._id, actorId: actor,
@@ -352,36 +431,55 @@ export async function updateInternalStaff(id, data, actor, ip) {
 }
 
 export async function reportAnalysis(query) {
-  const { start, end, startText, endText } = dateRange(query); const orderMatch = { createdAt: { $gte: start, $lte: end } };
+  const { start, end, startText, endText } = dateRange(query);
+  const dates = { $gte: start, $lte: end };
+  const span = +end - +start + 1;
+  const previousDates = { $gte: new Date(+start - span), $lte: new Date(+start - 1) };
+  const orderMatch = { createdAt: dates };
+  const objectId = (value) => new Order.base.Types.ObjectId(value);
+  const product = query.product ? objectId(query.product) : null;
+  const supplier = query.supplier ? objectId(query.supplier) : null;
   if (query.orderStatus) orderMatch.status = query.orderStatus;
   if (query.paymentMethod) orderMatch.paymentMethod = query.paymentMethod;
-  if (query.product) orderMatch['items.productId'] = query.product;
-  let allowedOrders = null;
-  if (query.supplier) { allowedOrders = await SupplierAllocation.distinct('customerOrderId', { supplierId: query.supplier, status: 'ACTIVE' }); orderMatch._id = { $in: allowedOrders }; }
-  const orders = await Order.find(orderMatch).select('items totalAmount subtotal discountAmount specialDiscountAmount bulkDiscountAmount taxAmount paymentMethod paymentStatus status userId createdAt').lean();
-  const orderIds = orders.map((o) => o._id);
-  const [payments, allocations, supplierOrders, refunds, facts] = await Promise.all([
-    Payment.find({ orderId: { $in: orderIds }, createdAt: { $gte: start, $lte: end } }).lean(),
-    SupplierAllocation.find({ customerOrderId: { $in: orderIds }, status: 'ACTIVE', ...(query.supplier ? { supplierId: query.supplier } : {}) }).populate('supplierId', 'supplierName companyName').lean(),
-    SupplierOrder.find({ customerOrderId: { $in: orderIds }, ...(query.supplier ? { supplierId: query.supplier } : {}) }).populate('supplierId', 'supplierName companyName').lean(),
-    Refund.find({ orderId: { $in: orderIds }, status: 'SUCCESS', createdAt: { $gte: start, $lte: end } }).lean(),
-    reportFacts({ start, end, orderIds, restrictOrders: Boolean(query.orderStatus || query.paymentMethod || query.product || query.supplier) }),
+  if (product) orderMatch['items.productId'] = product;
+  if (supplier) orderMatch._id = { $in: await SupplierAllocation.distinct('customerOrderId', { supplierId: supplier, status: 'ACTIVE' }) };
+  const restrictOrders = Boolean(query.orderStatus || query.paymentMethod || product || supplier);
+  const orderIds = restrictOrders ? await Order.distinct('_id', orderMatch) : [];
+  const factsScope = restrictOrders ? { orderId: { $in: orderIds } } : {};
+  const [aggregate, facts] = await Promise.all([
+    aggregateOperationsReport({ orderMatch, dates, previousDates, product, supplier, factsScope }),
+    reportFacts({ start, end, orderIds, restrictOrders }),
   ]);
-  const grossSales = orders.reduce((s, o) => s + (o.subtotal || o.totalAmount || 0), 0); const discounts = orders.reduce((s, o) => s + (o.discountAmount || 0) + (o.specialDiscountAmount || 0) + (o.bulkDiscountAmount || 0), 0); const tax = orders.reduce((s, o) => s + (o.taxAmount || 0), 0); const grossRevenue = orders.reduce((s, o) => s + (o.totalAmount || 0), 0); const refundTotal = refunds.reduce((s, r) => s + (r.amount || 0), 0); const netSales = grossRevenue - refundTotal;
-  const refundsByOrder = refunds.reduce((map, refund) => map.set(String(refund.orderId), (map.get(String(refund.orderId)) || 0) + (refund.amount || 0)), new Map());
-  const procurementCost = allocations.reduce((s, a) => s + a.quantity * a.unitSupplierPriceSnapshot, 0); const covered = new Set(allocations.map((a) => String(a.customerOrderId))); const revenueCovered = orders.filter((o) => covered.has(String(o._id))).reduce((s, o) => s + (o.totalAmount || 0) - (refundsByOrder.get(String(o._id)) || 0), 0); const margin = revenueCovered - procurementCost;
-  const productMap = new Map(); orders.forEach((o) => o.items.forEach((item) => { if (query.product && String(item.productId) !== query.product) return; const key = String(item.productId); const row = productMap.get(key) || { productId: key, name: item.name, unitsSold: 0, orders: new Set(), revenue: 0, discount: 0 }; row.unitsSold += item.quantity; row.orders.add(String(o._id)); row.revenue += (item.finalPrice ?? item.price) * item.quantity; row.discount += (item.discountAmount || 0) + (item.specialDiscountAmount || 0) + (item.bulkDiscountAmount || 0); productMap.set(key, row); }));
-  const allocationByProduct = new Map(); allocations.forEach((a) => { const key = String(a.productId); const row = allocationByProduct.get(key) || { cost: 0, suppliers: new Set() }; row.cost += a.quantity * a.unitSupplierPriceSnapshot; row.suppliers.add(a.supplierId?.supplierName || a.supplierId?.companyName || 'Supplier'); allocationByProduct.set(key, row); });
-  const rankedProducts = [...productMap.values()].map((p) => { const cost = allocationByProduct.get(p.productId); return { ...p, orders: p.orders.size, supplier: cost ? [...cost.suppliers].join(', ') : null, supplierCost: cost?.cost ?? null, margin: cost ? p.revenue - cost.cost : null }; });
-  const products = [...rankedProducts].sort((a, b) => b.revenue - a.revenue).slice(0, 20);
-  const topSellingProducts = [...rankedProducts].sort((a, b) => b.unitsSold - a.unitsSold || b.revenue - a.revenue).slice(0, 10);
-  const lowSellingProducts = [...rankedProducts].sort((a, b) => a.unitsSold - b.unitsSold || a.revenue - b.revenue).slice(0, 10);
-  const paymentMethods = Object.values(payments.reduce((acc, p) => { const key = p.paymentMethod || 'OTHER'; acc[key] ||= { method: key, count: 0, amount: 0 }; acc[key].count++; acc[key].amount += p.amount; return acc; }, {}));
-  const orderStatuses = Object.values(orders.reduce((acc, o) => { acc[o.status] ||= { status: o.status, count: 0 }; acc[o.status].count++; return acc; }, {}));
-  const orderById = new Map(orders.map((o) => [String(o._id), o]));
-  const trendByDate = orders.reduce((acc, o) => { const key = new Date(o.createdAt).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }); acc[key] ||= { date: key, grossRevenue: 0, refunds: 0, revenue: 0, supplierCost: 0, profitLoss: null, orders: 0, ordersWithCost: 0, units: 0 }; acc[key].grossRevenue += o.totalAmount || 0; acc[key].refunds += refundsByOrder.get(String(o._id)) || 0; acc[key].orders++; acc[key].ordersWithCost += Number(covered.has(String(o._id))); acc[key].units += o.items.reduce((s, i) => s + i.quantity, 0); return acc; }, {});
-  allocations.forEach((allocation) => { const order = orderById.get(String(allocation.customerOrderId)); if (!order) return; const key = new Date(order.createdAt).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }); trendByDate[key].supplierCost += allocation.quantity * allocation.unitSupplierPriceSnapshot; });
-  Object.values(trendByDate).forEach((row) => { row.revenue = row.grossRevenue - row.refunds; row.profitLoss = row.ordersWithCost === row.orders ? row.revenue - row.supplierCost : null; });
-  const trend = Object.values(trendByDate).sort((a, b) => a.date.localeCompare(b.date));
-  return { period: { start: startText, end: endText, timezone: 'Asia/Kolkata' }, sales: { orders: orders.length, productsSold: orders.reduce((s, o) => s + o.items.reduce((x, i) => x + i.quantity, 0), 0), customersWithOrders: new Set(orders.map((o) => String(o.userId))).size, grossSales, discounts, tax, grossRevenue, refunds: refundTotal, netSales }, payments: { received: payments.filter((p) => p.status === 'SUCCESS').reduce((s, p) => s + p.amount, 0), pending: payments.filter((p) => ['PENDING', 'INITIATED'].includes(p.status)).reduce((s, p) => s + p.amount, 0), failed: payments.filter((p) => p.status === 'FAILED').reduce((s, p) => s + p.amount, 0), refunded: refundTotal }, procurement: { allocations: allocations.length, requests: supplierOrders.length, quantitySourced: allocations.reduce((s, a) => s + a.quantity, 0), procurementCost, supplierPaymentsMade: null, outstandingSupplierAmount: null }, financial: { revenue: netSales, refunds: refundTotal, procurementCost, grossMargin: covered.size ? margin : null, grossMarginPercent: covered.size && revenueCovered ? Number(((margin / revenueCovered) * 100).toFixed(2)) : null, costCoveragePercent: orders.length ? Number(((covered.size / orders.length) * 100).toFixed(2)) : 0, ordersWithCost: covered.size, totalOrders: orders.length, isPartial: covered.size < orders.length }, products, topSellingProducts, lowSellingProducts, paymentMethods, orderStatuses, salesTrend: trend, supplierPaymentsAvailable: false, facts };
+  const { orders, currentRevenue, previousRevenue, supplierCount, productCount, stock, suppliers, allocationTotals, requests } = aggregate;
+  const totals = orders?.totals?.[0] || {};
+  const ranks = orders || {};
+  const totalOrders = totals.orders || 0;
+  const covered = totals.ordersWithCost || 0;
+  const cost = totals.supplierCost || 0;
+  const sales = {
+    orders: totalOrders, productsSold: totals.units || 0, customersWithOrders: orders?.customers?.[0]?.count || 0,
+    grossSales: totals.grossSales || 0, discounts: totals.discounts || 0, tax: totals.tax || 0,
+    grossRevenue: totals.grossRevenue || 0, refunds: totals.refunds || 0,
+    netSales: (totals.grossRevenue || 0) - (totals.refunds || 0),
+  };
+  const trend = (orders?.trend || []).map(({ _id, ...row }) => ({
+    ...row, date: _id, revenue: row.grossRevenue - row.refunds,
+    profitLoss: row.ordersWithCost === row.orders ? row.grossRevenue - row.refunds - row.supplierCost : null,
+  }));
+  const currentNet = currentRevenue.reduce((total, day) => total + day.net, 0);
+  const previousNet = previousRevenue.reduce((total, day) => total + day.net, 0);
+  return {
+    period: { start: startText, end: endText, timezone: 'Asia/Kolkata' }, sales,
+    payments: { received: facts.collections, pending: facts.pending, failed: facts.failed, refunded: facts.refunded },
+    procurement: { allocations: allocationTotals?.count || 0, requests: requests?.count || 0, quantitySourced: allocationTotals?.quantity || 0, procurementCost: cost },
+    financial: { revenue: currentNet, refunds: facts.refunded, procurementCost: cost,
+      grossMargin: covered ? totals.revenueCovered - cost : null,
+      grossMarginPercent: covered && totals.revenueCovered ? Number(((totals.revenueCovered - cost) / totals.revenueCovered * 100).toFixed(2)) : null,
+      costCoveragePercent: totalOrders ? Number((covered / totalOrders * 100).toFixed(2)) : 0,
+      ordersWithCost: covered, totalOrders, isPartial: covered < totalOrders },
+    products: ranks.highest || [], topSellingProducts: ranks.most || [], lowSellingProducts: ranks.least || [],
+    paymentMethods: facts.collectionsByMethod, orderStatuses: orders?.statuses || [], salesTrend: trend, facts,
+    collectionTrend: currentRevenue, comparison: { currentNet, previousNet }, supplierCount, productCount, stock,
+    categories: orders?.categories || [], suppliers,
+  };
 }

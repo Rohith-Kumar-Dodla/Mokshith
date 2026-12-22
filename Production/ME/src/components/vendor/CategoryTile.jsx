@@ -9,7 +9,7 @@ export function categoryPath(id) {
 }
 
 export default function CategoryTile({ category, childrenCategories = [], storefront = false }) {
-  const description = category.description === 'Browse ' + category.name + ' products' ? '' : category.description;
+  const description = category.description || 'Browse ' + category.name + ' products';
   const image = <CatalogImage src={category.storedImage || editorialCategoryImage(category.name)} alt="" />;
   if (storefront) return <VendorLinkCard to={categoryPath(category.id)} media={image} title={category.name} action="Browse category" />;
 

@@ -16,7 +16,7 @@ export default function Notifications() {
   const [failure, setFailure] = useState('');
   const [busy, setBusy] = useState(false);
   const inFlight = useRef(false);
-  const inbox = useNotifications({ page, limit: 20, read: read === '' ? undefined : read === 'read', category: category || undefined });
+  const inbox = useNotifications({ page, limit: 10, read: read === '' ? undefined : read === 'read', category: category || undefined });
   async function apply(operation) {
     if (inFlight.current) return;
     inFlight.current = true;
@@ -46,7 +46,7 @@ export default function Notifications() {
         {inbox.notifications.map((item) => <NotificationEntry key={item.id} item={item} busy={busy}
           onRead={() => apply(() => inbox.markAsRead(item.id))} />)}
       </ul>}
-      <Paginator page={page} pages={inbox.pagination?.pages} loading={inbox.loading} onPage={setPage} />
+      <Paginator page={page} pages={inbox.pagination?.pages} total={inbox.pagination?.total} loading={inbox.loading} onPage={setPage} />
     </Card>
   </div>;
 }

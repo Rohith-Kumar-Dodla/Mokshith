@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { getUserFacingErrorMessage } from '../../utils/apiResponse';
 import ProcurementPanel from '../admin/ProcurementPanel';
 import { useSearchParams } from 'react-router-dom';
-import { FiEye, FiPackage, FiCheckCircle, FiDollarSign, FiRefreshCw } from 'react-icons/fi';
+import { FiEye, FiPackage, FiCheckCircle, FiDollarSign } from 'react-icons/fi';
 import PageHeader from '../superadmin/PageHeader';
 import SearchBar from '../superadmin/SearchBar';
 import FilterDropdown from '../superadmin/FilterDropdown';
@@ -119,7 +119,7 @@ export default function SuperAdminOrderManagement({
   const buildListParams = useCallback((overrides = {}) => {
     const params = {
       page: overrides.page ?? page,
-      limit: overrides.limit ?? 20,
+      limit: overrides.limit ?? 10,
       search: debouncedSearch || undefined,
       status: selectedStatus !== 'all' ? selectedStatus : undefined,
       startDate: startDate || undefined,
@@ -332,16 +332,6 @@ export default function SuperAdminOrderManagement({
                 Reset filters ({activeFilterCount})
               </button>
             )}
-            <button
-              type="button"
-              onClick={() => {
-                loadOrders();
-                loadKpiCounts();
-              }}
-              className="inline-flex items-center gap-2 px-4 py-2.5 min-h-[44px] border rounded-lg text-sm hover:bg-gray-50"
-            >
-              <FiRefreshCw size={16} /> Refresh
-            </button>
           </div>
         </div>
       </Card>

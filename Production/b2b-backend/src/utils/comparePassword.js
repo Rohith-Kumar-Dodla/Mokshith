@@ -1,5 +1,6 @@
-import bcrypt from 'bcryptjs';
+import bcrypt from 'bcrypt';
+import legacyBcrypt from 'bcryptjs';
+import { runPasswordWork } from './hashPassword.js';
 
-export const comparePassword = async (password, hash) => {
-  return await bcrypt.compare(password, hash);
-};
+export const comparePassword = (password, hash) => runPasswordWork(() =>
+  (/^\$2[ab]\$/.test(hash) ? bcrypt : legacyBcrypt).compare(password, hash));

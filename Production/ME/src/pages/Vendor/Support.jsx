@@ -6,6 +6,7 @@ import supportService from '../../services/supportService';
 import { useRealtimeRefresh } from '../../hooks/useOrderStatusSync';
 import { getUserFacingErrorMessage } from '../../utils/apiResponse';
 import { purchaseDate, purchaseLabel } from '../../utils/postPurchase';
+import { Paginator } from '../../components/superadmin/OperationsView';
 
 const topics = {
   closure: 'Account closure request',
@@ -21,17 +22,24 @@ export default function Support() {
   const reference = params.get('reference')?.trim().slice(0, 100);
   const [data, setData] = useState({ loading: true, tickets: [], contact: {} });
   const [record, setRecord] = useState(null);
+  const [page, setPage] = useState(1);
+  const currentList = useRef(0);
   const [ticketError, setTicketError] = useState('');
   const currentTicket = useRef(0);
   const refresh = useCallback(async () => {
-    const [tickets, contact] = await Promise.allSettled([supportService.getMyTickets(), supportService.getContactInfo()]);
-    setData({
-      loading: false,
-      tickets: tickets.status === 'fulfilled' && Array.isArray(tickets.value) ? tickets.value : [],
-      contact: contact.status === 'fulfilled' ? contact.value || {} : {},
-      error: tickets.status === 'rejected' ? getUserFacingErrorMessage(tickets.reason, 'Unable to load your support cases.') : '',
-    });
-  }, []);
+    const request = ++currentList.current;
+    setData(current => ({ ...current, loading: true, error: '' }));
+    try {
+      const payload = await supportService.getMyTickets({ page, limit: 10 });
+      if (request !== currentList.current) return;
+      if (page > (payload?.pagination?.pages || 1)) return setPage(payload.pagination.pages);
+      setData(current => ({ ...current, loading: false, tickets: Array.isArray(payload) ? payload : payload?.tickets || [],
+        pagination: payload?.pagination }));
+    } catch (error) {
+      if (request === currentList.current) setData(current => ({ ...current, loading: false,
+        error: getUserFacingErrorMessage(error, 'Unable to load your support cases.') }));
+    }
+  }, [page]);
   const loadTicket = useCallback(async () => {
     if (!ticketId) return;
     const attempt = ++currentTicket.current;
@@ -43,7 +51,14 @@ export default function Support() {
       if (attempt === currentTicket.current) setTicketError(getUserFacingErrorMessage(failure, 'Unable to open this case.'));
     }
   }, [ticketId]);
-  useEffect(() => { refresh(); }, [refresh]);
+  useEffect(() => { refresh(); return () => { currentList.current += 1; }; }, [refresh]);
+  useEffect(() => {
+    let active = true;
+    supportService.getContactInfo().then(contact => {
+      if (active) setData(current => ({ ...current, contact: contact || {} }));
+    }).catch(() => {});
+    return () => { active = false; };
+  }, []);
   useEffect(() => { loadTicket(); return () => { currentTicket.current += 1; }; }, [loadTicket]);
   useRealtimeRefresh(events, () => { refresh(); loadTicket(); });
 
@@ -71,6 +86,7 @@ export default function Support() {
               <span className="vc-purchase-tag">{purchaseLabel(ticket.status)}</span>
               <Link className="vc-link" to={'?ticketId=' + ticket._id} aria-label={'Open ' + ticket.subject}>Open case <FiArrowRight aria-hidden="true" /></Link>
             </li>)}</ul>}
+          <Paginator page={page} pages={data.pagination?.pages || 1} total={data.pagination?.total} loading={data.loading} onPage={setPage} />
         </section>
         <aside className="vc-panel vc-post-section">
           <h2>Contact support</h2>

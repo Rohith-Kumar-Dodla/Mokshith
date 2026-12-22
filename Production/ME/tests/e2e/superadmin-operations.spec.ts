@@ -21,20 +21,20 @@ const allocationItem = {
   suppliers: [],
 };
 
-async function fixture(page: Page) {
-  await seedAuthenticatedSession(page, 'super-admin');
+async function fixture(page: Page, role: 'admin' | 'super-admin' = 'super-admin') {
+  await seedAuthenticatedSession(page, role);
   await mockNotifications(page);
   let received = 2;
   let returnStatus = 'REQUESTED';
   const writes: unknown[] = [];
   const receiving = () => ({
     managed: true, fullyReceived: received === 5, eligible: received === 5,
-    totalRequired: 5, totalReceived: received, lines: [{ productId: 'flour', required: 5, received }],
+    totalRequired: 5, totalReceived: received, lines: [{ productId: 'flour', required: 5, allocated: 5, received }],
   });
   const request = () => ({
     _id: requestId, supplierOrderNumber: 'TEST-SO-1', supplierId: { supplierName: 'Test Supplier' },
     status: received === 5 ? 'RECEIVED_AT_WAREHOUSE' : 'COLLECTED', totalSupplierCost: 400,
-    items: [{ _id: 'supplier-line', productNameSnapshot: 'Test Flour', quantity: 5, receivedQuantity: received, unitSupplierPrice: 80, subtotal: 400 }],
+    items: [{ _id: 'supplier-line', productId: 'flour', productNameSnapshot: 'Test Flour', quantity: 5, receivedQuantity: received, unitSupplierPrice: 80, subtotal: 400 }],
   });
   const returnRecord = () => ({
     _id: returnId, orderId: { ...order, paymentStatus: 'PAID', status: 'DELIVERED' }, customerId: order.userId,
@@ -49,17 +49,24 @@ async function fixture(page: Page) {
     const send = (data: unknown) => route.fulfill({ json: { success: true, data } });
     const pagination = { page: 1, limit: 20, pages: 1, total: 1 };
     if (endpoint === 'orders') {
-      const filtered = url.searchParams.get('deliveryFilter') === 'active' || ['COMPLETED', 'CANCELLED'].includes(url.searchParams.get('status') || '');
-      return send({ orders: filtered ? [] : [{ ...order, receiving: receiving() }], pagination: { ...pagination, total: filtered ? 0 : 1 } });
+      const filtered = ['delivery', 'completed'].includes(url.searchParams.get('bucket') || '');
+      return send({ orders: filtered ? [] : [{ ...order, receiving: receiving(), productCount: 1, receivedLines: Number(received === 5),
+        allocatedLines: 1, deliveryStage: received === 5 ? 'READY_FOR_DELIVERY' : 'AWAITING_PROCUREMENT' }],
+      summary: { total: 1, pending: Number(received < 5), delivery: 0, completed: 0 },
+      pagination: { ...pagination, total: filtered ? 0 : 1 } });
     }
     if (endpoint === 'orders/' + orderId) return send({ ...order, receiving: receiving() });
     if (['logistics/delivery-queue', 'logistics/history', 'admin/users'].includes(endpoint)) return send([]);
     if (endpoint === 'supplier-allocations') return send({ orders: [{
       orderId, orderNumber: order.orderNumber, companyName: 'Test Shop', createdAt: date, status: 'REQUESTS_SENT',
-      productCount: 1, receiving: receiving(), bucket: received === 5 ? 'fullyReceived' : 'partiallyReceived',
-    }], pages: 1, summary: { pendingAllocation: 0, ordersAwaitingProducts: Number(received < 5), readyForDelivery: Number(received === 5), awaitingProducts: 0, partiallyReceived: Number(received < 5), fullyReceived: Number(received === 5) } });
+      productCount: 1, receiving: receiving(), stage: 'FULLY_ALLOCATED', allocatedProducts: 1, pendingProducts: 0,
+      productCards: [{ productId: 'flour', name: 'Test Flour', category: 'Baking supplies', quantity: 5, remaining: 0, supplierCount: 1 }],
+      requestStates: [request().status], allocatedQuantity: 5, supplierCount: 1, dispatchedQuantity: 5,
+      outstandingQuantity: 5 - received, receivingState: received === 5 ? 'FULLY_RECEIVED' : 'PARTIALLY_RECEIVED',
+    }].filter(() => !url.searchParams.has('allocationStage') || url.searchParams.get('allocationStage') === 'FULLY_ALLOCATED'),
+    pages: 1, summary: { unallocated: 0, partiallyAllocated: 0, allocated: 1 } });
     if (endpoint === 'supplier-allocations/order/' + orderId) return send({
-      orderId, orderNumber: order.orderNumber, customer: order.userId, createdAt: date,
+      orderId, orderNumber: order.orderNumber, customer: order.userId, createdAt: date, canProcure: true,
       items: [allocationItem], status: 'REQUESTS_SENT', receiving: receiving(), requests: [request()],
     });
     if (endpoint === `supplier-orders/${requestId}/receipts`) {
@@ -112,7 +119,7 @@ for (const width of [320, 375, 768, 1024, 1280, 1440, 1920]) {
       await page.goto(root + route + (route === 'payments' ? '?startDate=2026-11-30' : ''));
       await expect(page.getByRole('heading', { name: heading, exact: true })).toBeVisible();
       if (table) await expect(page.getByRole('table', { name: table })).toBeVisible();
-      else await expect(page.getByRole('button', { name: 'Manage allocation for TEST-101' })).toBeVisible();
+      else await expect(page.getByRole('button', { name: /Test Flour.*TEST-101/ })).toBeVisible();
       expect(await page.evaluate(() => [
         document.documentElement.scrollWidth - innerWidth,
         document.querySelector('main')!.scrollWidth - document.querySelector('main')!.clientWidth,
@@ -129,21 +136,119 @@ test('partial receiving blocks assignment and complete receipt enables it after 
   await page.goto(root + 'orders');
   await page.getByRole('button', { name: 'Manage TEST-101' }).press('Enter');
   const orderDialog = page.getByRole('dialog');
-  await expect(orderDialog.getByText('2 of 5 received', { exact: true })).toBeVisible();
-  await expect(orderDialog.getByRole('link', { name: 'Assign delivery' })).toHaveCount(0);
-  await orderDialog.getByRole('link', { name: 'Go to Supplier Allocation' }).click();
-  const allocationDialog = page.getByRole('dialog');
-  await expect(allocationDialog.getByText('2 of 5 units received', { exact: true })).toBeVisible();
-  await allocationDialog.getByText(/TEST-SO-1 · Test Supplier · Collected/).click();
-  await allocationDialog.getByRole('button', { name: 'Record receipt', exact: true }).click();
+  await expect(orderDialog.getByText(/2 verified received/)).toBeVisible();
+  await expect(orderDialog.getByRole('button', { name: 'Assign Delivery Partner' })).toBeDisabled();
+  await orderDialog.getByRole('link', { name: 'Manage Supplier Procurement' }).click();
+  await expect(page.getByRole('button', { name: 'Supplier Deliveries & Receiving' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('progressbar', { name: 'Order warehouse progress' })).toHaveAttribute('value', '2');
+  await page.getByRole('button', { name: /Record receipt|Update Receiving Status/i }).click();
   const receipt = page.getByRole('dialog', { name: 'Record warehouse receipt' });
-  await receipt.getByRole('spinbutton').fill('3');
-  await receipt.getByRole('button', { name: 'Record warehouse receipt' }).click();
-  await expect(page.getByRole('status').filter({ hasText: 'fully received' })).toBeVisible();
-  expect(writes).toEqual([{ operationId: expect.any(String), items: [{ itemId: 'supplier-line', quantity: 3 }] }]);
+  await receipt.getByLabel('Delivered quantity').fill('3');
+  await receipt.getByLabel('Accepted quantity').fill('3');
+  await receipt.getByLabel('Damaged quantity').fill('1');
+  await receipt.getByRole('button', { name: 'Record receipt' }).click();
+  await expect(receipt.getByRole('alert')).toContainText('cannot exceed');
+  await receipt.getByLabel('Damaged quantity').fill('0');
+  await receipt.getByLabel('Delivery or invoice reference').fill('TEST-DELIVERY');
+  await receipt.getByRole('button', { name: 'Record receipt' }).click();
+  await expect(page.getByText('Procurement Received Successfully', { exact: true }).first()).toBeVisible();
+  expect(writes).toEqual([expect.objectContaining({ operationId: expect.any(String), deliveryReference: 'TEST-DELIVERY',
+    items: [{ itemId: 'supplier-line', delivered: 3, quantity: 3, damaged: 0, rejected: 0, shortage: 0 }] })]);
   await page.goto(root + 'orders');
   await page.getByRole('button', { name: 'Manage TEST-101' }).click();
-  await expect(page.getByRole('dialog').getByRole('link', { name: 'Assign delivery' })).toHaveAttribute('href', root + 'delivery-assignment?orderId=' + orderId);
+  await expect(page.getByRole('dialog').getByRole('link', { name: 'Assign Delivery Partner' })).toHaveAttribute('href', root + 'delivery-assignment?orderId=' + orderId);
+});
+
+test('the allocation summaries and filter drawer drive the procurement queue', async ({ page }) => {
+  await fixture(page);
+  await page.goto(root + 'supplier-allocation');
+  const totals = page.getByRole('region', { name: 'Supplier allocation totals' });
+  await expect(totals.getByRole('button')).toHaveCount(3);
+  await expect(totals.getByRole('button', { name: 'Allocated Orders 1', exact: true })).toBeVisible();
+  await totals.getByRole('button', { name: 'Unallocated Orders 0' }).click();
+  await expect(page.getByText('No orders match the current filters.')).toBeVisible();
+  await page.getByRole('button', { name: 'Filters (1)' }).click();
+  const filters = page.getByRole('dialog', { name: 'Filter orders' });
+  await filters.getByLabel('Allocation status').selectOption('FULLY_ALLOCATED');
+  await filters.getByLabel('Vendor name').fill('Test Shop');
+  await filters.getByRole('button', { name: 'Apply filters' }).click();
+  await expect(page.getByRole('button', { name: 'Remove Vendor name filter' })).toBeVisible();
+  await page.getByRole('button', { name: /Test Flour.*Baking supplies.*TEST-101/ }).click();
+  await expect(page.getByRole('heading', { name: /Product allocations/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Send via Email' })).toBeEnabled();
+});
+
+test('Admin can split an allocation inline and inspect receiving for that order', async ({ page }) => {
+  await fixture(page, 'admin');
+  await page.setViewportSize({ width: 375, height: 800 });
+  const rows: { _id: string; supplierProductId: string; supplierId: { supplierName: string }; quantity: number; unitSupplierPriceSnapshot: number }[] = [];
+  let allocated = 0;
+  const offers = [
+    { mappingId: 'mapping-a', supplierId: 'supplier-a', supplierName: 'Supplier A', availableQuantity: 10, currentSupplierPrice: 75 },
+    { mappingId: 'mapping-b', supplierId: 'supplier-b', supplierName: 'Supplier B', availableQuantity: 8, currentSupplierPrice: 80 },
+    { mappingId: 'mapping-c', supplierId: 'supplier-c', supplierName: 'Supplier C', availableQuantity: 8, currentSupplierPrice: 85 },
+  ].map((offer) => ({ ...offer, minimumOrderQuantity: 1, committedQuantity: 0 }));
+  await page.route(api + '/supplier-allocations', async (route) => {
+    if (route.request().method() !== 'POST') return route.fallback();
+    const { quantity, supplierProductId, idempotencyKey } = route.request().postDataJSON();
+    const offer = offers.find(({ mappingId }) => mappingId === supplierProductId)!;
+    const row = { _id: idempotencyKey, supplierProductId, supplierId: { supplierName: offer.supplierName },
+      quantity, unitSupplierPriceSnapshot: offer.currentSupplierPrice };
+    rows.push(row);
+    allocated += quantity;
+    await route.fulfill({ json: { success: true, data: row } });
+  });
+  await page.route(api + '/supplier-allocations/order/' + orderId, (route) => route.fulfill({ json: { success: true, data: {
+    orderId, orderNumber: order.orderNumber, customer: order.userId, createdAt: date, canProcure: true,
+    items: [{ ...allocationItem, allocations: rows, suppliers: offers, allocatedQuantity: allocated, remainingQuantity: 5 - allocated }],
+    status: 'PARTIALLY_ALLOCATED', receiving: { totalRequired: 5, totalReceived: 0, fullyReceived: false },
+    requests: allocated === 5 ? [{
+      _id: requestId, supplierOrderNumber: 'TEST-SO-1', status: 'COLLECTED', supplierId: { supplierName: 'Supplier A' },
+      items: [{ _id: 'supplier-line', productId: 'flour', productNameSnapshot: 'Test Flour', quantity: 2 }],
+    }] : [],
+  } } }));
+  await page.goto('/admin/supplier-allocation?orderId=' + orderId);
+  await expect(page.getByRole('button', { name: 'Send via WhatsApp' })).toBeDisabled();
+  for (const [name, value] of [['Supplier A', '2'], ['Supplier B', '2'], ['Supplier C', '1']]) {
+    const supplier = page.locator('form').filter({ has: page.getByLabel(`Quantity for ${name}`) });
+    await supplier.getByLabel(`Quantity for ${name}`).fill(value);
+    await supplier.getByRole('button', { name: 'Allocate' }).click();
+    await expect(supplier.getByLabel(`Quantity for ${name}`)).toHaveValue('');
+  }
+  await expect(page.getByRole('button', { name: 'Send via WhatsApp' })).toBeEnabled();
+  expect(rows.map(({ quantity }) => quantity)).toEqual([2, 2, 1]);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(375);
+  await page.getByRole('button', { name: 'Supplier Deliveries & Receiving' }).click();
+  await expect(page.getByRole('heading', { name: /Warehouse receiving/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Record receipt for Supplier A' })).toBeEnabled();
+});
+
+test('order cards and the filter drawer share the server-paginated list', async ({ page }) => {
+  await fixture(page);
+  await page.goto(root + 'orders');
+  const summary = page.getByRole('region', { name: 'Order totals' });
+  await expect(summary.getByRole('button')).toHaveCount(4);
+  const table = page.getByRole('table', { name: 'Vendor orders' });
+  await expect(table.getByRole('columnheader')).toHaveText(['Order ID', 'Vendor Name', 'No. of Products', 'Amount', 'Payment', 'Delivery Status', 'Order Status', 'Procurement', 'Actions']);
+  await summary.getByRole('button', { name: /In Delivery/ }).click();
+  await expect(page.getByText('No orders match your filters.')).toBeVisible();
+  await expect(summary.getByRole('button', { name: /In Delivery/ })).toHaveAttribute('aria-pressed', 'true');
+  await summary.getByRole('button', { name: /Total Orders/ }).click();
+  await page.getByRole('button', { name: 'Filters', exact: true }).click();
+  const drawer = page.getByRole('dialog', { name: 'Filter Orders' });
+  await drawer.getByLabel('Order status').selectOption('CONFIRMED');
+  await drawer.getByLabel('Vendor', { exact: true }).fill('Test Shop');
+  await drawer.getByLabel('Minimum amount').fill('500');
+  const sent = page.waitForRequest((request) => {
+    const url = new URL(request.url());
+    return url.pathname.endsWith('/orders') && url.searchParams.get('vendor') === 'Test Shop';
+  });
+  await drawer.getByRole('button', { name: 'Apply Filters' }).click();
+  const params = new URL((await sent).url()).searchParams;
+  expect(params.get('status')).toBe('CONFIRMED');
+  expect(params.get('minAmount')).toBe('500');
+  expect(params.get('limit')).toBe('10');
+  await expect(page.getByText('Vendor · Test Shop')).toBeVisible();
 });
 
 test('direct delivery assignment bookmarks retain the warehouse gate', async ({ page }) => {
@@ -178,7 +283,7 @@ test('supplier procurement and customer payments use separate records and URLs',
   const table = page.getByRole('table', { name: 'Supplier procurement transactions' });
   await expect(table).toContainText('TEST-SO-1');
   await expect(table).toContainText('Partially received');
-  await expect(table).toContainText('Unavailable');
+  await expect(table).toContainText('Awaiting verification');
   await table.getByRole('button', { name: 'View details' }).click();
   await expect(page.getByRole('dialog')).toContainText('2 of 5 received');
 });

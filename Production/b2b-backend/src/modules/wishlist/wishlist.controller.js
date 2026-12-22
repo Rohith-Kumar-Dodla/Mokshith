@@ -12,7 +12,7 @@ export const addToWishlist = asyncHandler(async (req, res) => {
 });
 
 export const getWishlist = asyncHandler(async (req, res) => {
-  const data = await service.getWishlist(req.user.id);
+  const data = await service.getWishlist(req.user.id, req.query);
   successResponse(res, data);
 });
 

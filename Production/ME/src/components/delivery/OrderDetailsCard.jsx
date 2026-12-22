@@ -13,7 +13,7 @@ const OrderDetailsCard = ({ order }) => {
         <div className="grid grid-cols-2 gap-3 sm:gap-4">
           <div>
             <p className="text-xs text-gray-500 mb-1">Order ID</p>
-            <p className="font-medium text-xs sm:text-sm text-gray-900">{order?.id}</p>
+            <p className="font-medium text-xs sm:text-sm text-gray-900">{order?.orderRef || order?.id}</p>
           </div>
           <div>
             <p className="text-xs text-gray-500 mb-1">Order Amount</p>
@@ -25,7 +25,7 @@ const OrderDetailsCard = ({ order }) => {
           </div>
           <div>
             <p className="text-xs text-gray-500 mb-1">Distance</p>
-            <p className="font-medium text-xs sm:text-sm text-gray-900">{order?.distance} km</p>
+            <p className="font-medium text-xs sm:text-sm text-gray-900">{order?.distance == null ? 'Unavailable' : `${order.distance} ${order.distanceUnit || 'km'}`}</p>
           </div>
         </div>
       </div>
@@ -91,13 +91,13 @@ const OrderDetailsCard = ({ order }) => {
           <div>
             <p className="text-xs text-gray-500 mb-1">Assigned Time</p>
             <p className="font-medium text-xs sm:text-sm text-gray-900">
-              {new Date(order?.assignedTime).toLocaleString()}
+              {order?.assignedTime ? new Date(order.assignedTime).toLocaleString('en-IN') : 'Unavailable'}
             </p>
           </div>
           <div>
             <p className="text-xs text-gray-500 mb-1">Estimated Delivery</p>
             <p className="font-medium text-xs sm:text-sm text-gray-900">
-              {new Date(order?.estimatedDelivery).toLocaleString()}
+              {order?.estimatedDelivery ? new Date(order.estimatedDelivery).toLocaleString('en-IN') : 'Unavailable'}
             </p>
           </div>
         </div>

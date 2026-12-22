@@ -276,7 +276,7 @@ export const changePassword = asyncHandler(async (req, res) => {
  * Logout
  */
 export const logout = asyncHandler(async (req, res) => {
-  const { refreshToken } = req.body;
+  const refreshToken = req.body?.refreshToken || req.cookies?.refreshToken;
 
   try {
     await authService.logout(refreshToken);
@@ -288,7 +288,8 @@ export const logout = asyncHandler(async (req, res) => {
       });
     }
   } catch (error) {
-    logger.error('Logout error (handled):', error);
+    logger.error('Logout revocation failed', { name: error.name });
+    throw new AppError('Unable to revoke the session. Please try again.', 503);
   }
 
   // Ensure any cookie-based refresh token is cleared in the browser.

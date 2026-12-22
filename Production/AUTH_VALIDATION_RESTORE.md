@@ -17,7 +17,13 @@ AUTH_STRICT_MODE=true
 VITE_AUTH_STRICT_MODE=true
 ```
 
-When unset, backend defaults to **strict mode** (`true`) for safety.
+Production enforces strict validation in both applications. The backend also defaults to strict mode when the variable is unset. Production requires shared Redis for authentication throttling and readiness. Configure `TRUST_PROXY_HOPS` to match the ingress chain, and restrict direct access to the application origin.
+
+Password recovery requires `RESEND_API_KEY`, `AUTH_RECOVERY_FROM` for a verified sender, and a trusted HTTPS `FRONTEND_URL`. Verify delivery in staging before enabling it. New links put the token in the fragment, and the frontend also accepts existing query-based links.
+
+Use `/health/ready` for load balancer admission and `/health/live` for process liveness. Confirm the configured MongoDB pool limits and the sparse `users.phone` index in staging before ramping login traffic. Use distinct access and refresh signing secrets shared consistently across replicas. Previously issued refresh credentials remain valid under their original stored digest and expiry.
+
+Run `node scripts/load/auth-capacity-probe.mjs` from `Production/b2b-backend` for the local, arrival-controlled authentication probe. It uses a temporary MongoDB instance and a unique namespace on the local Redis instance. Its 10,000 scheduled virtual users are bounded by an in-flight limit. Production capacity requires a separate multi-instance staging run.
 
 ---
 
@@ -28,7 +34,7 @@ When `AUTH_STRICT_MODE=true`, the following rules apply:
 | Rule | Description |
 |------|-------------|
 | Minimum length | 12 characters |
-| Maximum length | 128 characters |
+| Maximum length | 72 UTF-8 bytes for new bcrypt passwords |
 | Uppercase | At least one `A-Z` |
 | Lowercase | At least one `a-z` |
 | Number | At least one digit |

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { FiArrowRight, FiBriefcase, FiCreditCard, FiLayers, FiPackage, FiShoppingBag } from 'react-icons/fi';
 import DataTable from '../../components/superadmin/DataTable';
@@ -8,6 +8,7 @@ import orderService from '../../services/orderService';
 import superAdminService from '../../services/superAdminService';
 import { extractAdminOrdersResponse } from '../../utils/orderMapper';
 import { getUserFacingErrorMessage } from '../../utils/apiResponse';
+import useOrderStatusSync, { useRealtimeRefresh } from '../../hooks/useOrderStatusSync';
 
 const admin = '/super-admin/';
 const allocations = admin + 'supplier-allocation';
@@ -17,6 +18,8 @@ const count = new Intl.NumberFormat('en-IN');
 const inr = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 2, minimumFractionDigits: 0 });
 const number = (value, format = count) => value == null || !Number.isFinite(Number(value)) ? 'Unavailable' : format.format(value);
 const unpack = (result) => result.status === 'fulfilled' ? (result.value?.data ?? result.value) : undefined;
+const notificationEvents = ['notification'];
+const metricsEvent = event => /^(USER_|ADMIN_|INTERNAL_STAFF_|DELIVERY_PARTNER_|PRODUCT_|SUPPLIER_ARCHIVED$)/.test(event?.eventType || '');
 
 const orderColumns = [
   { key: 'orderNumber', label: 'Order' },
@@ -28,6 +31,24 @@ const orderColumns = [
 
 export default function Dashboard() {
   const [snapshot, setSnapshot] = useState(null);
+  const current = useRef(0);
+  const reloadSummary = useCallback(async () => {
+    const version = ++current.current;
+    const [stats, metrics] = await Promise.allSettled([superAdminService.getStats(), superAdminService.getMetrics()]);
+    if (version !== current.current) return;
+    setSnapshot(previous => previous && { ...previous, stats: unpack(stats) ?? previous.stats,
+      metrics: unpack(metrics) ?? previous.metrics });
+  }, []);
+
+  const reloadOrders = useCallback(async () => {
+    const [orders, allocation] = await Promise.allSettled([
+      orderService.getAllOrders({ page: 1, limit: 5 }), superAdminService.getSupplierAllocationMetrics(),
+    ]);
+    setSnapshot(previous => previous && { ...previous, allocation: unpack(allocation) ?? previous.allocation,
+      orders: orders.status === 'fulfilled' ? extractAdminOrdersResponse(orders.value).orders.slice(0, 5) : previous.orders });
+  }, []);
+  useRealtimeRefresh(notificationEvents, reloadSummary, metricsEvent);
+  useOrderStatusSync(() => { reloadSummary(); reloadOrders(); });
   useEffect(() => {
     let active = true;
     Promise.allSettled([
@@ -41,14 +62,13 @@ export default function Dashboard() {
         stats: unpack(stats), metrics: unpack(metrics), allocation: unpack(allocation),
         orders: orders.status === 'fulfilled' ? extractAdminOrdersResponse(orders.value).orders.slice(0, 5) : null,
         activity: Array.isArray(logs) ? logs.slice(0, 5) : [],
-        checked: stats.status === 'fulfilled' ? new Date() : null,
         error: failure && getUserFacingErrorMessage(failure.reason, 'Some business data could not be loaded.'),
       });
     });
-    return () => { active = false; };
+    return () => { active = false; current.current += 1; };
   }, []);
 
-  const { stats, metrics, allocation, orders, activity, checked, error } = snapshot || {};
+  const { stats, metrics, allocation, orders, activity, error } = snapshot || {};
   const cards = [
     ['Total Revenue', number(stats?.revenue, inr), FiCreditCard],
     ['Total Orders', number(stats?.orders), FiPackage, ordersPath],
@@ -65,22 +85,20 @@ export default function Dashboard() {
     ['Fully allocated', 'fullyAllocated'], ['Requests pending', 'requestsPending'],
     ['Requests sent', 'requestsSent'], ['Awaiting warehouse', 'awaitingWarehouse'],
   ];
+  const largestAllocationCount = Math.max(1, ...allocationCounts.map(([, key]) => Number(allocation?.[key]) || 0));
 
   return (
     <div className="sa-page">
-      <div className="sa-page-heading">
+      <div className="sa-page-heading sa-overview-heading">
         <div>
           <h1>Business Overview</h1><p>Track business performance, orders and supplier operations.</p>
-          {checked && <time className="sa-timestamp mt-2 block" dateTime={checked.toISOString()}>
-            Data loaded {checked.toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })}
-          </time>}
         </div>
         <Link className="sa-button" to="/supplier-dashboard"><FiBriefcase aria-hidden="true" /> Open Supplier Dashboard <FiArrowRight aria-hidden="true" /></Link>
       </div>
       {error && <p role="alert" className="sa-error">{error}</p>}
       <section className="sa-metrics" aria-label="Business metrics" aria-busy={!snapshot}>
-        {cards.map(([label, value, Icon, to]) => (
-          <article className="sa-metric" key={label}>
+        {cards.map(([label, value, Icon, to], index) => (
+          <article className="sa-metric sa-overview-metric" data-accent={['revenue', 'orders', 'vendors', 'products'][index]} key={label}>
             <Icon aria-hidden="true" />
             <h2>{to ? <Link className="hover:underline" to={to}>{label}</Link> : label}</h2>
             <strong>{snapshot ? value : 'Loading…'}</strong>
@@ -99,9 +117,15 @@ export default function Dashboard() {
         </section>
         <section className="sa-panel sa-panel-pad" aria-labelledby="supplier-operations-title">
           <div className="sa-section-heading"><h2 id="supplier-operations-title">Supplier Operations</h2><Link className="sa-link" to={allocations}>View Allocations <FiArrowRight aria-hidden="true" /></Link></div>
-          <dl className="sa-counts">{allocationCounts.map(([label, key]) => (
-            <div key={key}><dt>{label}</dt><dd>{snapshot ? number(allocation?.[key]) : 'Loading…'}</dd></div>
-          ))}</dl>
+          <dl className="sa-allocation-summary">{allocationCounts.map(([label, key]) => {
+            const value = allocation?.[key];
+            return <div key={key} data-stage={key}>
+              <dt>{label}</dt><dd>{snapshot ? number(value) : 'Loading…'}</dd>
+              {value != null && <span className="sa-allocation-bar" aria-hidden="true">
+                <span style={{ width: `${Math.max(0, Number(value) || 0) / largestAllocationCount * 100}%` }} />
+              </span>}
+            </div>;
+          })}</dl>
         </section>
       </div>
 

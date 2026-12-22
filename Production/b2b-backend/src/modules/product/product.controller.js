@@ -2,6 +2,7 @@ import { asyncHandler } from '../../utils/asyncHandler.js';
 import * as service from './product.service.js';
 import { successResponse } from '../../utils/responseHandler.js';
 import { replaceStoredImage, applyUploadedImage } from '../../utils/imageUpload.utils.js';
+import { removeCatalogueProduct } from './productRemoval.service.js';
 import { logger } from '../../config/logger.js';
 import AppError from '../../errors/AppError.js';
 import { ROLES } from '../../constants/roles.js';
@@ -80,7 +81,7 @@ export const getProducts = asyncHandler(async (req, res) => {
 });
 
 export const getProductById = asyncHandler(async (req, res) => {
-  const product = await service.getProductById(req.params.id, { customer: true });
+  const product = await service.getProductById(req.params.id, { customer: true, vendorDiscovery: req.query.discovery === 'vendor' });
   successResponse(res, product);
 });
 
@@ -104,7 +105,9 @@ export const updateProduct = asyncHandler(async (req, res) => {
 });
 
 export const deleteProduct = asyncHandler(async (req, res) => {
-  const result = await service.deleteProduct(req.params.id, { userId: req.user?._id, role: req.user?.role });
+  const result = req.query.permanent === 'true'
+    ? await removeCatalogueProduct(req.params.id, req.user._id, req.query.version)
+    : await service.deleteProduct(req.params.id, { userId: req.user?._id, role: req.user?.role });
   successResponse(res, result, result.message);
 });
 

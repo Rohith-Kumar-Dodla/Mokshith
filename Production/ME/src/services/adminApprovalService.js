@@ -6,8 +6,8 @@ const adminApprovalService = {
     return response.data;
   },
 
-  getPending: async () => {
-    const response = await api.get('/admin-approvals/pending');
+  getPending: async (params, signal) => {
+    const response = await (params ? api.get('/admin-approvals/pending', { params, signal }) : api.get('/admin-approvals/pending'));
     return response.data;
   },
 

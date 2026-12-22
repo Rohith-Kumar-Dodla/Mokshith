@@ -1,7 +1,8 @@
 import Payment from '../modules/payment/payment.model.js';
+import Refund from '../modules/payment/refund.model.js';
 import { withPaymentOperation } from '../modules/order/paymentOperation.js';
 import Order from '../modules/order/order.model.js';
-import { reconcileGatewayPayment } from '../modules/payment/payment.service.js';
+import { reconcileGatewayPayment, reconcileOrderRefund } from '../modules/payment/payment.service.js';
 import { logger } from '../config/logger.js';
 
 export async function reconcilePayments() {
@@ -33,6 +34,19 @@ export async function reconcilePayments() {
     } finally {
       await Payment.updateOne({ _id: payment._id, status: { $in: ['PENDING', 'INITIATED'] } },
         { $set: { 'metadata.lastReconciliationAt': new Date() } }).catch(() => {});
+    }
+  }
+  const refunds = await Refund.find({ returnRequestId: null, status: 'PROCESSING', razorpayPaymentId: { $type: 'string' },
+    updatedAt: { $lt: new Date(Date.now() - 60 * 1000) } }).sort({ updatedAt: 1 }).limit(25);
+  for (const refund of refunds) {
+    try {
+      const result = await reconcileOrderRefund(refund);
+      if (result.status !== 'PROCESSING') processed++;
+    } catch (error) {
+      if (error.code === 'PAYMENT_OPERATION_BUSY') continue;
+      failed++;
+      logger.warn('Refund reconciliation needs attention', { refundId: refund._id });
+      await Refund.updateOne({ _id: refund._id, status: 'PROCESSING' }, { $set: { 'metadata.lastReconciliationAt': new Date() } }).catch(() => {});
     }
   }
   return { processed, failed };

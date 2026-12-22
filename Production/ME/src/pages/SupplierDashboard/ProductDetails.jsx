@@ -1,3 +1,4 @@
+import { displayProductSku } from '../../utils/productMapper';
 import { useCallback, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { inr, ListState, OperationsHeading, OperationsTable, OpsStatus, Summary, useOperationsResource } from '../../components/superadmin/OperationsView';
@@ -57,7 +58,7 @@ export default function ProductDetails() {
   ];
   return <div className="sa-page">
     <Link className="sa-link" to="/supplier-dashboard/products">Back to Products</Link>
-    <OperationsHeading title={product?.name || 'Procurement product'} description={product ? [product.sku, product.category?.name, product.unit, product.packSize].filter(Boolean).join(' · ') : ''}
+    <OperationsHeading title={product?.name || 'Procurement product'} description={product ? [displayProductSku(product.sku), product.category?.name, product.unit, product.packSize].filter(Boolean).join(' · ') : ''}
       refresh={resource.refresh} loading={resource.loading} />
     {message && !editing && <p role={message.error ? 'alert' : 'status'} className={message.error ? 'sa-error' : 'sa-success'}>{message.text}</p>}
     {!product ? <div className="sa-panel"><ListState resource={resource} empty="This procurement product is unavailable." /></div> : <>

@@ -1,38 +1,59 @@
 import { EntryLink, useStorefrontAccess } from './StorefrontAccess';
-import { useEffect, useRef, useState } from 'react';
-import { ChevronDown, Grid2X2, Heart, Search, ShoppingCart, UserRound } from 'lucide-react';
-import { Link, useLocation } from 'react-router-dom';
+import { useEffect, useId, useRef, useState } from 'react';
+import { ChevronLeft, ChevronRight, Heart, Search, ShoppingCart, UserRound } from 'lucide-react';
+import { Link } from 'react-router-dom';
 import BrandMark from '../../components/BrandMark';
-import { catalogLink } from './catalog';
+import { catalogLink, editorialCategoryImage } from './catalog';
+import CatalogImage from './CatalogImage';
 
-export default function StorefrontHeader({ accountLabel, showShoppingActions, cartCount, categories, query, categoryId, hasOffers }) {
+export default function StorefrontHeader({ accountLabel, showShoppingActions, cartCount, categories, query, categoryId }) {
   const { enter } = useStorefrontAccess();
-  const { key: locationKey } = useLocation();
   const [search, setSearch] = useState(query);
-  const departments = useRef(null);
+  const [compact, setCompact] = useState(() => window.scrollY > 120);
+  const rail = useRef(null);
+  const railId = useId();
+  const [edges, setEdges] = useState({ start: true, end: true });
 
   useEffect(() => {
-    if (departments.current) departments.current.open = false;
-  }, [locationKey]);
-
-  useEffect(() => {
-    function dismissOutside(event) {
-      const menu = departments.current;
-      if (menu?.open && !menu.contains(event.target)) menu.open = false;
+    const nav = rail.current;
+    function update() {
+      const start = nav.scrollLeft <= 1;
+      const end = nav.scrollLeft >= nav.scrollWidth - nav.clientWidth - 1;
+      setEdges(current => current.start === start && current.end === end ? current : { start, end });
     }
-    document.addEventListener('pointerdown', dismissOutside);
-    return () => document.removeEventListener('pointerdown', dismissOutside);
-  }, []);
+    const observer = new ResizeObserver(update);
+    observer.observe(nav);
+    for (const link of nav.children) observer.observe(link);
+    nav.addEventListener('scroll', update, { passive: true });
+    update();
+    return () => {
+      observer.disconnect();
+      nav.removeEventListener('scroll', update);
+    };
+  }, [categories]);
 
+  function scrollCategories(direction) {
+    const nav = rail.current;
+    nav.scrollBy({ left: direction * nav.clientWidth * 0.8,
+      behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
+  }
+
+  useEffect(() => {
+    function update() {
+      setCompact(current => current ? window.scrollY > 60 : window.scrollY > 120);
+    }
+    window.addEventListener('scroll', update, { passive: true });
+    update();
+    return () => window.removeEventListener('scroll', update);
+  }, []);
   function submitSearch(event) {
     event.preventDefault();
     enter(catalogLink({ query: search.trim() }));
   }
 
   return (
-    <header className="dd-header">
+    <header className={`dd-header${compact ? ' dd-header-compact' : ''}`}>
       <a className="dd-skip" href="#main">Skip to main content</a>
-      <div className="dd-topline"><div className="dd-shell"><span>Wholesale marketplace for businesses</span><Link to="/#how-it-works">How it works</Link></div></div>
       <div className="dd-shell dd-header-row">
         <Link to="/" className="dd-brand"><BrandMark /></Link>
         <form className="dd-search" role="search" onSubmit={submitSearch}>
@@ -53,35 +74,23 @@ export default function StorefrontHeader({ accountLabel, showShoppingActions, ca
           </>}
         </nav>
       </div>
-      <div className="dd-nav-border">
-        <div className="dd-shell dd-nav-layout">
-        <details className="dd-menu" ref={departments} onBlur={(event) => {
-          if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) {
-            event.currentTarget.open = false;
-          }
-        }} onKeyDown={(event) => {
-          if (event.key === 'Escape' && event.currentTarget.open) {
-            event.currentTarget.open = false;
-            event.currentTarget.querySelector('summary')?.focus();
-          }
-        }}>
-          <summary><Grid2X2 size={17} aria-hidden="true" /> Departments <ChevronDown size={15} aria-hidden="true" /></summary>
-          <nav aria-label="All departments">
-            <EntryLink to="/#categories">Shop by category</EntryLink>
-            {categories.map((category) => <EntryLink key={category.id} to={catalogLink({ categoryId: category.id })}>{category.name}</EntryLink>)}
-            <EntryLink to="/#bulk">Bulk buying</EntryLink>
-            {hasOffers && <EntryLink to="/#active-offer">Offers</EntryLink>}
+      <div className="dd-nav-border dd-category-bar">
+        <div className="dd-shell dd-category-controls">
+          <button type="button" className="dd-category-arrow" aria-controls={railId} aria-label="Scroll categories left"
+            disabled={edges.start} onClick={() => scrollCategories(-1)}><ChevronLeft size={20} aria-hidden="true" /></button>
+          <nav id={railId} ref={rail} className="dd-category-nav" aria-label="Shop departments">
+            {categories.map(category => (
+              <EntryLink key={category.id} to={catalogLink({ categoryId: category.id })}
+                aria-current={categoryId === category.id ? 'true' : undefined}>
+                <span className="dd-nav-image" aria-hidden="true">
+                  <CatalogImage src={category.storedImage} alt="" fallback={<CatalogImage src={editorialCategoryImage(category.name)} alt="" />} />
+                </span>
+                <span>{category.name}</span>
+              </EntryLink>
+            ))}
           </nav>
-        </details>
-        <nav className="dd-category-nav" aria-label="Shop departments">
-          <EntryLink to={catalogLink()} className="dd-all-products"><Grid2X2 size={17} aria-hidden="true" /> All products</EntryLink>
-          {categories.map((category) => (
-            <EntryLink key={category.id} to={catalogLink({ categoryId: category.id })} className="dd-department-shortcut"
-              aria-current={categoryId === category.id ? 'true' : undefined}>{category.name}</EntryLink>
-          ))}
-          <EntryLink to="/#bulk" className="dd-department-shortcut">Bulk buying</EntryLink>
-          {hasOffers && <EntryLink to="/#active-offer" className="dd-department-shortcut">Offers</EntryLink>}
-        </nav>
+          <button type="button" className="dd-category-arrow" aria-controls={railId} aria-label="Scroll categories right"
+            disabled={edges.end} onClick={() => scrollCategories(1)}><ChevronRight size={20} aria-hidden="true" /></button>
         </div>
       </div>
     </header>

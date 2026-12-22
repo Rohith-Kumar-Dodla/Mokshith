@@ -6,11 +6,19 @@ import {
 } from '../../config/authStrictMode.js';
 import { vendorAddressJoiSchema } from '../../schemas/address.schema.js';
 
+// Authentication accepts JSON strings as supplied, including passwords and numeric OTPs.
+export const validateAuth = schemaFactory => (req, res, next) => {
+  const { error, value } = schemaFactory().validate({ body: req.body || {} }, { abortEarly: false });
+  if (error) return res.status(400).json({ success: false, message: error.details.map(detail => detail.message).join(', '), data: null });
+  req.body = value.body;
+  next();
+};
+
 // RE-ENABLE BEFORE PRODUCTION: strict Joi rules used when AUTH_STRICT_MODE=true
 const strictPasswordField = () => Joi.string()
   .min(AUTH_STRICT_PASSWORD_MIN_LENGTH)
   .required()
-  .pattern(/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[@$!%*?&])[A-Za-z\d@$!%*?&]/)
+  .pattern(/^(?=[\s\S]*[a-z])(?=[\s\S]*[A-Z])(?=[\s\S]*\d)(?=[\s\S]*[!@#$%^&*()_+\-=\[\]{};':"\\|,.<>/?])/)
   .messages({
     'string.min': `Password must be at least ${AUTH_STRICT_PASSWORD_MIN_LENGTH} characters long`,
     'string.pattern.base':
@@ -37,12 +45,12 @@ const gstField = () => Joi.string()
 
 export const getRegisterSchema = () => Joi.object({
   body: Joi.object({
-    name: Joi.string().min(2).required().messages({
+    name: Joi.string().trim().min(2).max(100).required().messages({
       'string.min': 'Name must be at least 2 characters long',
     }),
     businessName: Joi.string().trim().min(2).max(200).required(),
     ownerName: Joi.string().trim().min(2).max(100).required(),
-    email: Joi.string().email().required(),
+    email: Joi.string().trim().lowercase().email().max(254).required(),
     password: passwordField(),
     mobile: Joi.string().pattern(/^[0-9]{10}$/).required().messages({
       'string.pattern.base': 'Mobile number must be exactly 10 digits',
@@ -55,7 +63,7 @@ export const getRegisterSchema = () => Joi.object({
   }).unknown(false),
 });
 
-const loginIdentifierSchema = Joi.string().custom((value, helpers) => {
+const loginIdentifierSchema = Joi.string().trim().lowercase().max(254).custom((value, helpers) => {
   const isEmail = Joi.string().email().validate(value).error === undefined;
   const isMobile = /^[0-9]{10}$/.test(value);
 
@@ -72,7 +80,7 @@ export const getLoginSchema = () => Joi.object({
   body: Joi.object({
     mobile: loginIdentifierSchema.optional(),
     identifier: loginIdentifierSchema.optional(),
-    password: Joi.string().required(),
+    password: Joi.string().max(1024).required(),
   }).or('mobile', 'identifier'),
 });
 
@@ -87,13 +95,13 @@ export const getVerify2FASchema = () => Joi.object({
 
 export const getEnable2FAVerifySchema = () => Joi.object({
   body: Joi.object({
-    code: Joi.string().length(6).required(),
+    code: Joi.string().pattern(/^\d{6}$/).required(),
   }),
 });
 
 export const getChangePasswordSchema = () => Joi.object({
   body: Joi.object({
-    oldPassword: Joi.string().required(),
+    oldPassword: Joi.string().max(1024).required(),
     newPassword: passwordField(),
   }),
 });
@@ -106,10 +114,13 @@ export const getForgotPasswordSchema = () => Joi.object({
 
 export const getResetPasswordSchema = () => Joi.object({
   body: Joi.object({
-    token: Joi.string().required(),
+    token: Joi.string().hex().length(64).required(),
     newPassword: passwordField(),
   }),
 });
+
+export const refreshSchema = () => Joi.object({ body: Joi.object({ refreshToken: Joi.string().max(4096).optional() }) });
+export const disable2FASchema = () => Joi.object({ body: Joi.object({ password: Joi.string().max(1024).required() }) });
 
 // Backward-compatible exports (resolved lazily via validate middleware factories)
 export const registerSchema = getRegisterSchema;

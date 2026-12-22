@@ -1,8 +1,8 @@
 import api from './api';
 
 const inventoryService = {
-  getInventory: async () => {
-    const response = await api.get('/inventory');
+  getInventory: async (params, signal) => {
+    const response = await (params ? api.get('/inventory', { params, signal }) : api.get('/inventory'));
     return response.data;
   },
 

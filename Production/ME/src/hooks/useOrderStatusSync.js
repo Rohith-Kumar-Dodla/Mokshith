@@ -4,6 +4,7 @@ import authService from '../services/authService';
 import { AUTH_SESSION_CHANGED, getAccessToken, getAuthSessionKey } from '../utils/authStorage';
 
 const ORDER_EVENTS = [
+  'order:operationsUpdated',
   'order:statusUpdated',
   'order:paymentCollected',
   'payment:success',
@@ -88,7 +89,10 @@ export function useRealtimeRefresh(events, refresh, acceptsEvent) {
 
   useEffect(() => {
     const connection = sharedConnection ??= openConnection();
-    if (!connection) return undefined;
+    if (!connection) {
+      const interval = window.setInterval(() => callback.current?.(), 15000);
+      return () => window.clearInterval(interval);
+    }
     const { socket } = connection;
     connection.subscribers += 1;
     let connectedBefore = socket.connected;
@@ -112,8 +116,12 @@ export function useRealtimeRefresh(events, refresh, acceptsEvent) {
     socket.on('connect', onConnect);
     events.forEach((event) => socket.on(event, onEvent));
     connection.syncSession();
+    const interval = window.setInterval(() => {
+      if (!socket.connected && getAccessToken()) callback.current?.();
+    }, 15000);
 
     return () => {
+      window.clearInterval(interval);
       window.clearTimeout(pending);
       socket.off('connect', onConnect);
       events.forEach((event) => socket.off(event, onEvent));

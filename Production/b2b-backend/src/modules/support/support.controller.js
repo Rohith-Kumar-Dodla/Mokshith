@@ -17,7 +17,7 @@ export const createTicket = asyncHandler(async (req, res) => {
 });
 
 export const getMyTickets = asyncHandler(async (req, res) => {
-  const tickets = await service.getMyTickets(req.user._id);
+  const tickets = await service.getMyTickets(req.user._id, req.query);
   successResponse(res, tickets);
 });
 

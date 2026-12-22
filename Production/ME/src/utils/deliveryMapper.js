@@ -79,7 +79,10 @@ export function mapShipmentToDeliveryOrder(shipment) {
     status: mapLogisticsStatus(shipment.status),
     backendStatus: shipment.status,
     priority: derivePriority(shipment),
-    assignedTime: shipment.createdAt || shipment.updatedAt,
+    assignedTime: shipment.assignedAt || currentOffer?.createdAt || null,
+    acceptedAt: shipment.acceptedAt || currentOffer?.acceptedAt || null,
+    pickedAt: shipment.pickedAt || null,
+    startedAt: shipment.startedAt || null,
     estimatedDelivery: shipment.estimatedDelivery,
     distanceKm,
     distanceUnit,
@@ -152,22 +155,23 @@ export function mapHistoryItem(shipment) {
   const mapped = mapShipmentToDeliveryOrder(shipment);
   if (!mapped) return null;
 
-  const deliveredAt = shipment.deliveredAt || shipment.updatedAt || shipment.createdAt;
-  const earnings = mapped.deliveryAmount;
+  const deliveredAt = shipment.completedAt || shipment.deliveredAt || null;
+  const earnings = ['delivered', 'completed'].includes(mapped.status) ? mapped.deliveryAmount : null;
 
   return {
+    ...mapped,
     id: mapped.id,
     vendor: mapped.vendor,
     deliveryLocation: mapped.deliveryLocation,
     status: ['delivered', 'completed'].includes(mapped.status) ? 'delivered' : mapped.status,
     completedAt: deliveredAt,
-    date: deliveredAt,
+    date: deliveredAt || (['failed', 'rejected'].includes(mapped.status) ? shipment.updatedAt : null),
     earnings,
     orderAmount: mapped.orderAmount,
     distance: mapped.distanceKm,
     distanceKm: mapped.distanceKm,
     distanceUnit: mapped.distanceUnit,
-    deliveryAmount: mapped.deliveryAmount,
+    deliveryAmount: earnings,
     rating: null,
     raw: shipment,
   };
@@ -250,7 +254,7 @@ function formatRelativeTime(value) {
 export function computeDeliveryAnalytics(assignments = [], history = []) {
   const active = assignments.filter((order) => order.status !== 'delivered');
   const completedToday = history.filter((item) => {
-    if (!item.completedAt) return false;
+    if (item.status !== 'delivered' || !item.completedAt) return false;
     const date = new Date(item.completedAt);
     const today = new Date();
     return date.toDateString() === today.toDateString();

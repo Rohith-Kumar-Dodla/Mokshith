@@ -8,67 +8,26 @@ import useCategories from '../../hooks/useCategories';
 import useWishlist from '../../hooks/useWishlist';
 import productService from '../../services/productService';
 import { unwrapApiData } from '../../utils/apiResponse';
-import { mapBackendProducts } from '../../utils/productMapper';
+import { mapBackendProduct } from '../../utils/productMapper';
 import CatalogImage from './CatalogImage';
 import StorefrontHeader from './StorefrontHeader';
 import { AdvantageStrip, BusinessNeeds, BusinessSections, Discovery, StorefrontHero } from './StorefrontEditorial';
 import StorefrontProductCard from './StorefrontProductCard';
-import { catalogLink, editorialCategoryImage, parentCategoryId } from './catalog';
+import { OriginalBrands, CampaignBanner, AppPromotion, ExploreProducts, useHomepageMerchandising } from './StorefrontMerchandising';
+import { catalogLink, parentCategoryId } from './catalog';
+import CategoryShelf from './CategoryShelf';
 import './home.css';
 
-const PAGE_SIZE = 8;
-function CategoryShelf({ categories, loading, error, retry, products, allCategories }) {
-  const parentById = new Map(allCategories.map((category) => [category.id, parentCategoryId(category)]));
-  const productImages = new Map();
-  products.forEach((product) => {
-    if (product.imageUrl && !productImages.has(product.categoryId)) productImages.set(product.categoryId, product.imageUrl);
-    const parent = parentById.get(product.categoryId);
-    if (parent && product.imageUrl && !productImages.has(parent)) productImages.set(parent, product.imageUrl);
-  });
-
-  return (
-    <section className="dd-section" id="categories" aria-labelledby="categories-title">
-      <div className="dd-section-heading">
-        <h2 id="categories-title">Shop by category</h2>
-        <EntryLink to={catalogLink()} className="dd-text-link">All products <ArrowRight size={16} aria-hidden="true" /></EntryLink>
-      </div>
-      {!loading && !categories.length && (
-        <div className="dd-category-empty">
-          <p>{error ? 'Departments are temporarily unavailable.' : 'No departments are listed yet.'}</p>
-          {error && <button type="button" onClick={retry} className="dd-text-link">Retry departments</button>}
-        </div>
-      )}
-      {(loading || categories.length > 0) && <ul className="dd-category-shelf" aria-busy={loading}>
-        {loading ? Array.from({ length: 6 }, (_, index) => (
-          <li className="dd-skeleton dd-category-skeleton" key={index} aria-hidden="true" />
-        )) : categories.map((category) => {
-          const initials = <span className="dd-category-initial" aria-hidden="true">{category.name.slice(0, 2)}</span>;
-          return (
-            <li key={category.id}>
-              <EntryLink to={catalogLink({ categoryId: category.id })} className="dd-category-card">
-                <span className="dd-category-image">
-                  <CatalogImage src={category.storedImage || productImages.get(category.id)} alt=""
-                    fallback={<CatalogImage src={editorialCategoryImage(category.name)} alt="" fallback={initials} />} />
-                </span>
-                <span>{category.name}</span><ArrowUpRight size={16} aria-hidden="true" />
-              </EntryLink>
-            </li>
-          );
-        })}
-      </ul>}
-    </section>
-  );
-}
-
-function useHomeCatalog(query, categoryId, page) {
+const PAGE_SIZE = 10;
+function useHomeCatalog(query, categoryId, page, collection, limit, discovery) {
   const [attempt, setAttempt] = useState(0);
   const [response, setResponse] = useState(null);
-  const key = JSON.stringify([query, categoryId, page, attempt]);
+  const key = JSON.stringify([query, categoryId, page, collection, limit, discovery, attempt]);
 
   useEffect(() => {
     const controller = new AbortController();
     productService.getAllProducts({
-      page, limit: PAGE_SIZE, search: query || undefined, categoryId: categoryId || undefined,
+      page, limit, discovery, collection: collection || undefined, search: query || undefined, categoryId: categoryId || undefined,
     }, { signal: controller.signal, bustCache: attempt > 0 })
       .then((response) => {
         const payload = unwrapApiData(response);
@@ -76,7 +35,7 @@ function useHomeCatalog(query, categoryId, page) {
         if (!Array.isArray(rows)) throw new Error('Unexpected product response');
         if (!controller.signal.aborted) {
           setResponse({ key, result: {
-            products: mapBackendProducts(rows).filter((product) => product.id),
+            products: rows.filter(Boolean).map(row => ({ ...mapBackendProduct(row), brand: row.brand || null })).filter(product => product.id),
             pagination: payload?.pagination ?? payload?.data?.pagination,
           } });
         }
@@ -85,7 +44,7 @@ function useHomeCatalog(query, categoryId, page) {
         if (!controller.signal.aborted) setResponse({ key, result: { error: true } });
       });
     return () => controller.abort();
-  }, [query, categoryId, page, attempt, key]);
+  }, [query, categoryId, page, collection, limit, discovery, attempt, key]);
 
   function retry() {
     setAttempt((value) => value + 1);
@@ -94,7 +53,7 @@ function useHomeCatalog(query, categoryId, page) {
   return { result: response?.key === key ? response.result : null, retry };
 }
 
-function ProductShelf({ query, categoryId, page, category, subcategories, headingRef, commerce, result, retry }) {
+function ProductShelf({ query, categoryId, page, collection, category, subcategories, headingRef, commerce, result, retry }) {
   const products = result?.products ?? [];
   const pagination = result?.pagination;
   const promoted = !query && !categoryId && page === 1
@@ -106,11 +65,11 @@ function ProductShelf({ query, categoryId, page, category, subcategories, headin
       <div className="dd-section-heading">
         <div>
           <h2 id="catalog-title" ref={headingRef} tabIndex={-1}>
-            {query ? `Results for “${query}”` : category?.name || 'Wholesale catalog'}
+            {query ? `Results for “${query}”` : category?.name || (collection ? 'Branded products' : 'Wholesale catalog')}
           </h2>
           {!query && !categoryId && <p>Explore current stock, pack sizes and order minimums.</p>}
         </div>
-        {(query || categoryId || page > 1) && <EntryLink to={catalogLink()} className="dd-text-link">Clear filters <ArrowRight size={16} aria-hidden="true" /></EntryLink>}
+        {(query || categoryId || collection || page > 1) && <EntryLink to={catalogLink()} className="dd-text-link">Clear filters <ArrowRight size={16} aria-hidden="true" /></EntryLink>}
       </div>
       {subcategories.length > 0 && (
         <nav className="dd-subcategories" aria-label="Subcategories">
@@ -138,11 +97,11 @@ function ProductShelf({ query, categoryId, page, category, subcategories, headin
             <p>{result.error ? 'We couldn’t load the catalog.' : 'No products found.'}</p>
             {result.error ? (
               <button type="button" className="dd-button dd-button-primary" onClick={retry}>Try again</button>
-            ) : (query || categoryId || page > 1) && <EntryLink to={catalogLink()} className="dd-text-link">Browse all products</EntryLink>}
+            ) : (query || categoryId || collection || page > 1) && <EntryLink to={catalogLink()} className="dd-text-link">Browse all products</EntryLink>}
           </div>
         ) : (
           <>
-            {!query && !categoryId && page === 1 && <h3 className="dd-featured-title">Featured products</h3>}
+            {!query && !categoryId && !collection && page === 1 && <h3 className="dd-featured-title">Featured products</h3>}
             <div className="dd-product-grid">
               {products.map((product) => <StorefrontProductCard key={product.id} product={product} commerce={commerce} />)}
             </div>
@@ -151,20 +110,22 @@ function ProductShelf({ query, categoryId, page, category, subcategories, headin
       </div>
       {(pagination?.hasPrevPage || pagination?.hasNextPage) && (
         <nav className="dd-pagination" aria-label="Catalog pages">
-          {pagination.hasPrevPage && <EntryLink to={catalogLink({ query, categoryId, page: pagination.prevPage })} className="dd-text-link"><ArrowLeft size={16} aria-hidden="true" /> Previous</EntryLink>}
+          {pagination.hasPrevPage && <EntryLink to={catalogLink({ query, categoryId, collection, page: pagination.prevPage })} className="dd-text-link"><ArrowLeft size={16} aria-hidden="true" /> Previous</EntryLink>}
           <span>Page {pagination.currentPage}</span>
-          {pagination.hasNextPage && <EntryLink to={catalogLink({ query, categoryId, page: pagination.nextPage })} className="dd-text-link">Next <ArrowRight size={16} aria-hidden="true" /></EntryLink>}
+          {pagination.hasNextPage && <EntryLink to={catalogLink({ query, categoryId, collection, page: pagination.nextPage })} className="dd-text-link">Next <ArrowRight size={16} aria-hidden="true" /></EntryLink>}
         </nav>
       )}
     </section>
   );
 }
 
-function Home({ query, categoryId, page }) {
+function Home({ query, categoryId, page, collection }) {
   const { hash, key: locationKey } = useLocation();
-  const { result, retry } = useHomeCatalog(query, categoryId, page);
+  const config = useHomepageMerchandising();
+  const isCollectionPage = !query && !categoryId && !collection && page === 1 && !["#catalog", "#bulk"].includes(hash) && !hash.startsWith("#product-");
+  const { result, retry } = useHomeCatalog(query, categoryId, page, collection, isCollectionPage ? 12 : PAGE_SIZE,
+    isCollectionPage ? 'homepage' : undefined);
   const products = result?.products ?? [];
-  const isCollectionPage = !query && !categoryId && page === 1;
   const headingRef = useRef(null);
   const { isAuthenticated, loading: authLoading, canOrder } = useStorefrontAccess();
   const { itemCount, addToCart, actionLoading: cartBusy } = useCart({ autoLoad: canOrder });
@@ -172,6 +133,9 @@ function Home({ query, categoryId, page }) {
   const { categories, loading: categoriesLoading, refreshing, error: categoryError, refetch } = useCategories();
   const visibleCategories = categories.filter((category) => category.id && category.status === 'active');
   const departments = visibleCategories.filter((category) => !parentCategoryId(category));
+  const featuredCategories = config?.categoryIds?.length
+    ? config.categoryIds.map(id => visibleCategories.find(category => category.id === id)).filter(Boolean)
+    : [...departments, ...visibleCategories.filter(category => parentCategoryId(category))];
   const childCategories = categoryId ? visibleCategories.filter((category) => parentCategoryId(category) === categoryId) : [];
   const accountLabel = authLoading ? 'Account' : isAuthenticated ? 'Dashboard' : 'Sign in';
   const commerce = canOrder ? {
@@ -180,10 +144,10 @@ function Home({ query, categoryId, page }) {
   } : !authLoading && !isAuthenticated ? null : undefined;
 
   useEffect(() => {
-    if (hash === '#catalog') {
+    if (hash === '#catalog' || hash === '#bulk') {
       headingRef.current?.focus({ preventScroll: true });
       headingRef.current?.scrollIntoView({ block: 'start' });
-    } else if (hash.startsWith('#product-') || ['#categories', '#features', '#how-it-works', '#bulk', '#collections', '#faq', '#solutions', '#new-arrivals', '#active-offer'].includes(hash)) {
+    } else if (hash.startsWith('#product-') || ['#categories', '#features', '#how-it-works', '#bulk', '#collections', '#faq', '#solutions', '#business-needs', '#new-arrivals', '#active-offer'].includes(hash)) {
       document.getElementById(hash.slice(1))?.scrollIntoView({ block: 'start' });
     }
   }, [hash, locationKey, categoriesLoading]);
@@ -191,23 +155,24 @@ function Home({ query, categoryId, page }) {
   return (
     <div className="dd-home">
       <StorefrontHeader key={query} accountLabel={accountLabel} showShoppingActions={authLoading || !isAuthenticated || canOrder} cartCount={canOrder ? itemCount : 0}
-        categories={departments} categoryId={categoryId} query={query} hasOffers={isCollectionPage && products.some((product) => product.activePromotion?.name && product.stock >= product.minimumOrderQuantity)} />
+        categories={visibleCategories} categoryId={categoryId} query={query} />
       <main id="main" className="dd-shell" tabIndex={-1}>
-        <StorefrontHero />
-        <AdvantageStrip />
-        <CategoryShelf categories={departments.length ? departments : visibleCategories} loading={categoriesLoading || refreshing}
-          error={categoryError} retry={refetch} products={products} allCategories={visibleCategories} />
-        <ProductShelf query={query} categoryId={categoryId} result={result} retry={retry}
+        {isCollectionPage ? <>
+          <StorefrontHero />
+          <AdvantageStrip />
+          <CategoryShelf categories={featuredCategories} loading={categoriesLoading || refreshing}
+            error={categoryError} retry={refetch} products={products} allCategories={visibleCategories} />
+          <OriginalBrands config={config} />
+          <ExploreProducts result={result} retry={retry} commerce={commerce} />
+          <CampaignBanner categories={visibleCategories} campaign={config?.campaign} />
+          <AppPromotion app={config?.app} />
+          {hash === '#collections' && <Discovery category={departments.find(department => /\b(packaging|paper bags|takeout)\b/i.test(department.name))} />}
+          {hash === '#business-needs' && <BusinessNeeds categories={departments} />}
+          {hash === '#new-arrivals' && <ProductCollection id="new-arrivals" title="New arrivals" result={result} entries={products.slice(0, 4)} empty="No new products are listed yet." />}
+          <BusinessSections isAuthenticated={isAuthenticated} informationOnly={['#features', '#how-it-works', '#solutions'].includes(hash)} />
+        </> : <>{hash === '#bulk' && <ProductCollection id="bulk" title="Bulk buying essentials" result={result} entries={products.filter(product => product.promotionEligibility?.bulk || product.minimumOrderQuantity > 1)} empty="No bulk-eligible products are listed on this catalog page." />}<ProductShelf collection={collection} query={query} categoryId={categoryId} result={result} retry={retry}
           page={page} category={visibleCategories.find((category) => category.id === categoryId)}
-          headingRef={headingRef} commerce={commerce} subcategories={childCategories} />
-        <Discovery category={departments.find((department) => /\b(packaging|paper bags|takeout)\b/i.test(department.name))} />
-        <ProductCollection id="bulk" title="Bulk buying essentials" result={isCollectionPage ? result : null} filtered={!isCollectionPage}
-          entries={products.filter((product) => product.promotionEligibility?.bulk || product.minimumOrderQuantity > 1)}
-          empty="No bulk-eligible products are listed on this catalog page." />
-        <BusinessNeeds categories={departments} />
-        {isCollectionPage && <ProductCollection id="new-arrivals" title="New arrivals" result={result}
-          entries={products.slice(0, 4)} empty="No new products are listed yet." />}
-        <BusinessSections isAuthenticated={isAuthenticated} />
+          headingRef={headingRef} commerce={commerce} subcategories={childCategories} /></>}
       </main>
       <Footer accountLabel={accountLabel} canOrder={canOrder} />
     </div>
@@ -245,7 +210,8 @@ function StorefrontPage() {
   const rawCategoryId = canOrder ? params.get('categoryId') || '' : '';
   const categoryId = !query && /^[a-f0-9]{24}$/i.test(rawCategoryId) ? rawCategoryId.toLowerCase() : '';
   const page = canOrder ? Math.min(1000, Math.max(1, Number.parseInt(params.get('page'), 10) || 1)) : 1;
-  return <Home query={query} categoryId={categoryId} page={page} />;
+  const collection = canOrder && /^[a-z0-9-]{1,100}$/.test(params.get('collection') || '') ? params.get('collection') : '';
+  return <Home query={query} categoryId={categoryId} page={page} collection={collection} />;
 }
 
 export default function StorefrontRoute() {

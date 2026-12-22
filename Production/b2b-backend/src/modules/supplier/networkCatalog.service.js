@@ -16,7 +16,7 @@ const activeMapping = { availabilityStatus: 'ACTIVE', 'supplier.status': 'ACTIVE
 export async function listProducts({ search, categoryId, supplierId, productId, status, view = 'unique', page = 1, limit = 20 }) {
   page = Number(page);
   limit = Number(limit);
-  const filter = {};
+  const filter = { catalogRemovedAt: null };
   if (productId) filter._id = id(productId);
   if (categoryId && categoryId !== 'all') filter.categoryId = id(categoryId);
   if (search) filter.$or = [{ name: regex(search) }, { sku: regex(search) }];
@@ -40,7 +40,7 @@ export async function listProducts({ search, categoryId, supplierId, productId, 
       { $match: mappingFilter },
       { $lookup: { from: Supplier.collection.name, localField: 'supplierId', foreignField: '_id', as: 'supplier' } },
       { $unwind: '$supplier' },
-      { $match: { 'supplier.isDeleted': { $ne: true } } },
+      { $match: { 'supplier.isDeleted': { $ne: true }, 'supplier.archivedAt': null } },
       { $project: { supplierId: 1, supplierCategoryId: 1, quantity: 1, currentSupplierPrice: 1, minimumOrderQuantity: 1, availabilityStatus: 1,
         'supplier._id': 1, 'supplier.supplierName': 1, 'supplier.companyName': 1, 'supplier.status': 1 } },
     ], as: 'associations' } },
@@ -83,13 +83,14 @@ export async function createDraft(data, actorId) {
 }
 
 export async function configureDraft(productId, data, actorId) {
-  const existing = await Product.findOne({ _id: productId, catalogScope: CATALOG_SCOPE.SUPPLIER_ONLY }).select('categoryId updatedAt');
+  const existing = await Product.findOne({ _id: productId, catalogScope: CATALOG_SCOPE.SUPPLIER_ONLY, catalogRemovedAt: null }).select('categoryId updatedAt +createdBySupplierId');
   if (!existing) throw new AppError('Procurement product unavailable or already published.', 404);
+  if (existing.createdBySupplierId) throw new AppError('Configure supplier-created products from the staff catalogue.', 409);
   const { publish, price, description, moq, gst } = data;
   if (publish && !await Category.exists({ _id: existing.categoryId, procurementOnly: { $ne: true }, isActive: true })) {
     throw new AppError('Publish the active product category before publishing this listing.', 409);
   }
-  const updated = await Product.findOneAndUpdate({ _id: productId, catalogScope: CATALOG_SCOPE.SUPPLIER_ONLY, updatedAt: existing.updatedAt },
+  const updated = await Product.findOneAndUpdate({ _id: productId, catalogScope: CATALOG_SCOPE.SUPPLIER_ONLY, catalogRemovedAt: null, updatedAt: existing.updatedAt },
     { price, description, moq, gst, ...(publish && { catalogScope: CATALOG_SCOPE.CUSTOMER, isActive: true }) }, { new: true, runValidators: true });
   if (!updated) throw new AppError('Product changed. Refresh and try again.', 409);
   await logAction({ userId: actorId, action: publish ? 'PROCUREMENT_PRODUCT_PUBLISHED' : 'PROCUREMENT_PRODUCT_CONFIGURED',

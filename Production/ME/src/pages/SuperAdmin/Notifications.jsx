@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { FiBell, FiCheck, FiCreditCard, FiPackage, FiRefreshCw, FiTruck, FiUsers } from 'react-icons/fi';
+import { FiBell, FiCheck, FiCreditCard, FiPackage, FiTruck, FiUsers } from 'react-icons/fi';
 import { FilterSelect, ListState, Paginator, dateLabel } from '../../components/superadmin/OperationsView';
 import { readable } from '../../components/superadmin/ManagementView';
 import useNotifications from '../../hooks/useNotifications';
@@ -57,7 +57,6 @@ export default function Notifications() {
     <header className="sa-page-heading"><div><h1>Notifications</h1><p>Stay informed about important platform activity.</p></div>
       <div className="flex flex-wrap gap-2">
         <button className="sa-action" type="button" disabled={busy || !inbox.unreadCount} onClick={() => act()}><FiCheck aria-hidden="true" /> Mark all as read</button>
-        <button className="sa-action" type="button" disabled={busy || inbox.loading} onClick={inbox.refreshNotifications}><FiRefreshCw aria-hidden="true" /> Refresh</button>
       </div>
     </header>
     {actionError && <p role="alert" className="sa-error">{actionError}</p>}

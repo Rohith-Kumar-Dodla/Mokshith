@@ -44,25 +44,23 @@ const readStockRows = (productId, session) =>
 export async function getAvailableStockByProduct(productIds) {
   const ids = [...new Set(productIds.map(String))].filter(id => mongoose.isValidObjectId(id));
   if (!ids.length) return new Map();
-  const now = new Date(Date.now());
   const rows = await Inventory.aggregate([
     { $match: { productId: { $in: ids.map(id => new mongoose.Types.ObjectId(id)) } } },
-    { $project: {
-      productId: 1,
-      free: { $max: [0, { $subtract: [
-        '$stock', { $add: [
-          { $ifNull: ['$reservedStock', 0] },
-          { $sum: { $map: {
-            input: { $filter: { input: { $ifNull: ['$checkoutHolds', []] }, cond: { $gt: ['$$this.expiresAt', now] } } },
-            in: '$$this.quantity',
-          } } },
-        ] },
-      ] }] },
-    } },
+    { $project: { productId: 1, free: availableStockExpression(new Date(Date.now())) } },
     { $group: { _id: '$productId', stock: { $sum: '$free' } } },
   ]);
   return new Map(rows.map(row => [String(row._id), row.stock]));
 }
+
+export const availableStockExpression = (now) => ({ $max: [0, { $subtract: [
+  '$stock', { $add: [
+    { $ifNull: ['$reservedStock', 0] },
+    { $sum: { $map: {
+      input: { $filter: { input: { $ifNull: ['$checkoutHolds', []] }, cond: { $gt: ['$$this.expiresAt', now] } } },
+      in: '$$this.quantity',
+    } } },
+  ] },
+] }] });
 
 const syncInventoryTotalToProduct = async (productId, { session } = {}) => {
   for (let attempt = 0; attempt < (session ? 1 : 5); attempt++) {
@@ -194,37 +192,25 @@ export async function backfillMissingProductInventory() {
 }
 
 // ➕ Add Stock
-export const addStock = async ({ productId, warehouseId, stock }) => {
+export const addStock = async ({ productId, warehouseId, stock }, { session } = {}) => {
   if (stock <= 0) {
     throw new AppError('Stock must be greater than 0', 400);
   }
 
-  const product = await Product.findById(productId).select('_id');
+  const product = await Product.findById(productId).select('_id').session(session ?? null);
   if (!product) {
     throw new AppError('Product not found', 404);
   }
 
-  const warehouse = await Warehouse.findById(warehouseId).select('_id');
+  const warehouse = await Warehouse.findById(warehouseId).select('_id').session(session ?? null);
   if (!warehouse) {
     throw new AppError('Warehouse not found', 404);
   }
 
-  let inventory = await repo.findInventory(productId, warehouseId);
-
-  if (!inventory) {
-    const created = await repo.createInventory({
-      productId,
-      warehouseId,
-      stock,
-      reservedStock: 0,
-      reorderLevel: DEFAULT_REORDER_LEVEL,
-    });
-    await syncInventoryTotalToProduct(productId);
-    return created;
-  }
-
-  const updated = await Inventory.findByIdAndUpdate(inventory._id, { $inc: { stock, version: 1 } }, { returnDocument: 'after' });
-  await syncInventoryTotalToProduct(productId);
+  const updated = await Inventory.findOneAndUpdate({ productId, warehouseId }, {
+    $inc: { stock, version: 1 }, $setOnInsert: { reservedStock: 0, reorderLevel: DEFAULT_REORDER_LEVEL },
+  }, { upsert: true, returnDocument: 'after', session });
+  await syncInventoryTotalToProduct(productId, { session });
   return updated;
 };
 
@@ -242,6 +228,8 @@ export const getInventory = async (options = {}) => {
   const rows = await repo.findAll(options);
   return rows.filter((row) => row.productId && row.productId.isActive !== false);
 };
+
+export const getInventoryPage = options => repo.findPage(options);
 
 // 🔄 Update Stock
 export const updateStock = async ({ productId, warehouseId, stock, type = 'SET' }, { session } = {}) => {
@@ -615,8 +603,25 @@ export async function finalizeReservation(orderId, { session: transaction } = {}
   }, transaction);
 }
 
-export async function releaseReservation(orderId) {
-  const current = await reservationOrder(orderId);
+export async function restoreConsumedReservation(orderId, { session }) {
+  const hold = (await reservationOrder(orderId, session))?.inventoryReservation;
+  if (hold?.state !== 'CONSUMED' || !hold.allocations.length) return [];
+  const allocations = hold.allocations;
+  const inventoryIds = [...new Set(allocations.map(row => String(row.inventoryId)))];
+  const existing = await Inventory.find({ _id: { $in: inventoryIds } }).select('_id productId').session(session).lean();
+  const products = new Map(existing.map(row => [String(row._id), String(row.productId)]));
+  if (allocations.some(row => products.get(String(row.inventoryId)) !== String(row.productId))) return [];
+
+  for (const row of allocations) {
+    await Inventory.updateOne({ _id: row.inventoryId }, { $inc: { stock: row.quantity, version: 1 } }, { session });
+  }
+  for (const productId of new Set(products.values())) await syncInventoryTotalToProduct(productId, { session });
+  const restoredAt = new Date();
+  return allocations.map(({ productId, quantity }) => ({ productId, quantity, restoredAt }));
+}
+
+export async function releaseReservation(orderId, { session: outerSession } = {}) {
+  const current = await reservationOrder(orderId, outerSession);
   if (current?.inventoryReservation?.state !== 'HELD') return true;
   return withInventoryTransaction(async session => {
     const order = await reservationOrder(orderId, session);
@@ -631,5 +636,5 @@ export async function releaseReservation(orderId) {
       $set: { 'inventoryReservation.state': hold.expiresAt.getTime() <= Date.now() ? 'EXPIRED' : 'RELEASED' },
     }, { session, timestamps: false });
     return true;
-  });
+  }, outerSession);
 }

@@ -3,7 +3,6 @@ import { Bar, BarChart, CartesianGrid, Line, LineChart, ResponsiveContainer, Too
 import DataTable from '../../components/superadmin/DataTable';
 import { readable } from '../../components/superadmin/ManagementView';
 import { inr, ListState, Summary, useOperationsResource } from '../../components/superadmin/OperationsView';
-import { FiRefreshCw } from 'react-icons/fi';
 import superAdminService from '../../services/superAdminService';
 
 const presets = [[1, 'Today'], [7, 'Last 7 days'], [30, 'Last 30 days'], [90, 'Last 90 days'], [0, 'Custom range']];
@@ -22,6 +21,17 @@ const statusColumns = [{ key: 'key', label: 'Status', render: readable }, { key:
 const productColumns = [{ key: 'name', label: 'Product' }, { key: 'unitsSold', label: 'Units ordered' },
   { key: 'orders', label: 'Orders' }, { key: 'revenue', label: 'Line value', render: inr }];
 const paymentColumns = [{ key: 'method', label: 'Method', render: readable }, { key: 'count', label: 'Records' }, { key: 'amount', label: 'Collected amount', render: inr }];
+
+function groupTrend(rows, interval, field) {
+  const groups = new Map();
+  for (const row of rows) {
+    const week = new Date(row.date + 'T00:00:00Z');
+    week.setUTCDate(week.getUTCDate() - (week.getUTCDay() + 6) % 7);
+    const date = interval === 'Weekly' ? week.toISOString().slice(0, 10) : interval === 'Monthly' ? row.date.slice(0, 7) : row.date;
+    groups.set(date, (groups.get(date) || 0) + row[field]);
+  }
+  return Array.from(groups, ([date, value]) => ({ date, [field]: value }));
+}
 
 function ReportTable({ title, rows, columns, empty = 'No records in this period.', description }) {
   return <section className="sa-panel" aria-label={title}>
@@ -57,6 +67,7 @@ function ReportChart({ title, description, rows, value, category, columns, bar =
 
 export default function Analytics() {
   const [tab, setTab] = useState('Overview');
+  const [interval, setInterval] = useState('Daily');
   const [preset, setPreset] = useState(30);
   const [period, setPeriod] = useState(() => getPeriod(30));
   const [custom, setCustom] = useState(period);
@@ -72,12 +83,12 @@ export default function Analytics() {
   const { collectionsByMethod, procurementStatuses, deliveryStatuses, returnsByStatus } = facts;
   const completed = count(orderStatuses, completedStatuses, 'status');
   const cancelled = count(orderStatuses, ['CANCELLED'], 'status');
-  const orderTrend = <ReportChart title="Order volume" description="Orders created per day in the selected period (IST)." rows={salesTrend}
+  const orderTrend = <ReportChart title="Order volume" description="Orders created in the selected period (IST)." rows={groupTrend(salesTrend, interval, 'orders')}
     category="date" value="orders" columns={[{ key: 'date', label: 'Date (IST)' }, { key: 'orders', label: 'Orders' }]} />;
 
   return <div className="sa-page">
     <header className="sa-page-heading"><div><h1>Reports &amp; Analytics</h1><p>Understand your business performance and operational trends.</p></div>
-      <button className="sa-action" type="button" onClick={resource.refresh} disabled={resource.loading}><FiRefreshCw aria-hidden="true" /> Refresh</button></header>
+      </header>
     <section className="sa-panel" aria-label="Reporting period">
       <div className="sa-ops-toolbar">
         <label>Reporting period<select value={preset} onChange={(event) => {
@@ -100,13 +111,30 @@ export default function Analytics() {
     </nav>
     {!data ? <div className="sa-panel"><ListState resource={resource} empty="No reports available." /></div> : <>
       {tab === 'Overview' && <>
-        <Summary label="Business overview" items={[['Total orders', sales.orders], ['Customer collections', inr(facts.collections)],
-          ['Supplier payments', 'Unavailable', 'Supplier settlement ledger unavailable'], ['Active vendors', facts.activeVendors, 'Vendors with a delivered or completed order']]} />
+        <Summary label="Business overview" items={[
+          ['Total orders', sales.orders], ['Net customer collections', inr(data.comparison?.currentNet)],
+          ['Average order value', sales.orders ? inr(sales.grossRevenue / sales.orders) : '—'],
+          ['Active customers', facts.activeVendors], ['Active suppliers', data.supplierCount],
+          ['Published products', data.productCount], ['Pending orders', count(orderStatuses, pendingStatuses, 'status')],
+          ['Successful payments', facts.successfulCount],
+        ]} />
+        <section className="sa-panel p-4"><label>Trend interval <select value={interval} onChange={(event) => setInterval(event.target.value)}>
+          {['Daily', 'Weekly', 'Monthly'].map((value) => <option key={value}>{value}</option>)}
+        </select></label></section>
         {orderTrend}
+        <ReportChart title="Net collections over time" description="Customer payments and COD collected, less completed refunds."
+          rows={groupTrend(data.collectionTrend || [], interval, 'net')} value="net" category="date" monetary
+          columns={[{ key: 'date', label: 'Period' }, { key: 'net', label: 'Net collections', render: inr }]} />
+        <Summary label="Revenue comparison" items={[
+          ['Selected period', inr(data.comparison?.currentNet)], ['Previous equal-length period', inr(data.comparison?.previousNet)],
+          ['Change', data.comparison ? inr(data.comparison.currentNet - data.comparison.previousNet) : '—'],
+        ]} />
       </>}
       {tab === 'Orders' && <>
         <Summary label="Order metrics" items={[['Completed', completed], ['Cancelled', cancelled], ['Pending', count(orderStatuses, pendingStatuses, 'status')],
-          ['In delivery', count(orderStatuses, transitStatuses, 'status')], ['Completion rate', percent(completed, sales.orders), 'Completed or delivered ÷ orders created'],
+          ['Processing', count(orderStatuses, ['CONFIRMED', 'PROCESSING', 'PACKED', 'READY_TO_DISPATCH'], 'status')],
+          ['Dispatched / in delivery', count(orderStatuses, transitStatuses, 'status')], ['Return requests', count(returnsByStatus)],
+          ['Completion rate', percent(completed, sales.orders), 'Completed or delivered ÷ orders created'],
           ['Cancellation rate', percent(cancelled, sales.orders), 'Cancelled ÷ orders created'],
           ['Average order value', sales.orders ? inr(sales.grossRevenue / sales.orders) : '—', 'Booked order totals ÷ orders created']]} />
         {orderTrend}
@@ -115,16 +143,25 @@ export default function Analytics() {
       {tab === 'Financials' && <>
         <Summary label="Financial metrics" items={[['Customer collections', inr(facts.collections)], ['Pending payments', inr(facts.pending)],
           ['Completed refunds', inr(facts.refunded)], ['Net collections after refunds', inr(facts.netCollections)],
-          ['Supplier payments', 'Unavailable'], ['Outstanding supplier obligations', 'Unavailable']]} />
+          ['Gross order value', inr(sales.grossRevenue)], ['Failed transactions', facts.failedCount],
+          ['COD collected', inr(collectionsByMethod?.find((method) => method.method === 'COD')?.amount ?? 0)]]} />
         <ReportChart title="Collections by payment method" description="INR from successful payment records and dated COD collections in the selected period."
           rows={collectionsByMethod} value="amount" category="method" columns={paymentColumns} bar monetary />
         <p className="text-sm text-slate-600">Payment and refund periods use record creation dates. COD uses the recorded collection date.</p>
       </>}
       {tab === 'Products' && <>
+        <ReportChart title="Product demand over time" description="Units ordered across the catalogue in the selected period."
+          rows={groupTrend(salesTrend, interval, 'units')} value="units" category="date"
+          columns={[{ key: 'date', label: 'Period' }, { key: 'units', label: 'Units ordered' }]} />
         <ReportTable title="Top products by units ordered" description="Ranked by order-line quantity across orders placed in this period."
           rows={data.topSellingProducts} columns={productColumns} />
         <ReportTable title="Top products by order-line value" rows={data.products} columns={productColumns} />
         <ReportTable title="Lowest ordered quantities" rows={data.lowSellingProducts} columns={productColumns} />
+        <ReportTable title="Category sales" rows={data.categories} columns={[
+          { key: 'name', label: 'Category' }, { key: 'quantity', label: 'Units ordered' }, { key: 'revenue', label: 'Order-line value', render: inr },
+        ]} />
+        {['low', 'out'].map((level) => <ReportTable key={level} title={level === 'low' ? 'Low stock' : 'Out of stock'} rows={data.stock?.[level]}
+          columns={[{ key: 'name', label: 'Product' }, { key: 'sku', label: 'SKU' }, { key: 'available', label: 'Available to sell' }]} />)}
       </>}
       {tab === 'Vendors' && <>
         <Summary label="Vendor metrics" items={[['New vendor registrations', facts.vendorRegistrations], ['Active vendors', facts.activeVendors],
@@ -137,7 +174,11 @@ export default function Analytics() {
           ['Rejected requests', count(procurementStatuses, ['REJECTED'])], ['Outstanding requested units', facts.outstandingSupplierUnits, 'Open request quantities still to be received'],
           ['Allocation cost snapshots', inr(procurement.procurementCost), 'Sourced quantities × allocation price']]} />
         <ReportTable title="Supplier requests by current status" rows={procurementStatuses} columns={statusColumns} />
-        <p className="text-sm text-slate-600">Supplier payments and outstanding settlement balances require a supplier settlement ledger.</p>
+        <ReportTable title="Supplier procurement" rows={data.suppliers} columns={[
+          { key: 'name', label: 'Supplier' }, { key: 'requests', label: 'Requests' }, { key: 'pending', label: 'Open' },
+          { key: 'received', label: 'Accepted units' }, { key: 'completed', label: 'Completed' },
+          { key: 'commitment', label: 'Procurement value', render: inr },
+        ]} />
       </>}
       {tab === 'Delivery' && <>
         <Summary label="Delivery metrics" items={[['Completed shipments', count(deliveryStatuses, completedStatuses)],

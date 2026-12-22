@@ -23,12 +23,13 @@ import { monitoringMiddleware, errorRateTracker } from './middlewares/monitoring
 
 import { sentryRequestHandler, sentryTracingHandler, sentryErrorHandler } from './config/sentry.js';
 import { healthCheck, livenessProbe, readinessProbe, getMetrics, redisOnlyProbe } from './controllers/health.controller.js';
-import jwt from 'jsonwebtoken';
+import { verifyToken } from './modules/auth/auth.token.js';
+import { findUserById } from './modules/auth/auth.repository.js';
 import { logger } from './config/logger.js';
 import { ROLES } from './constants/roles.js';
 
 /** Metrics require SUPER_ADMIN bearer token OR METRICS_TOKEN header — never public in production. */
-const metricsGate = (req, res, next) => {
+const metricsGate = async (req, res, next) => {
   const metricsToken = process.env.METRICS_TOKEN;
   const provided = req.headers['x-metrics-token'];
   if (metricsToken && provided && provided === metricsToken) {
@@ -41,8 +42,9 @@ const metricsGate = (req, res, next) => {
     if (!bearer) {
       return res.status(401).json({ success: false, message: 'Unauthorized' });
     }
-    const decoded = jwt.verify(bearer, process.env.JWT_SECRET);
-    if (decoded.role !== ROLES.SUPER_ADMIN && decoded.role !== 'SUPER_ADMIN') {
+    const decoded = verifyToken(bearer);
+    const user = await findUserById(decoded.id);
+    if (!user || user.isDeleted || user.role !== ROLES.SUPER_ADMIN || (user.activeSessionId || null) !== (decoded.sessionId || null)) {
       return res.status(403).json({ success: false, message: 'Forbidden' });
     }
     return next();
@@ -94,7 +96,7 @@ mountHealthRoutes('/api/v1/health');
 app.get('/api/v1/health/redis', corsConfig, redisOnlyProbe);
 
 // 🔥 Trust proxy (important for Render / cloud deployments)
-app.set('trust proxy', 1);
+app.set('trust proxy', Number(process.env.TRUST_PROXY_HOPS ?? 1));
 
 // 🔥 Sentry request handler (MUST be first middleware)
 app.use(sentryRequestHandler());
@@ -143,6 +145,7 @@ securityMiddleware(app);
 app.use(cookieParser());
 
 // 🔥 Body parsers with size limits
+app.use(['/api/v1/auth', '/api/auth'], express.json({ limit: '32kb' }), express.urlencoded({ extended: false, limit: '32kb', parameterLimit: 30 }));
 app.use(express.json({
   limit: '10mb', // Prevent large payload attacks
   verify: (req, _res, buf) => {

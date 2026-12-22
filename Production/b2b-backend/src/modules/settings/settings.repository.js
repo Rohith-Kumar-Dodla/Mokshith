@@ -12,3 +12,8 @@ export const getSetting = (key) =>
 
 export const getAllSettings = () =>
   Settings.find({});
+
+export const replaceSetting = (snapshot, value) =>
+  Settings.findOneAndUpdate({ _id: snapshot._id, value: { $eq: snapshot.value } }, { $set: { value } }, { returnDocument: 'after' });
+
+export const insertSetting = (key, value) => Settings.create({ key, value });

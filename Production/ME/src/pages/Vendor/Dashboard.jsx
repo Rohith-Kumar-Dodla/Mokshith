@@ -1,106 +1,138 @@
-import { useMemo } from 'react';
+﻿import { useMemo } from 'react';
 import { Link, useOutletContext } from 'react-router-dom';
-import { FiArrowRight, FiPackage } from 'react-icons/fi';
-import ProductCard from '../../components/vendor/ProductCard';
-import CategoryTile from '../../components/vendor/CategoryTile';
-import DiscoveryShelf from '../../components/vendor/DiscoveryShelf';
-import { VendorLinkCard } from '../../components/vendor/VendorCard';
-import { selectHomeProducts } from '../../utils/vendorDiscovery';
-import { StorefrontNotice, useStorefrontActions } from '../../components/vendor/StorefrontFeedback';
-import { heroImage, parentCategoryId } from '../Home/catalog';
-import useProducts from '../../hooks/useProducts';
-import useCategories from '../../hooks/useCategories';
-import useOrders from '../../hooks/useOrders';
-import { getDefaultCartQuantity, isProductSelectable } from '../../utils/bulkAddToCartUtils';
-import brand from '../../brand.json';
-import { orderMoney, purchaseState } from '../../utils/postPurchase';
+import { ArrowRight, Package, ShoppingBag } from 'lucide-react';
+import { useAuth } from '../../context/AuthContext';
+import Footer from '../../components/Footer';
+import CategoryShelf from '../Home/CategoryShelf';
+import StorefrontProductCard from '../Home/StorefrontProductCard';
+import { StorefrontAccess } from '../Home/StorefrontAccess';
 import CatalogImage from '../Home/CatalogImage';
+import { heroImage } from '../Home/catalog';
+import useCategories from '../../hooks/useCategories';
+import useCart from '../../hooks/useCart';
+import useWishlist from '../../hooks/useWishlist';
+import usePurchaseHistory from '../../hooks/usePurchaseHistory';
+import { orderMoney, purchaseDate, purchaseMethod, purchasePayment, purchaseState } from '../../utils/postPurchase';
 import { resolveUploadUrl } from '../../utils/bankTransferUtils';
+import { useBuyAgain, useHomepageCatalog } from './useHomepageShopping';
+import '../Home/home.css';
+import './dashboard.css';
 
-const activeStatuses = new Set(['pending', 'processing', 'confirmed', 'packed', 'ready_to_dispatch', 'shipped',
-  'assigned', 'accepted', 'out_for_pickup', 'picked_up', 'dispatched']);
+function SectionHeading({ id, title, to, action, description }) {
+  return <div className="dd-section-heading">
+    <div><h2 id={id}>{title}</h2>{description && <p>{description}</p>}</div>
+    <Link className="dd-text-link" to={to}>{action}<ArrowRight size={17} aria-hidden="true" /></Link>
+  </div>;
+}
 
-export default function VendorDashboard() {
+function EmptyShelf({ error, retry, title, description, shop = false }) {
+  return <div className="vd-empty" role={error ? 'alert' : undefined}>
+    <span className="vd-empty-icon">{shop ? <ShoppingBag size={26} aria-hidden="true" /> : <Package size={26} aria-hidden="true" />}</span>
+    <div><h3>{error ? 'Something went wrong' : title}</h3><p>{error || description}</p></div>
+    {error ? <button type="button" className="dd-button dd-button-primary" onClick={retry}>Try again</button>
+      : shop && <Link className="dd-button dd-button-primary" to="/vendor/products">Shop Products <ArrowRight size={16} /></Link>}
+  </div>;
+}
+
+function ProductShelf({ id, title, description, to, action, products, commerce, loading, error, retry, emptyTitle, emptyDescription, offerTiers }) {
+  return <section className="dd-section vd-section" aria-labelledby={id}>
+    <SectionHeading {...{ id, title, description, to, action }} />
+    {loading && !products.length ? <div className="dd-product-grid" aria-label={'Loading ' + title} aria-busy="true">
+      {Array.from({ length: 12 }, (_, index) => <div className="dd-skeleton dd-product-skeleton" key={index} />)}
+    </div> : products.length ? <div className="dd-product-grid" aria-busy={loading}>
+      {products.map(product => <StorefrontProductCard key={product.id} product={product} commerce={commerce}
+        sectionId={id} vendorPricing bulkTier={offerTiers?.get(product.id)} />)}
+    </div> : !error && <EmptyShelf title={emptyTitle} description={emptyDescription} shop />}
+    {error && <EmptyShelf error={error} retry={retry} />}
+  </section>;
+}
+
+function ActiveOrders({ orders, loading, error, retry }) {
+  return <section className="dd-section vd-section" aria-labelledby="active-orders-title">
+    <SectionHeading id="active-orders-title" title="Your Active Orders" to="/vendor/orders" action="View All Orders" />
+    {loading && !orders.length ? <div className="vd-order-grid" aria-busy="true" aria-label="Loading active orders">
+      {Array.from({ length: 3 }, (_, index) => <div className="dd-skeleton vd-order-skeleton" key={index} />)}
+    </div> : error ? <EmptyShelf error={error} retry={retry} /> : orders.length ? <div className="vd-order-grid">
+      {orders.slice(0, 3).map(order => <article key={order.id} className="vd-order">
+        <div className="vd-order-head">
+          <div><small>{purchaseDate(order.createdAt) || order.orderDate}</small><h3><Link to={'/vendor/orders/' + order.id}>{order.orderNumber}</Link></h3></div>
+          <span className="vd-order-status">{purchaseState(order)}</span>
+        </div>
+        <div className="vd-order-summary">
+          <div className="vd-order-thumb"><CatalogImage src={resolveUploadUrl(order.items?.[0]?.image)} alt="" /></div>
+          <div><strong>{order.items?.[0]?.productName || 'Order items'}</strong>
+            <p>{order.items?.length || 0} product lines{order.items?.length > 1 && ' · +' + (order.items.length - 1) + ' more'}</p></div>
+        </div>
+        <div className="vd-order-details">
+          <div><small>{purchaseMethod(order.paymentMethod)}</small><p>{purchasePayment(order)}</p></div>
+          <strong>{orderMoney(order.amount)}</strong>
+        </div>
+        {order.estimatedDelivery && order.estimatedDelivery !== 'Processing' && <p className="vd-order-eta">Expected delivery {order.estimatedDelivery}</p>}
+        <Link className="dd-button dd-button-primary vd-track" to={'/vendor/orders/' + order.id + '#tracking'}>Track Order <ArrowRight size={16} /></Link>
+      </article>)}
+    </div> : <EmptyShelf title="No active orders" description="Your next order will appear here once you check out." shop />}
+  </section>;
+}
+
+function ShoppingHome({ vendorId }) {
   const session = useOutletContext();
-  const catalog = useProducts({ vendor: true, limit: 24 });
   const localCategories = useCategories({ autoLoad: !session?.categoryData });
+  const localCart = useCart({ autoLoad: !session?.shoppingCart });
+  const localWishlist = useWishlist({ autoLoad: !session?.wishlist, idsOnly: true });
   const categoryData = session?.categoryData || localCategories;
-  const { orders = [], loading: ordersLoading, error: ordersError, loadOrders } = useOrders();
-  const actions = useStorefrontActions();
-  const { bulk, featured } = useMemo(() => selectHomeProducts(catalog.products || []), [catalog.products]);
-  const products = catalog.products || [];
-  const categories = [...new Map((categoryData.categories || []).filter(category => category.id && !parentCategoryId(category))
-    .map(category => [String(category.id), category])).values()].slice(0, 6);
-  const activeOrders = orders.filter(order => activeStatuses.has(order.status)).slice(0, 3);
-  const priorPurchases = new Set(orders.filter(order => ['delivered', 'completed'].includes(order.status))
-    .flatMap(order => (order.items || []).map(item => item.productId)));
-  const buyAgain = products.filter(product => priorPurchases.has(product.id) && isProductSelectable(product)
-    && (product.stock == null || product.stock >= getDefaultCartQuantity(product))).slice(0, 4);
+  const cart = session?.shoppingCart || localCart;
+  const wishlist = session?.wishlist || localWishlist;
+  const categories = useMemo(() => [...new Map((categoryData.categories || [])
+    .filter(category => category.id && category.status === 'active' && !category.procurementOnly)
+    .map(category => [String(category.id), category])).values()], [categoryData.categories]);
+  const catalog = useHomepageCatalog();
+  const history = useBuyAgain(vendorId);
+  const active = usePurchaseHistory({ view: 'active' });
+  const commerce = {
+    addToCart: cart.addToCart, cartBusy: cart.actionLoading,
+    addToWishlist: wishlist.addToWishlist, removeFromWishlist: wishlist.removeFromWishlist,
+    wishlistBusy: wishlist.loading || wishlist.actionLoading,
+    savedIds: new Set((wishlist.wishlistItems || []).map(item => item.productId)),
+  };
+  const offers = catalog.offers.map(offer => offer.product);
+  const offerTiers = new Map(catalog.offers.map(offer => [offer.product.id, offer.tier]));
 
-  function renderProduct(product, showBulkSavings = false) {
-    return <ProductCard key={product.id} product={product} showBulkSavings={showBulkSavings}
-      busy={actions.busy} saved={actions.saved.has(product.id)} onAddToCart={actions.purchase} onAddToWishlist={actions.toggleSaved} />;
-  }
-
-  return <div className="vc-flow vc-home">
-    <section className="vc-hero">
-      <div className="vc-hero-content">
-        {session?.displayName && <p>Welcome, {session.displayName}</p>}
-        <h1>Stock up for business.</h1>
-        <p>Shop everyday staples, compare pack sizes, and see which quantities unlock bulk prices.</p>
-        <div className="vc-hero-links">
-          <Link to="/vendor/products" className="vc-button">Shop all products <FiArrowRight aria-hidden="true" /></Link>
-          <Link to="/vendor/categories" className="vc-link">Browse categories</Link>
+  return <div className="dd-home vd-home">
+    <section className="vd-hero" aria-labelledby="vendor-home-title">
+      <div className="vd-hero-copy">
+        <p className="vd-hero-kicker">Wholesale shopping for your business</p>
+        <h1 id="vendor-home-title">Everything your business needs, all in one place.</h1>
+        <p>Discover quality products, explore exclusive bulk deals and simplify your everyday purchasing.</p>
+        <div className="vd-hero-actions">
+          <Link to="/vendor/products" className="dd-button dd-button-primary">Shop Products <ArrowRight size={17} aria-hidden="true" /></Link>
+          <Link to="/vendor/products?bulk=1" className="dd-button vd-secondary">Explore Bulk Offers</Link>
         </div>
       </div>
-      <picture><source media={heroImage.media} srcSet={heroImage.small} />
-        <img src={heroImage.large} alt="" fetchpriority="high" decoding="async" />
+      <picture>
+        <source media={heroImage.media} srcSet={heroImage.small} />
+        <img src={heroImage.large} alt="Wholesale essentials for businesses" fetchpriority="high" decoding="async" />
       </picture>
     </section>
-
-    {activeOrders.length > 0 && <DiscoveryShelf title="Active orders" variant="orders" to="/vendor/orders?view=active"
-      actionLabel="View all orders" items={activeOrders} renderItem={order => <VendorLinkCard
-        to={'/vendor/orders/' + order.id} media={order.items[0]?.image
-          ? <CatalogImage src={resolveUploadUrl(order.items[0].image)} alt="" />
-          : <FiPackage size={24} aria-hidden="true" />}
-        title={order.orderNumber || order.id}
-        detail={purchaseState(order) + (order.items.length ? ` · ${order.items.length} products · ${orderMoney(order.amount)}` : '')}
-        action="View order" />} />}
-
-    <DiscoveryShelf title="Browse categories" variant="categories" to="/vendor/categories" allLabel="See all categories"
-      description="Find essentials for your business."
-      items={categories} renderItem={category => <CategoryTile category={category} storefront />}
-      loading={categoryData.loading} error={categoryData.error} retry={categoryData.refetch}
-      empty="Categories will appear when they are available." />
-
-    <DiscoveryShelf title="Browse products" variant="products" to="/vendor/products" allLabel="See all products"
-      description="Compare pack sizes and order minimums across the catalog."
-      items={featured} renderItem={renderProduct} loading={catalog.loading} error={catalog.error}
-      retry={catalog.refetch} empty="Browse the catalog for more products." />
-
-    <DiscoveryShelf title="Bulk offers" variant="bulk" to="/vendor/products?bulk=1" allLabel="See all bulk offers"
-      description="Order qualifying quantities for a lower price per unit." items={bulk}
-      renderItem={product => renderProduct(product, true)} loading={catalog.loading}
-      error={catalog.error} retry={catalog.refetch} empty="There are no eligible bulk offers right now." />
-
-    <DiscoveryShelf title="Buy again" variant="reorder" to="/vendor/orders" actionLabel="View order history"
-      description="Reorder your business essentials at today’s catalog prices." items={buyAgain} renderItem={renderProduct}
-      loading={ordersLoading || catalog.loading} error={ordersError || catalog.error} retry={ordersError ? loadOrders : catalog.refetch}
-      empty="Products from completed orders will appear here when available." />
-
-    <footer className="vc-home-footer" role="contentinfo">
-      <Link className="vc-brand" to="/vendor/dashboard"><img src={brand.logo} alt="" width="34" height="34" />{brand.name}</Link>
-      <nav aria-label="Orders and purchases">
-        <Link aria-label="View Total Orders" to="/vendor/orders">All orders</Link>
-        <Link aria-label="View Pending Orders" to="/vendor/orders?status=pending">Pending orders</Link>
-        <Link aria-label="View Delivered Orders" to="/vendor/orders?status=delivered">Delivered orders</Link>
-        <Link to="/vendor/invoices">Invoices</Link>
-      </nav>
-      <nav aria-label="Shopping help">
-        <Link aria-label="View Wishlist Products" to="/vendor/wishlist">Saved products</Link>
-        <Link to="/vendor/support">Customer support</Link>
-      </nav>
-    </footer>
-    <StorefrontNotice notice={actions.notice} />
+    <CategoryShelf vendor categories={categories} allCategories={categories} products={catalog.products}
+      loading={categoryData.loading || categoryData.refreshing} error={categoryData.error} retry={categoryData.refetch} />
+    <ProductShelf id="explore-products" title="Explore Products" to="/vendor/products" action="See More"
+      products={catalog.products} commerce={commerce} loading={catalog.loading} error={catalog.error} retry={catalog.retry}
+      emptyTitle="No products available" emptyDescription="Check the catalogue again as new stock becomes available." />
+    <ProductShelf id="bulk-offers" title="Best Deals on Bulk Orders" description="Save on qualifying quantities of business essentials."
+      to="/vendor/products?bulk=1" action="See More Offers" products={offers} offerTiers={offerTiers} commerce={commerce}
+      loading={catalog.offersLoading} error={catalog.offersError} retry={catalog.retry}
+      emptyTitle="No bulk offers available right now" emptyDescription="Explore the catalogue for current stock and prices." />
+    <ActiveOrders orders={active.orders || []} loading={active.loading} error={active.error} retry={active.load} />
+    <ProductShelf id="buy-again" title="Buy Again" description="Your recently purchased favourites, available to order again."
+      to="/vendor/orders?view=delivered" action="View Purchase History" products={history.products} commerce={commerce}
+      loading={history.loading} error={history.error} retry={history.retry}
+      emptyTitle="Ready for your first repeat order?" emptyDescription="Available products from completed purchases will appear here." />
+    <Footer accountLabel="Your account" canOrder vendor />
   </div>;
+}
+
+export default function VendorDashboard() {
+  const { user } = useAuth();
+  const vendorId = user?._id || user?.id;
+  return <StorefrontAccess><ShoppingHome key={vendorId} vendorId={vendorId} /></StorefrontAccess>;
 }

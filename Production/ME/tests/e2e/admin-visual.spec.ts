@@ -133,12 +133,13 @@ if (phase !== 'before') test('captures loaded and empty states and exercises pro
   await page.setViewportSize({ width: 1440, height: 1000 });
   await fixture(page);
   await page.goto('/admin/products');
-  await page.getByRole('button', { name: 'Configure listing for Idli Rice' }).click();
+  const pricingAction = page.getByRole('button', { name: 'Configure Idli Rice' });
+  await pricingAction.click();
   await expect(page.getByRole('dialog')).toContainText('Idli Rice');
   await capture(page, 'products', 1440, 'product-editor');
   await page.keyboard.press('Escape');
   await expect(page.getByRole('dialog')).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Configure listing for Idli Rice' })).toBeFocused();
+  await expect(pricingAction).toBeFocused();
   await page.goto('/admin/discounts');
   await page.getByRole('button', { name: 'Create offer' }).click();
   await expect(page.getByRole('dialog').getByRole('checkbox', { name: /Idli Rice/ })).toBeVisible();

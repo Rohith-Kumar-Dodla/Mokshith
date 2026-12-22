@@ -295,9 +295,6 @@ describe('Lock Cleanup & Management Tests', () => {
 
     it('should prevent duplicate database locks', async () => {
       await redisClient.flushdb();
-      if (mongoose.models.Lock) {
-        await mongoose.models.Lock.deleteMany({});
-      }
 
       redisClient.circuitBreaker.state = 'OPEN';
       redisClient.circuitBreaker.failureCount = 5;
@@ -310,6 +307,8 @@ describe('Lock Cleanup & Management Tests', () => {
       // First acquisition
       const acquired1 = await redisClient.acquireLock(lockKey, lockValue1, 10);
       expect(acquired1).toBe(true);
+      // The fallback model is registered on first use and builds its unique index asynchronously.
+      await mongoose.models.Lock.init();
 
       // Second acquisition (should fail due to unique index)
       const acquired2 = await redisClient.acquireLock(lockKey, lockValue2, 10);

@@ -239,3 +239,12 @@
 @media (prefers-reduced-motion: reduce) {
   .op-shell *, .op-shell *::before, .op-shell *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; animation-duration: .01ms !important }
 }
+
+.op-delivery .dd-partner-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 9.5rem), 1fr)); gap: .875rem; }
+.op-delivery .dd-partner-metric { padding: 1.125rem; display: grid; gap: .5rem; }
+.op-delivery .dd-partner-metric p { color: var(--op-muted); font-size: .875rem; }
+.op-delivery .dd-partner-metric strong { font-size: clamp(1.25rem, 2vw, 1.75rem); color: var(--op-ink); }
+.op-delivery .dd-partner-icon { display: grid; place-items: center; border-radius: .6rem; width: 2.5rem; height: 2.5rem; color: var(--op-brand); background: var(--op-tint); }
+.op-delivery .dd-partner-tabs { display: flex; flex-wrap: wrap; gap: .5rem; }
+.op-delivery .dd-partner-tabs button { padding: .5rem .875rem; border: 1px solid var(--op-line); border-radius: .5rem; background: var(--op-surface); font-size: .875rem; font-weight: 600; }
+.op-delivery .dd-partner-tabs button[aria-pressed=true] { color: white; background: var(--op-brand-hover); border-color: var(--op-brand-hover); }

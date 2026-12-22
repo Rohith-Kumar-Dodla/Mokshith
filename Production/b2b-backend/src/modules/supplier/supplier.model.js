@@ -64,6 +64,8 @@ const supplierSchema = new mongoose.Schema(
       ref: 'User',
       default: null,
     },
+    linkedAccessPaused: { type: Boolean, select: false },
+    archivedAt: { type: Date, default: null },
     createdBy: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'User',

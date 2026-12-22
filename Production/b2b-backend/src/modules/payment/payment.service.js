@@ -4,6 +4,8 @@ import { assertActiveInventoryReservation, finalizeReservation, releaseReservati
 import * as repo from './payment.repository.js';
 import * as gateway from './payment.gateway.js';
 import AppError from '../../errors/AppError.js';
+import Refund from './refund.model.js';
+import { restoreConsumedReservation } from '../inventory/inventory.service.js';
 import mongoose from 'mongoose';
 import { logger } from '../../config/logger.js';
 import { emitToSocketAudience } from '../../config/realtime.js';
@@ -271,7 +273,7 @@ async function reusableGateway(payment) {
   return gatewayFromPayment(payment);
 }
 
-async function settleGatewayPayment(payment, gatewayPaymentId, { user, orderId, amountMinor } = {}) {
+async function settleGatewayPayment(payment, gatewayPaymentId, { user, orderId, amountMinor, method } = {}) {
   const targetId = String(payment.orderId);
   if (orderId && String(orderId) !== targetId) throw new AppError('Payment and order do not match', 400);
 
@@ -293,7 +295,8 @@ async function settleGatewayPayment(payment, gatewayPaymentId, { user, orderId, 
     let inventoryNeedsReview = false;
     const writeCapture = async (session, needsReview) => {
       await repo.updatePayment(current._id, {
-        $set: { status: 'SUCCESS', razorpayPaymentId: gatewayPaymentId },
+        $set: { status: 'SUCCESS', razorpayPaymentId: gatewayPaymentId, 'metadata.gatewayStatus': 'captured',
+          ...(['upi', 'card', 'netbanking', 'wallet'].includes(method) && { 'metadata.gatewayMethod': method }) },
       }, { session });
       const state = { paymentStatus: PAYMENT_STATUS.PAID };
       if (needsReview) {
@@ -303,7 +306,9 @@ async function settleGatewayPayment(payment, gatewayPaymentId, { user, orderId, 
         state.status = ORDER_STATUS.CONFIRMED;
         state['metadata.capturedPaymentNeedsReview'] = false;
       }
-      await Order.updateOne({ _id: order._id }, { $set: state }, { session });
+      await Order.updateOne({ _id: order._id }, { $set: state, ...(!needsReview && {
+        $push: { statusHistory: { status: ORDER_STATUS.CONFIRMED, changedAt: new Date(), note: 'Online payment captured' } },
+      }) }, { session });
     };
     try {
       await withInventoryTransaction(async session => {
@@ -334,7 +339,8 @@ async function settleGatewayPayment(payment, gatewayPaymentId, { user, orderId, 
       emitToSocketAudience('payment:success', {
         orderId: targetId, userId: order.userId, amount: order.totalAmount, method: current.paymentMethod,
       }, [order.userId]);
-      await sendNotification({ userId: order.userId, ...TEMPLATES.PAYMENT_SUCCESS(order.totalAmount) });
+      await sendNotification({ userId: order.userId, ...TEMPLATES.PAYMENT_SUCCESS(current.amount), type: 'PAYMENT', category: 'PAYMENT',
+        eventType: 'PAYMENT_SUCCESS', entityType: 'ORDER', entityId: order._id, actionUrl: '/vendor/orders/' + targetId, eventKey: 'payment:' + current._id + ':success' });
       await publishSuperAdminEvent('PAYMENT_SUCCESS', { entityType: 'PAYMENT', entityId: current._id, actorId: order.userId, businessKey: gatewayPaymentId, status: 'SUCCESS', reference: targetId });
     } catch (error) {
       logger.error('Post-payment notification or cart update failed', { orderId: targetId, error: error.message });
@@ -363,7 +369,7 @@ export const verifyPayment = async (payload, user = null) => {
   if (capture.status !== 'captured' || capture.captured !== true) {
     throw new AppError('Payment is awaiting capture', 409, 'PAYMENT_CAPTURE_PENDING');
   }
-  return settleGatewayPayment(payment, razorpay_payment_id, { user, orderId, amountMinor: capture.amount });
+  return settleGatewayPayment(payment, razorpay_payment_id, { user, orderId, amountMinor: capture.amount, method: capture.method });
 };
 
 export async function reconcileGatewayPayment(payment) {
@@ -373,7 +379,7 @@ export async function reconcileGatewayPayment(payment) {
   if (!capture.id || capture.order_id !== payment.transactionId || capture.currency !== 'INR' || !Number.isSafeInteger(capture.amount)) {
     throw new AppError('Payment capture does not match the recorded transaction', 409, 'PAYMENT_CAPTURE_MISMATCH');
   }
-  await settleGatewayPayment(payment, capture.id, { amountMinor: capture.amount });
+  await settleGatewayPayment(payment, capture.id, { amountMinor: capture.amount, method: capture.method });
   return { status: 'SUCCESS' };
 }
 
@@ -397,12 +403,21 @@ export const failPayment = (orderId, reason, user = null) => withPaymentOperatio
     throw new AppError('Order already has a successful payment', 409);
   }
   const pending = await findOpenGatewayPayment(orderId);
-  if (pending) await reusableGateway(pending);
-  order.paymentStatus = PAYMENT_STATUS.FAILED;
-  order.status = ORDER_STATUS.FAILED;
-  order.metadata = { ...order.metadata, failureReason: reason };
-  await order.save();
-  await releaseReservation(orderId);
+  if (pending) {
+    await reusableGateway(pending);
+    throw new AppError('The online payment can still be retried. Check the order to continue.', 409, 'PAYMENT_RETRY_AVAILABLE');
+  }
+  await withInventoryTransaction(async session => {
+    const changed = await Order.updateOne({ _id: orderId, paymentStatus: PAYMENT_STATUS.PENDING }, {
+      $set: { paymentStatus: PAYMENT_STATUS.FAILED, status: ORDER_STATUS.FAILED, 'metadata.failureReason': reason },
+      $push: { statusHistory: { status: ORDER_STATUS.FAILED, changedAt: new Date(), note: 'Payment failed' } },
+    }, { session });
+    if (!changed.matchedCount) throw new AppError('The payment status has changed.', 409);
+    await releaseReservation(orderId, { session });
+  });
+  await sendNotification({ userId: order.userId, type: 'PAYMENT', category: 'PAYMENT', eventType: 'PAYMENT_FAILED', title: 'Payment failed',
+    message: 'This order’s online payment was not completed.', entityType: 'ORDER', entityId: order._id,
+    actionUrl: '/vendor/orders/' + order._id, eventKey: 'payment:' + order._id + ':failed' }).catch(() => {});
   await publishSuperAdminEvent('PAYMENT_FAILED', { entityType: 'ORDER', entityId: order._id, actorId: order.userId, businessKey: 'failed', status: 'FAILED' }).catch(() => {});
   return { status: 'FAILED', orderId };
 });
@@ -416,6 +431,7 @@ export const handleWebhook = async (rawBody, signature, eventId) => {
   if (['refund.created', 'refund.processed', 'refund.failed'].includes(event.event)) {
     const { recordReturnRefundWebhook } = await import('../return/return.service.js');
     await recordReturnRefundWebhook(event);
+    await recordOrderRefundWebhook(event);
     return { status: 'ok' };
   }
   if (event.event !== 'payment.captured') return { status: 'ok' };
@@ -426,7 +442,7 @@ export const handleWebhook = async (rawBody, signature, eventId) => {
   }
   const payment = await repo.findByTransactionId(captured.order_id);
   if (!payment) throw new AppError('Payment association is not available yet', 503, 'PAYMENT_ASSOCIATION_PENDING');
-  await settleGatewayPayment(payment, captured.id, { amountMinor: captured.amount });
+  await settleGatewayPayment(payment, captured.id, { amountMinor: captured.amount, method: captured.method });
 
   // The database is authoritative. This cache is only for operational visibility.
   const { redisClient } = await import('../../config/redis.js');
@@ -435,57 +451,34 @@ export const handleWebhook = async (rawBody, signature, eventId) => {
   return { status: 'ok' };
 };
 
-export const createRefund = (orderId, userId, refundAmount, reason, initiatedBy) =>
-  withPaymentOperation(orderId, (order, protectSideEffects) =>
-    createRefundLocked(order, userId, refundAmount, reason, initiatedBy, protectSideEffects));
+export const createRefund = (orderId, refundAmount, reason, initiatedBy) =>
+  withPaymentOperation(orderId, order => createRefundLocked(order, refundAmount, reason, initiatedBy));
 
-async function createRefundLocked(order, userId, refundAmount, reason, initiatedBy, protectSideEffects) {
-  const { redisClient } = await import('../../config/redis.js');
-  const { logger } = await import('../../config/logger.js');
-  const Refund = (await import('./refund.model.js')).default;
-  const { restoreStock } = await import('../inventory/inventory.service.js');
-  const { createRefund: gatewayCreateRefund } = await import('./payment.gateway.js');
-
+async function createRefundLocked(order, refundAmount, reason, initiatedBy) {
   const orderId = order._id;
 
-  // 2. Verify user authorization (admin or order owner)
-  const isAdmin = ['ADMIN', 'SUPER_ADMIN'].includes(initiatedBy.role);
-  if (!isAdmin && order.userId.toString() !== userId.toString()) {
+  if (!['ADMIN', 'SUPER_ADMIN'].includes(initiatedBy?.role)) {
     throw new AppError('Unauthorized to refund this order', 403);
   }
 
-  // 3. 🔒 Idempotency check - return existing refund before status validation
-  const refundKey = `refund:${orderId}:${userId}`;
-  const existingRefundCheck = await redisClient.get(refundKey);
-  if (existingRefundCheck) {
-    logger.warn('Duplicate refund attempt detected', { orderId, userId });
-    const existingRefund = await Refund.findById(existingRefundCheck);
-    if (existingRefund) {
-      return existingRefund;
-    }
+  const existing = await Refund.findOne({ orderId, returnRequestId: null, status: { $in: ['INITIATED', 'SUCCESS', 'PROCESSING'] } });
+  if (existing?.status === 'PROCESSING' && existing.razorpayRefundId) {
+    return applyOrderRefundResult(order, existing, await gateway.fetchRefund(existing.razorpayRefundId));
   }
+  if (existing) return existing;
 
-  const existingRefunds = await Refund.find({ orderId, status: { $in: ['INITIATED', 'SUCCESS', 'PROCESSING'] } });
-  if (existingRefunds.length > 0) {
-    return existingRefunds[0];
-  }
-
-  // 4. Validate order is paid
   if (order.paymentStatus !== PAYMENT_STATUS.PAID) {
     throw new AppError('Cannot refund unpaid order', 400);
   }
 
-  // 5. Find payment record
   const payment = await mongoose.model('Payment').findOne({ orderId, status: 'SUCCESS', razorpayPaymentId: { $type: 'string' } });
   if (!payment || !payment.razorpayPaymentId) {
     throw new AppError('Payment record not found or incomplete', 404);
   }
 
-  // 6. Check for existing refunds (amount cap)
-  const priorRefunds = await Refund.find({ orderId, status: { $in: ['SUCCESS', 'PROCESSING'] } });
+  const priorRefunds = await Refund.find({ orderId, status: { $ne: 'FAILED' } });
   const totalRefunded = priorRefunds.reduce((sum, r) => sum + r.amount, 0);
 
-  // 7. Validate refund amount
   const maxRefundable = Math.round((payment.amount - totalRefunded) * 100) / 100;
   const finalRefundAmount = refundAmount ?? maxRefundable;
 
@@ -497,118 +490,103 @@ async function createRefundLocked(order, userId, refundAmount, reason, initiated
     throw new AppError('Refund amount must be greater than 0', 400);
   }
 
-  // 8. Determine refund type
   const refundType = finalRefundAmount === order.totalAmount ? 'FULL' : 'PARTIAL';
 
-  // 9. Create refund record
   const refund = await Refund.create({
     orderId,
     paymentId: payment._id,
     userId: order.userId,
     amount: finalRefundAmount,
     refundType,
-    status: 'INITIATED',
+    status: 'PROCESSING',
     razorpayPaymentId: payment.razorpayPaymentId,
     reason: reason || 'Customer request',
-    initiatedBy: initiatedBy._id,
+    initiatedBy: initiatedBy.id || initiatedBy._id,
   });
 
-  await publishSuperAdminEvent('REFUND_INITIATED', { entityType: 'REFUND', entityId: refund._id, actorId: initiatedBy._id, businessKey: 'initiated', reference: String(orderId), message: `Refund of ${finalRefundAmount.toLocaleString('en-IN')} was initiated for order #${orderId}.` });
-
-  // 10. 🔒 Mark refund as in-progress for idempotency (24h TTL)
-  await redisClient.setex(refundKey, 86400, refund._id.toString());
-
-  let gatewayRequested = false;
+  await Promise.allSettled([
+    publishSuperAdminEvent('REFUND_INITIATED', { entityType: 'REFUND', entityId: refund._id, actorId: refund.initiatedBy, businessKey: 'initiated', reference: String(orderId) }),
+    sendNotification({ userId: order.userId, type: 'PAYMENT', category: 'PAYMENT', eventType: 'REFUND_INITIATED',
+      title: 'Refund initiated', message: 'A refund has been initiated for your order.', entityType: 'ORDER', entityId: orderId,
+      actionUrl: '/vendor/orders/' + orderId, eventKey: 'refund:' + refund._id + ':initiated' }),
+  ]);
+  let gatewayRefund;
   try {
-    // 11. Update refund status to processing
-    refund.status = 'PROCESSING';
-    await refund.save();
-
-    // 12. Create Razorpay refund
-    protectSideEffects();
-    gatewayRequested = true;
-    const gatewayRefund = await gatewayCreateRefund({
+    gatewayRefund = await gateway.createRefund({
       paymentId: payment.razorpayPaymentId,
-      amount: refundType === 'PARTIAL' ? finalRefundAmount : undefined,
-      notes: {
-        order_id: orderId.toString(),
-        reason: reason || 'Customer request',
-        refund_type: refundType,
-      },
-      receipt: `refund_${orderId}_${Date.now()}`,
-    });
-
-    // 13. Mark refund as success
-    await refund.markSuccess(gatewayRefund.refund_id, gatewayRefund);
-
-    // 14. 🔒 Restore inventory for full refunds or cancellations
-    if (refundType === 'FULL' && !order.metadata?.inventoryNeedsReview && order.items && order.items.length > 0) {
-      try {
-        const restoredItems = [];
-
-        for (const item of order.items) {
-          await restoreStock(item.productId, item.quantity);
-          restoredItems.push({
-            productId: item.productId,
-            quantity: item.quantity,
-          });
-        }
-
-        await refund.markInventoryRestored(restoredItems);
-        logger.info('Inventory restored after full refund', {
-          orderId,
-          refundId: refund._id,
-          itemCount: restoredItems.length,
-        });
-      } catch (inventoryErr) {
-        logger.error('Failed to restore inventory after refund', {
-          orderId,
-          refundId: refund._id,
-          error: inventoryErr.message,
-        });
-        order.metadata = { ...order.metadata, refundInventoryNeedsReview: true };
-      }
-    }
-
-    // 15. Update order status for full refunds
-    if (refundType === 'FULL') {
-      order.paymentStatus = PAYMENT_STATUS.REFUNDED;
-      order.status = ORDER_STATUS.CANCELLED;
-      await order.save();
-    }
-
-    logger.info('Refund completed successfully', {
-      orderId,
-      refundId: refund._id,
       amount: finalRefundAmount,
-      refundType,
-      razorpayRefundId: gatewayRefund.refund_id,
+      notes: { order_id: String(orderId), refund_type: refundType },
+      receipt: 'refund_' + refund._id,
     });
-
-    await publishSuperAdminEvent('REFUND_COMPLETED', { entityType: 'REFUND', entityId: refund._id, actorId: initiatedBy._id, businessKey: String(gatewayRefund.refund_id), status: 'SUCCESS', reference: String(orderId), message: `Refund of ${finalRefundAmount.toLocaleString('en-IN')} completed for order #${orderId}.` });
-
-    return refund;
-  } catch (error) {
-    if (gatewayRequested) {
-      logger.error('Gateway refund requires reconciliation', { orderId, refundId: refund._id });
-      throw new AppError('Refund outcome requires reconciliation', 409, 'REFUND_REVIEW_REQUIRED');
-    }
-    await refund.markFailed({
-      message: 'Refund could not be submitted',
-      code: error.code || 'REFUND_FAILED',
-    });
-
-    logger.error('Refund processing failed', {
-      orderId,
-      refundId: refund._id,
-      error: error.message,
-      stack: error.stack,
-    });
-
-    await publishSuperAdminEvent('REFUND_FAILED', { entityType: 'REFUND', entityId: refund._id, actorId: initiatedBy._id, businessKey: `failed:${refund.updatedAt?.getTime?.() || Date.now()}`, status: 'FAILED', reference: String(orderId), message: `Refund failed for order #${orderId}.` });
-
-    throw new AppError('Refund could not be submitted', 500);
+  } catch {
+    throw new AppError('Refund outcome requires reconciliation', 409, 'REFUND_REVIEW_REQUIRED');
   }
+  return applyOrderRefundResult(order, refund, gatewayRefund);
+}
+
+async function applyOrderRefundResult(order, refund, result) {
+  if (!result?.id || result.payment_id !== refund.razorpayPaymentId || result.currency !== 'INR'
+    || Math.round(result.amount * 100) !== Math.round(refund.amount * 100)
+    || (refund.razorpayRefundId && refund.razorpayRefundId !== result.id)) {
+    throw new AppError('Refund outcome requires reconciliation', 409, 'REFUND_REVIEW_REQUIRED');
+  }
+  if (refund.status !== 'PROCESSING') return refund;
+  await withInventoryTransaction(async session => {
+    const current = await Refund.findById(refund._id).session(session);
+    if (current.status !== 'PROCESSING') return;
+    current.razorpayRefundId = result.id;
+    if (result.status === 'processed') {
+      current.status = 'SUCCESS';
+      if (current.refundType === 'FULL') {
+        const currentOrder = await Order.findById(order._id).session(session);
+        const restorable = ['CONFIRMED', 'PROCESSING', 'PACKED', 'READY_TO_DISPATCH'].includes(currentOrder.status)
+          && !currentOrder.metadata?.inventoryNeedsReview;
+        const restored = restorable ? await restoreConsumedReservation(order._id, { session }) : [];
+        current.restoredItems = restored;
+        current.inventoryRestored = restored.length > 0;
+        const status = restorable ? ORDER_STATUS.CANCELLED : currentOrder.status;
+        await Order.updateOne({ _id: order._id }, {
+          $set: { paymentStatus: PAYMENT_STATUS.REFUNDED, status, ...(!current.inventoryRestored && { 'metadata.refundInventoryNeedsReview': true }) },
+          ...(status !== currentOrder.status && { $push: { statusHistory: { status, changedAt: new Date(), note: 'Full refund processed' } } }),
+        }, { session });
+      }
+    } else if (result.status === 'failed') {
+      current.status = 'FAILED';
+      current.errorDetails = { message: 'Provider confirmed refund failure', code: 'GATEWAY_REFUND_FAILED', timestamp: new Date() };
+    }
+    await current.save({ session });
+  });
+  const updated = await Refund.findById(refund._id);
+  if (updated.status === 'SUCCESS' || updated.status === 'FAILED') {
+    const success = updated.status === 'SUCCESS';
+    await sendNotification({ userId: order.userId, type: 'PAYMENT', category: 'PAYMENT', eventType: success ? 'REFUND_COMPLETED' : 'REFUND_FAILED',
+      title: success ? 'Refund processed' : 'Refund needs attention', message: success ? 'Your refund has been processed.' : 'Contact support about this refund.',
+      entityType: 'ORDER', entityId: order._id, actionUrl: '/vendor/orders/' + order._id, eventKey: 'refund:' + updated._id + ':' + updated.status }).catch(() => {});
+  }
+  return updated;
+}
+
+async function recordOrderRefundWebhook(event) {
+  const entity = event.payload?.refund?.entity;
+  if (!entity?.id || !entity.payment_id || entity.currency !== 'INR' || !Number.isSafeInteger(entity.amount)) return;
+  const receiptId = /^refund_([a-f0-9]{24})$/i.exec(entity.receipt || '')?.[1];
+  const associations = [{ razorpayRefundId: entity.id }, ...(receiptId ? [{ _id: receiptId }] : [])];
+  const refund = await Refund.findOne({ returnRequestId: null, razorpayPaymentId: entity.payment_id, $or: associations });
+  if (!refund) return;
+  await withPaymentOperation(refund.orderId, order => applyOrderRefundResult(order, refund, {
+    id: entity.id, payment_id: entity.payment_id, currency: entity.currency, amount: entity.amount / 100,
+    status: event.event === 'refund.processed' ? 'processed' : event.event === 'refund.failed' ? 'failed' : 'pending',
+  }));
+}
+
+export async function reconcileOrderRefund(refund) {
+  const result = refund.razorpayRefundId ? await gateway.fetchRefund(refund.razorpayRefundId)
+    : await gateway.findRefundByReceipt(refund.razorpayPaymentId, 'refund_' + refund._id, refund.createdAt);
+  if (!result) {
+    await Refund.updateOne({ _id: refund._id, status: 'PROCESSING' }, { $set: { 'metadata.lastReconciliationAt': new Date() } });
+    return refund;
+  }
+  return withPaymentOperation(refund.orderId, order => applyOrderRefundResult(order, refund, result));
 }
 
 /**

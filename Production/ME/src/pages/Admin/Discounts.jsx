@@ -1,3 +1,4 @@
+import { displayProductSku } from '../../utils/productMapper';
 import { FiPlus } from 'react-icons/fi';
 import { useCallback, useRef, useState } from 'react';
 import Modal from '../../components/superadmin/Modal';
@@ -24,7 +25,7 @@ function ProductPicker({ selected, setSelected }) {
   const [page, setPage] = useState(1);
   const search = useDebouncedValue(searchText, 250);
   const { categories } = useCategories({ staffCatalog: true });
-  const load = useCallback((signal) => catalog.staffProducts({ search, page, limit: 20, status, categoryId: categoryId || undefined }, signal),
+  const load = useCallback((signal) => catalog.staffProducts({ search, page, limit: 10, status, categoryId: categoryId || undefined }, signal),
     [search, page, status, categoryId]);
   const resource = useOperationsResource(load, 'Unable to load products.');
   const rows = resource.data?.products || [];
@@ -55,16 +56,16 @@ function ProductPicker({ selected, setSelected }) {
           <input className="!min-h-0 !w-auto" type="checkbox" disabled={row.catalogScope === 'SUPPLIER_ONLY' || !(row.price > 0)}
             checked={Boolean(selected[row._id])} onChange={(event) => event.target.checked ? choose([row]) : remove(row._id)} />
           {(row.imageUrl || row.image) && <img src={row.imageUrl || row.image} alt="" className="size-9 rounded object-cover" />}
-          <span>{row.name} {row.sku && '· ' + row.sku} · {inr(row.price)}</span>
+          <span>{row.name} {displayProductSku(row.sku) && '· ' + displayProductSku(row.sku)} · {inr(row.price)}</span>
         </label>
       </li>)}
     </ul> : <ListState resource={resource} empty="No products match this page." />}
-    <Paginator page={page} pages={resource.data?.pages} loading={resource.loading} onPage={setPage} />
+    <Paginator page={page} pages={resource.data?.pages} total={resource.data?.total} loading={resource.loading} onPage={setPage} />
     <details>
       <summary>{Object.keys(selected).length} selected products</summary>
       <ul className="divide-y">
         {Object.entries(selected).map(([id, row]) => <li className="flex items-center justify-between gap-2 py-2" key={id}>
-          <span>{row.name || id}{row.sku && ' · ' + row.sku}</span>
+          <span>{row.name || id}{displayProductSku(row.sku) && ' · ' + displayProductSku(row.sku)}</span>
           <button type="button" className="sa-action" onClick={() => remove(id)} aria-label={'Remove ' + (row.name || id)}>Remove</button>
         </li>)}
       </ul>
@@ -169,7 +170,7 @@ export default function Discounts({ canDelete = false }) {
   const [notice, setNotice] = useState('');
   const lock = useRef(false);
   const search = useDebouncedValue(searchText, 250);
-  const load = useCallback(async (signal) => unwrapApiData(await promotions.getAll({ page, limit: 15, search, status: status || undefined, sort }, signal)),
+  const load = useCallback(async (signal) => unwrapApiData(await promotions.getAll({ page, limit: 10, search, status: status || undefined, sort }, signal)),
     [page, search, status, sort]);
   const resource = useOperationsResource(load, 'Unable to load offers.');
 
@@ -211,7 +212,7 @@ export default function Discounts({ canDelete = false }) {
     {error && <p role="alert" className="sa-error">{error}</p>}
     {notice && <p role="status">{notice}</p>}
     <OperationsTable label="Offers" resource={resource} rows={resource.data?.promotions}
-      columns={columns} empty="No offers match these filters." pagination={<Paginator page={page} pages={resource.data?.pages} loading={resource.loading} onPage={setPage} />}
+      columns={columns} empty="No offers match these filters." pagination={<Paginator page={page} pages={resource.data?.pages} total={resource.data?.total} loading={resource.loading} onPage={setPage} />}
       toolbar={<div className="sa-ops-toolbar">
         <label className="sa-query">Search offers<input placeholder="Offer name or code" maxLength={100} value={searchText} onChange={(event) => { setPage(1); setSearch(event.target.value); }} /></label>
         <FilterSelect label="Status" options={['ACTIVE', 'SCHEDULED', 'EXPIRED', 'PAUSED', 'DRAFT']} value={status} onChange={(value) => { setPage(1); setStatus(value); }} />

@@ -138,6 +138,51 @@ export const aggregateSupplierCategoryCounts = async (supplierIds = []) => {
 };
 const escapeRegex = (value) => String(value).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
+const productCategoryCounts = (supplierIds) => [
+  { $match: { supplierId: { $in: supplierIds }, catalogRemovedAt: null } },
+  { $lookup: { from: Product.collection.name, localField: 'productId', foreignField: '_id', as: 'product' } },
+  { $unwind: '$product' },
+  { $match: { 'product.categoryId': { $type: 'objectId' } } },
+  { $group: { _id: { supplierId: '$supplierId', categoryId: '$product.categoryId' }, productCount: { $sum: 1 } } },
+  { $lookup: { from: Category.collection.name, localField: '_id.categoryId', foreignField: '_id', as: 'category' } },
+  { $unwind: '$category' },
+];
+
+export const aggregateProductLinkedCategoryCounts = async (supplierIds) => {
+  if (!supplierIds.length) return new Map();
+  const counts = await SupplierProduct.aggregate([
+    ...productCategoryCounts(supplierIds),
+    { $group: { _id: '$_id.supplierId', count: { $sum: 1 } } },
+  ]);
+  return new Map(counts.map(({ _id, count }) => [String(_id), count]));
+};
+
+async function listProductLinkedCategories(supplier, { status, search, page, limit }) {
+  const [result] = await SupplierProduct.aggregate([
+    ...productCategoryCounts([supplier._id]),
+    ...(search ? [{ $match: { 'category.name': { $regex: escapeRegex(search), $options: 'i' } } }] : []),
+    {
+      $lookup: {
+        from: SupplierCategory.collection.name, localField: '_id.categoryId', foreignField: 'categoryId',
+        pipeline: [{ $match: { supplierId: supplier._id } }, { $project: { status: 1 } }], as: 'association',
+      },
+    },
+    { $unwind: { path: '$association', preserveNullAndEmptyArrays: true } },
+    { $project: {
+      _id: '$category._id', categoryId: '$category._id', name: '$category.name',
+      image: '$category.image', productCount: 1,
+      status: { $cond: [{ $eq: ['$category.isActive', false] }, 'INACTIVE', { $ifNull: ['$association.status', 'ACTIVE'] }] },
+    } },
+    ...(status === 'all' ? [] : [{ $match: { status } }]),
+    { $facet: {
+      categories: [{ $sort: { name: 1, _id: 1 } }, { $skip: (page - 1) * limit }, { $limit: limit }],
+      count: [{ $count: 'total' }],
+    } },
+  ]);
+  const total = result?.count[0]?.total ?? 0;
+  return { categories: result?.categories ?? [], total, page, pages: Math.max(1, Math.ceil(total / limit)) };
+}
+
 export const getSupplierCategorySummaries = async (supplierId) => {
   await requireSupplier(supplierId);
 
@@ -181,8 +226,9 @@ export const getSupplierCategorySummaries = async (supplierId) => {
   }));
 };
 
-export const listSupplierCategories = async (supplierId, { status = 'all', search = '', page = 1, limit = 20 } = {}) => {
+export const listSupplierCategories = async (supplierId, { status = 'all', search = '', page = 1, limit = 20, productLinkedOnly = false } = {}) => {
   const supplier = await requireSupplier(supplierId);
+  if (productLinkedOnly) return listProductLinkedCategories(supplier, { status, search, page: Number(page), limit: Number(limit) });
 
   const filter = { supplierId };
   if (status && status !== 'all') {

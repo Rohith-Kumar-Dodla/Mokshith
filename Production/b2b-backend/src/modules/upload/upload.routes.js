@@ -24,6 +24,7 @@ router.post(
     }
 
     const folder = req.body.folder || 'uploads';
+    if (folder === 'homepage' && req.user.role !== 'SUPER_ADMIN') throw new AppError('Forbidden', 403);
     if (folder === 'cod-cash-proof') {
       if (req.user.role !== 'DELIVERY_PARTNER') throw new AppError('Forbidden', 403);
       const extension = { 'image/jpeg': '.jpg', 'image/png': '.png', 'image/webp': '.webp' }[req.file.mimetype];

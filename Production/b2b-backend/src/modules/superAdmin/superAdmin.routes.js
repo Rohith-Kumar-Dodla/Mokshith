@@ -81,15 +81,15 @@ router.patch('/company-documents/:id', csrfProtection, documentUpload, validate(
 router.get('/company-documents/:id/file', operationsController.downloadDocument);
 router.delete('/company-documents/:id', csrfProtection, operationsController.archiveDocument);
 router.get('/internal-staff', validate(listStaffSchema), operationsController.getInternalStaff);
-router.post('/internal-staff', validate(internalStaffSchema), operationsController.createInternalStaff);
-router.patch('/internal-staff/:id', validate(internalStaffUpdateSchema), operationsController.updateInternalStaff);
+router.post('/internal-staff', csrfProtection, validate(internalStaffSchema), operationsController.createInternalStaff);
+router.patch('/internal-staff/:id', csrfProtection, validate(internalStaffUpdateSchema), operationsController.updateInternalStaff);
 
 // 👤 Users
 router.get('/users', controller.getUsers);
 router.get('/admins', validate(listStaffSchema), controller.getAdmins);
 router.post('/admins', validate(createAdminSchema), controller.createAdmin);
-router.patch('/admins/:id', validate(updateAdminSchema), controller.updateAdmin);
-router.delete('/admins/:id', controller.deleteAdmin);
+router.patch('/admins/:id', csrfProtection, validate(updateAdminSchema), controller.updateAdmin);
+router.delete('/admins/:id', csrfProtection, controller.deleteAdmin);
 
 router.get('/delivery-agents', validate(listStaffSchema), controller.getDeliveryAgents);
 router.post('/delivery-agents', validate(createDeliveryAgentSchema), controller.createDeliveryAgent);
@@ -99,8 +99,8 @@ router.get('/supplier-network/products', validate(listNetworkSupplierProductsSch
 router.get('/supplier-network/categories', validate(listNetworkCategoriesSchema), controller.getSupplierNetworkCategories);
 router.get('/supplier-network/settings', controller.getSupplierDashboardSettings);
 router.patch('/supplier-network/settings', csrfProtection, validate(updateSupplierDashboardSettingsSchema), controller.updateSupplierDashboardSettings);
-router.patch('/delivery-agents/:id', validate(updateDeliveryAgentSchema), controller.updateDeliveryAgent);
-router.delete('/delivery-agents/:id', controller.deleteDeliveryAgent);
+router.patch('/delivery-agents/:id', csrfProtection, validate(updateDeliveryAgentSchema), controller.updateDeliveryAgent);
+router.delete('/delivery-agents/:id', csrfProtection, controller.deleteDeliveryAgent);
 
 router.get(
   '/products/:productId/supplier-comparison',
@@ -283,6 +283,7 @@ router.delete(
 router.patch('/suppliers/:id/status', csrfProtection, validate(updateSupplierStatusSchema), controller.updateSupplierStatus);
 router.get('/suppliers/:id', validate(supplierIdSchema), controller.getSupplier);
 router.patch('/suppliers/:id', csrfProtection, validate(updateSupplierSchema), controller.updateSupplier);
+router.delete('/suppliers/:id', csrfProtection, validate(supplierIdSchema), controller.deleteSupplier);
 
 // 🔄 Change role
 router.patch(

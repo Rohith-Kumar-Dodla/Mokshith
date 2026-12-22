@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { FiRefreshCw } from 'react-icons/fi';
 import superAdminService from '../../services/superAdminService';
 
 const services = [
@@ -64,7 +63,12 @@ export default function Platform() {
 
   useEffect(() => {
     void refresh();
+    const checkVisible = () => { if (!document.hidden) void refresh(); };
+    const timer = window.setInterval(checkVisible, 60_000);
+    document.addEventListener('visibilitychange', checkVisible);
     return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', checkVisible);
       request.current?.abort();
       request.current = null;
     };
@@ -84,11 +88,9 @@ export default function Platform() {
   return <div className="sa-page">
     <header className="sa-page-heading">
       <div><h1>Platform Monitoring</h1><p>Check availability and technical service health.</p></div>
-      <button className="sa-action" type="button" disabled={loading} onClick={refresh}>
-        <FiRefreshCw aria-hidden="true" /> {loading ? 'Checking...' : 'Refresh'}
-      </button>
     </header>
-    {failed && <p className="sa-error" role="alert">Monitoring data is currently unavailable.{snapshot && ' Showing the last successful check.'}</p>}
+    {failed && <p className="sa-error" role="alert">Monitoring data is currently unavailable.{snapshot && ' Showing the last successful check.'}
+      <button className="ml-2 underline" type="button" disabled={loading} onClick={refresh}>Try again</button></p>}
     <section className="sa-panel sa-panel-pad" aria-labelledby="health-title" aria-busy={loading}>
       <div className="sa-section-heading"><h2 id="health-title">System status</h2><div className="flex flex-wrap gap-2">
         <HealthBadge status={loading ? 'checking' : snapshot?.status} />

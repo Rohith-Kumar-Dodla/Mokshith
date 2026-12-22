@@ -4,5 +4,6 @@ export const updateSettingSchema = Joi.object({
   body: Joi.object({
     key: Joi.string().required(),
     value: Joi.any().required(),
+    preserveBrands: Joi.boolean().optional(),
   }),
 });

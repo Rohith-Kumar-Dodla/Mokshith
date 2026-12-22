@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useState } from 'react';
-import { FiRefreshCw } from 'react-icons/fi';
 import DataTable from './DataTable';
 import StatusBadge from './StatusBadge';
 import { readable } from './ManagementView';
@@ -35,11 +34,9 @@ export function useOperationsResource(load, fallback, enabled = true) {
   };
 }
 
-export function OperationsHeading({ title, description, refresh, loading, actions }) {
+export function OperationsHeading({ title, description, actions }) {
   return <header className="sa-page-heading"><div><h1>{title}</h1><p>{description}</p></div>
-    <div className="dd-heading-actions">{actions}
-      <button type="button" className="sa-action" disabled={loading} onClick={refresh}><FiRefreshCw aria-hidden="true" /> Refresh</button>
-    </div>
+    {actions && <div className="dd-heading-actions">{actions}</div>}
   </header>;
 }
 
@@ -52,11 +49,12 @@ export function Summary({ items, label }) {
   </section>;
 }
 
-export function Paginator({ page, pages, loading, onPage }) {
-  if ((pages || 1) <= 1 && page === 1) return null;
+export function Paginator({ page, pages, total, loading, onPage }) {
+  if ((pages || 1) <= 1 && page === 1 && !Number.isFinite(total)) return null;
   return <nav className="sa-pagination" aria-label="Page navigation">
     <button type="button" className="sa-action" disabled={page === 1 || loading} onClick={() => onPage(page - 1)}>Previous</button>
     <span>Page {page}{pages ? ` of ${pages}` : ''}</span>
+    {Number.isFinite(total) && <span>{total} records</span>}
     <button type="button" className="sa-action" disabled={loading || page >= pages || !pages} onClick={() => onPage(page + 1)}>Next</button>
   </nav>;
 }

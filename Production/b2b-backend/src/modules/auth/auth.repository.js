@@ -1,13 +1,12 @@
 import User from '../user/user.model.js';
 import { normalizeLoginIdentifier } from '../../utils/loginIdentifier.js';
 
-export const findUserByEmailOrMobile = async (identifier) => {
+export const findUserByEmailOrMobile = async (identifier, projection = '+password') => {
   const { email, mobile, raw } = normalizeLoginIdentifier(identifier);
 
+  if (email) return User.findOne({ email }).select(projection).maxTimeMS(5000);
+
   const orConditions = [];
-  if (email) {
-    orConditions.push({ email });
-  }
   if (mobile) {
     orConditions.push({ mobile }, { phone: mobile });
   }
@@ -19,7 +18,7 @@ export const findUserByEmailOrMobile = async (identifier) => {
     return null;
   }
 
-  return User.findOne({ $or: orConditions }).select('+password +refreshToken');
+  return User.findOne({ $or: orConditions }).select(projection).maxTimeMS(5000);
 };
 
 export const findUserByMobile = async (mobile) => {

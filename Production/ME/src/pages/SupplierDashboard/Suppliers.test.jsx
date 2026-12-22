@@ -39,17 +39,15 @@ describe('Supplier Network', () => {
     await waitFor(() => expect(superAdminService.getSuppliers).toHaveBeenLastCalledWith(expect.objectContaining({ status: 'ACTIVE' })));
   });
 
-  it('renders empty, error, retry, and refresh states correctly', async () => {
+  it('renders empty and error states and retries a failed search', async () => {
     superAdminService.getSuppliers.mockResolvedValueOnce({ data: { suppliers: [], pages: 1 } });
-    const { rerender } = render(<MemoryRouter><Suppliers /></MemoryRouter>);
+    render(<MemoryRouter><Suppliers /></MemoryRouter>);
     expect(await screen.findByText('No suppliers found')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: /Refresh/i }));
-    await waitFor(() => expect(superAdminService.getSuppliers).toHaveBeenCalledTimes(2));
-
-    superAdminService.getSuppliers.mockRejectedValue(new Error('network failure'));
-    rerender(<MemoryRouter><Suppliers /></MemoryRouter>);
-    fireEvent.click(screen.getByRole('button', { name: /Refresh/i }));
+    expect(screen.queryByRole('button', { name: 'Refresh' })).not.toBeInTheDocument();
+    superAdminService.getSuppliers.mockRejectedValueOnce(new Error('network failure'));
+    fireEvent.change(screen.getByPlaceholderText('Search suppliers...'), { target: { value: 'Sunrise' } });
     expect(await screen.findByRole('alert')).toHaveTextContent(/couldn't reach the server/i);
-    expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(await screen.findByText('Sunrise Staples')).toBeInTheDocument();
   });
 });

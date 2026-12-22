@@ -77,6 +77,6 @@ export const listSuppliersSchema = Joi.object({
     page: Joi.number().integer().min(1).default(1),
     limit: Joi.number().integer().min(1).max(100).default(10),
     search: Joi.string().trim().max(100).optional().allow(''),
-    status: Joi.string().valid('all', ...Object.values(SUPPLIER_STATUS)).optional(),
+    status: Joi.string().valid('all', 'ARCHIVED', ...Object.values(SUPPLIER_STATUS)).optional(),
   }),
 });

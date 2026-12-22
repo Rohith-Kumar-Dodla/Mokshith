@@ -98,8 +98,8 @@ describe('Product catalog visibility isolation - pre-lock fix', () => {
     await redisClient.flushdb();
   });
 
-  it('creates admin products as CUSTOMER catalog scope', async () => {
-    const response = await asAdmin(request.post('/api/v1/products'))
+  it('preserves Super Admin product creation in CUSTOMER catalog scope', async () => {
+    const response = await asSuperAdmin(request.post('/api/v1/products'))
       .send({
         name: 'Admin Product',
         price: 500,

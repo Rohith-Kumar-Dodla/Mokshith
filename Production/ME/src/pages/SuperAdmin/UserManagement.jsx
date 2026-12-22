@@ -14,6 +14,7 @@ export default function UserManagement() {
   const selected = sections.find(([key]) => key === params.get('tab'))?.[0] || 'approvals';
   const approvalRole = params.get('role');
   const approvalSearch = params.get('search') || '';
+  const addSupplier = selected === 'suppliers' && params.get('action') === 'add';
 
   return (
     <div className="sa-page">
@@ -24,13 +25,14 @@ export default function UserManagement() {
         {sections.map(([key, label]) => {
           const next = new URLSearchParams(params);
           next.set('tab', key);
+          next.delete('action');
           return <Link key={key} to={{ search: next.toString() }} aria-current={selected === key ? 'page' : undefined}>{label}</Link>;
         })}
       </nav>
       {selected === 'approvals' ? <AdminApprovals key={`${approvalRole}:${approvalSearch}`} initialRole={approvalRole} initialSearch={approvalSearch} />
         : selected === 'vendors' ? <Vendors />
         : selected === 'other-roles' ? <OtherRoles />
-        : <StaffOnboarding key={selected} tab={selected} />}
+        : <StaffOnboarding key={`${selected}:${addSupplier}`} tab={selected} initialCreate={addSupplier} />}
     </div>
   );
 }

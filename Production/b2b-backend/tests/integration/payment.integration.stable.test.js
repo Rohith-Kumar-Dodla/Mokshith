@@ -217,6 +217,9 @@ describe('Payment module - stable integration tests', () => {
     expect(await CreditLedger.countDocuments({ userId: buyer.user._id, type: 'DEBIT' })).toBe(1);
     expect((await Credit.findOne({ userId: buyer.user._id })).usedCredit).toBe(3.01);
     expect(await Payment.countDocuments({ orderId: order.id, amount: 7.02 })).toBe(1);
+    const operator = await seedSuperAdminUser();
+    const detail = await withAuth(request.get('/api/v1/orders/' + order.id), operator).expect(200);
+    expect(detail.body.data.paymentDetails).toMatchObject({ amountPaid: 3.01, amountPending: 7.02, paidAt: null });
   });
 
   it('settles concurrent browser callbacks and signed webhook deliveries once', async () => {

@@ -1,0 +1,116 @@
+.dd-proc {
+  --proc-line: #dbe4ef;
+  --proc-ink: #15253b;
+  --proc-muted: #536680;
+}
+
+.dd-proc-tabs, .dd-proc-actions, .dd-proc-badges, .dd-proc-toolbar, .dd-proc-quantity {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .65rem;
+}
+
+.dd-proc-tabs { border-bottom: 1px solid var(--proc-line); }
+.dd-proc-tabs button { padding: .75rem .9rem; font-weight: 650; color: var(--proc-muted); border-bottom: 3px solid transparent; }
+.dd-proc-tabs button[aria-pressed="true"] { color: #164b9c; border-color: #2563ba; }
+
+.dd-proc-stages, .dd-proc-fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .85rem; }
+.dd-proc-stages button {
+  display: grid;
+  gap: .5rem;
+  padding: 1rem 1.15rem;
+  border: 1px solid var(--proc-line);
+  border-inline-start: 4px solid var(--tone-ink);
+  border-radius: .85rem;
+  text-align: start;
+  background: #fff;
+  color: var(--proc-ink);
+}
+.dd-proc-stages button[aria-pressed="true"] { background: var(--tone-bg); border-color: var(--tone-ink); }
+.dd-proc-stages strong { font-size: 1.8rem; line-height: 1.15; color: var(--tone-ink); }
+
+.dd-proc-queue, .dd-proc-list, .dd-proc-detail { display: grid; gap: 1rem; }
+.dd-proc-toolbar label { flex: 1 1 13rem; }
+.dd-proc-toolbar input, .dd-proc-sort select, .dd-proc-quantity input {
+  width: 100%;
+  min-height: 2.45rem;
+  padding: .38rem .65rem;
+  border: 1px solid var(--proc-line);
+  border-radius: .55rem;
+  background: #fff;
+  color: var(--proc-ink);
+}
+.dd-proc-chip { border-radius: 999px; background: #eaf1fb; color: #234d88; padding: .3rem .7rem; font-size: .8rem; }
+.dd-proc-order, .dd-proc-product {
+  display: grid;
+  gap: .9rem;
+  min-width: 0;
+  padding: clamp(.8rem, 2vw, 1.25rem);
+  border: 1px solid var(--proc-line);
+  border-radius: .85rem;
+  background: #fff;
+  color: var(--proc-ink);
+  overflow-wrap: anywhere;
+}
+.dd-proc-order > .sa-action { justify-self: start; }
+.dd-proc-order-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: .75rem; }
+.dd-proc-order h2, .dd-proc-order h3, .dd-proc-product h3, .dd-proc-product h4 { font-weight: 700; margin: 0; }
+.dd-proc-order h2 { font-size: 1.16rem; }
+.dd-proc-secondary { color: #536680; font-size: .86rem; }
+.dd-proc-facts { display: flex; flex-wrap: wrap; gap: .55rem 1.65rem; margin: 0; }
+.dd-proc-facts dt { font-size: .79rem; color: #536680; }
+.dd-proc-facts dd { margin: .15rem 0 0; font-weight: 650; color: #15253b; }
+.dd-proc-status {
+  display: inline-flex;
+  width: fit-content;
+  height: fit-content;
+  padding: .28rem .65rem;
+  border-radius: 999px;
+  font-size: .77rem;
+  font-weight: 650;
+  background: var(--tone-bg, #f1f5f9);
+  color: var(--tone-ink, #475569);
+}
+.dd-proc [data-tone="orange"], .dd-proc-status[data-tone="orange"] { --tone-bg: #fff2de; --tone-ink: #8d420e; }
+.dd-proc [data-tone="purple"], .dd-proc-status[data-tone="purple"] { --tone-bg: #f2eafe; --tone-ink: #64369e; }
+.dd-proc [data-tone="green"], .dd-proc-status[data-tone="green"] { --tone-bg: #e4f6eb; --tone-ink: #19613b; }
+.dd-proc-status[data-tone="blue"] { --tone-bg: #e7f0ff; --tone-ink: #225297; }
+.dd-proc-status[data-tone="red"] { --tone-bg: #fee8e8; --tone-ink: #a32828; }
+.dd-proc-expanded { border-top: 1px solid var(--proc-line); padding-top: 1rem; }
+.dd-proc-sort { display: grid; gap: .25rem; font-size: .8rem; }
+.dd-proc-table { overflow-x: auto; }
+.dd-proc-table table { width: 100%; border-collapse: collapse; font-size: .86rem; text-align: start; }
+.dd-proc-table th, .dd-proc-table td { padding: .55rem .65rem; border-bottom: 1px solid #e4ebf3; text-align: start; }
+.dd-proc-table thead { background: #f5f8fc; }
+.dd-proc-table small { display: block; color: #536680; font-weight: normal; }
+.dd-proc-quantity { flex-wrap: nowrap; }
+.dd-proc-quantity input { width: 5rem; }
+.dd-proc-allocations { display: grid; gap: .3rem; }
+.dd-proc-allocations li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem; padding: .5rem; background: #f5f8fc; border-radius: .45rem; }
+.dd-proc-warning { color: #8d420e; background: #fff2de; border-radius: .45rem; padding: .6rem; }
+.dd-proc-request, .dd-proc-lines { display: grid; gap: .65rem; }
+.dd-proc-request + .dd-proc-request { padding-top: .75rem; border-top: 1px solid var(--proc-line); }
+.dd-proc-line { display: grid; justify-items: start; gap: .5rem; background: #f5f8fc; padding: .65rem; border-radius: .5rem; }
+.dd-proc-history { color: #536680; font-size: .86rem; }
+.dd-proc-history summary { cursor: pointer; font-weight: 650; }
+.dd-proc-history ul { margin: .35rem 0; padding-inline-start: 1.3rem; list-style: disc; }
+.dd-proc progress { width: 100%; height: .6rem; accent-color: #268650; }
+.dd-proc-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.dd-proc-fields .dd-proc-check { display: flex; align-items: center; gap: .45rem; }
+.dd-proc-fields .dd-proc-check input { width: 1rem; min-height: 1rem; }
+.dd-proc-skeleton { height: 9rem; border-radius: .85rem; background: linear-gradient(110deg, #eef3f8 15%, #fafcfe 38%, #eef3f8 62%); }
+.dd-proc-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr)); gap: .875rem; }
+.dd-proc-card { display: flex; align-items: flex-start; gap: .75rem; text-align: left; }
+.dd-proc-card > span { display: grid; justify-items: start; gap: .35rem; }
+.dd-proc-card[aria-pressed="true"], .dd-proc-card:hover { border-color: var(--op-brand, #2563eb); }
+.dd-proc-card img, .dd-proc-product-heading img { width: 3.75rem; height: 3.75rem; border-radius: .5rem; object-fit: cover; }
+.dd-proc-product-heading { display: flex; align-items: center; gap: .75rem; }
+
+@media (max-width: 600px) {
+  .dd-proc-stages { gap: .35rem; }
+  .dd-proc-stages button { padding: .55rem; font-size: .77rem; }
+  .dd-proc-stages strong { font-size: 1.35rem; }
+  .dd-proc-fields { grid-template-columns: minmax(0, 1fr); }
+  .dd-proc-table table { min-width: 36rem; }
+}

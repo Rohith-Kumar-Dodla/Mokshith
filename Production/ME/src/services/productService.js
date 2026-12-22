@@ -32,8 +32,8 @@ const productService = {
     return response.data;
   },
 
-  getProductById: async (productId) => {
-    const response = await api.get(`/products/${productId}`);
+  getProductById: async (productId, options) => {
+    const response = options ? await api.get(`/products/${productId}`, options) : await api.get(`/products/${productId}`);
     return response.data;
   },
 

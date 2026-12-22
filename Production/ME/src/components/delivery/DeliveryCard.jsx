@@ -8,7 +8,7 @@ const money = (value) => value == null ? 'Unavailable' : `₹${Number(value).toL
 const DeliveryCard = ({ order }) => (
   <article className="op-panel p-4 transition-shadow hover:shadow-lg sm:p-5">
     <div className="mb-4 flex flex-col justify-between gap-2 sm:flex-row sm:items-start">
-      <div><h3 className="text-base font-bold text-gray-900 sm:text-lg">{order.orderRef || order.id}</h3><p className="text-sm text-gray-600">{order.customerName || order.vendor}</p></div>
+      <div><h3 className="text-base font-bold text-gray-900 sm:text-lg">{order.orderRef || order.id}</h3><p className="text-sm text-gray-600">{order.customerName || order.vendor}</p><p className="text-xs text-gray-500">{order.assignedTime ? new Date(order.assignedTime).toLocaleString('en-IN') : 'Assignment time unavailable'}</p><p className="text-xs text-gray-500">{order.paymentMethod || 'Payment method unavailable'} · {order.customerPhone || 'Contact unavailable'}</p></div>
       <StatusBadge status={order.status} />
     </div>
     <div className="mb-4 space-y-3">

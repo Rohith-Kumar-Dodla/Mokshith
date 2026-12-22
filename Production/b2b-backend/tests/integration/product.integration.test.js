@@ -54,7 +54,7 @@ describe('Product Module - Integration Tests', () => {
   });
 
   describe('POST /api/v1/products - Create Product', () => {
-    it('should create a product with valid data (admin)', async () => {
+    it('should create a product with valid data (super admin)', async () => {
       const productData = {
         name: 'New Test Product',
         description: 'A great test product',
@@ -66,7 +66,7 @@ describe('Product Module - Integration Tests', () => {
 
       const response = await request
         .post('/api/v1/products')
-        .set('Authorization', `Bearer ${adminSession.accessToken}`)
+        .set('Authorization', `Bearer ${superAdminSession.accessToken}`)
         .send(productData)
         .expect(200);
 
@@ -89,7 +89,7 @@ describe('Product Module - Integration Tests', () => {
 
       const response = await request
         .post('/api/v1/products')
-        .set('Authorization', `Bearer ${adminSession.accessToken}`)
+        .set('Authorization', `Bearer ${superAdminSession.accessToken}`)
         .send(invalidData)
         .expect(400);
 
@@ -106,7 +106,7 @@ describe('Product Module - Integration Tests', () => {
 
       const response = await request
         .post('/api/v1/products')
-        .set('Authorization', `Bearer ${adminSession.accessToken}`)
+        .set('Authorization', `Bearer ${superAdminSession.accessToken}`)
         .send(invalidData)
         .expect(400);
 
@@ -122,7 +122,7 @@ describe('Product Module - Integration Tests', () => {
 
       const response = await request
         .post('/api/v1/products')
-        .set('Authorization', `Bearer ${adminSession.accessToken}`)
+        .set('Authorization', `Bearer ${superAdminSession.accessToken}`)
         .send(invalidData)
         .expect(400);
 
@@ -139,7 +139,7 @@ describe('Product Module - Integration Tests', () => {
 
       const response = await request
         .post('/api/v1/products')
-        .set('Authorization', `Bearer ${adminSession.accessToken}`)
+        .set('Authorization', `Bearer ${superAdminSession.accessToken}`)
         .send(invalidData)
         .expect(400);
 
@@ -155,7 +155,7 @@ describe('Product Module - Integration Tests', () => {
 
       const response = await request
         .post('/api/v1/products')
-        .set('Authorization', `Bearer ${adminSession.accessToken}`)
+        .set('Authorization', `Bearer ${superAdminSession.accessToken}`)
         .send(invalidData)
         .expect(400);
 
@@ -187,7 +187,7 @@ describe('Product Module - Integration Tests', () => {
 
       const response = await request
         .post('/api/v1/products')
-        .set('Authorization', `Bearer ${adminSession.accessToken}`)
+        .set('Authorization', `Bearer ${superAdminSession.accessToken}`)
         .send(productData)
         .expect(200);
 
@@ -445,10 +445,10 @@ describe('Product Module - Integration Tests', () => {
 
     it('stores product GST and rejects invalid GST values', async () => {
       const payload = { name: 'Five Percent GST Product', price: 1000, gst: 5, categoryId: testCategory._id.toString() };
-      const created = await request.post('/api/v1/products').set('Authorization', `Bearer ${adminSession.accessToken}`).send(payload).expect(200);
+      const created = await request.post('/api/v1/products').set('Authorization', `Bearer ${superAdminSession.accessToken}`).send(payload).expect(200);
       expect(created.body.data.gst).toBe(5);
-      await request.post('/api/v1/products').set('Authorization', `Bearer ${adminSession.accessToken}`).send({ ...payload, name: 'Invalid GST Product', gst: -1 }).expect(400);
-      await request.post('/api/v1/products').set('Authorization', `Bearer ${adminSession.accessToken}`).send({ ...payload, name: 'Excess GST Product', gst: 101 }).expect(400);
+      await request.post('/api/v1/products').set('Authorization', `Bearer ${superAdminSession.accessToken}`).send({ ...payload, name: 'Invalid GST Product', gst: -1 }).expect(400);
+      await request.post('/api/v1/products').set('Authorization', `Bearer ${superAdminSession.accessToken}`).send({ ...payload, name: 'Excess GST Product', gst: 101 }).expect(400);
     });
 
     it('preserves inventory, supplier mappings, cart and wishlist references', async () => {
@@ -543,7 +543,7 @@ describe('Product Module - Integration Tests', () => {
 
       const response = await request
         .post('/api/v1/products')
-        .set('Authorization', `Bearer ${adminSession.accessToken}`)
+        .set('Authorization', `Bearer ${superAdminSession.accessToken}`)
         .send(productData)
         .expect(200);
 
@@ -561,7 +561,7 @@ describe('Product Module - Integration Tests', () => {
 
       const response = await request
         .post('/api/v1/products')
-        .set('Authorization', `Bearer ${adminSession.accessToken}`)
+        .set('Authorization', `Bearer ${superAdminSession.accessToken}`)
         .send(productData)
         .expect(200);
 
@@ -582,7 +582,7 @@ describe('Product Module - Integration Tests', () => {
 
       const response = await request
         .post('/api/v1/products')
-        .set('Authorization', `Bearer ${adminSession.accessToken}`)
+        .set('Authorization', `Bearer ${superAdminSession.accessToken}`)
         .send(productData)
         .expect(200);
 
@@ -603,7 +603,7 @@ describe('Product Module - Integration Tests', () => {
 
       const response = await request
         .post('/api/v1/products')
-        .set('Authorization', `Bearer ${adminSession.accessToken}`)
+        .set('Authorization', `Bearer ${superAdminSession.accessToken}`)
         .send(productData)
         .expect(400);
 
@@ -621,7 +621,7 @@ describe('Product Module - Integration Tests', () => {
 
       const response = await request
         .post('/api/v1/products')
-        .set('Authorization', `Bearer ${adminSession.accessToken}`)
+        .set('Authorization', `Bearer ${superAdminSession.accessToken}`)
         .send(productData)
         .expect(400);
 
@@ -637,7 +637,7 @@ describe('Product Module - Integration Tests', () => {
 
       const response = await request
         .post('/api/v1/products')
-        .set('Authorization', `Bearer ${adminSession.accessToken}`)
+        .set('Authorization', `Bearer ${superAdminSession.accessToken}`)
         .send(productData)
         .expect(200);
 
@@ -647,7 +647,7 @@ describe('Product Module - Integration Tests', () => {
     it('should allow clearing bulk pricing on update', async () => {
       const created = await request
         .post('/api/v1/products')
-        .set('Authorization', `Bearer ${adminSession.accessToken}`)
+        .set('Authorization', `Bearer ${superAdminSession.accessToken}`)
         .send({
           name: 'Clear Bulk Product',
           price: 100,
@@ -678,7 +678,7 @@ describe('Product Module - Integration Tests', () => {
 
       const response = await request
         .post('/api/v1/products')
-        .set('Authorization', `Bearer ${adminSession.accessToken}`)
+        .set('Authorization', `Bearer ${superAdminSession.accessToken}`)
         .send(productData)
         .expect(200);
 

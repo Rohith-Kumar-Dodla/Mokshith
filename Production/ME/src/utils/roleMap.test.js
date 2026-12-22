@@ -27,8 +27,9 @@ describe('roleMap', () => {
     expect(getDashboardRoute('delivery')).toBe('/delivery/dashboard');
   });
 
-  it('does not map SUPPLIER to an existing dashboard in Phase 1.1', () => {
-    expect(mapBackendRoleToFrontend('SUPPLIER')).toBeNull();
-    expect(getDashboardRoute(mapBackendRoleToFrontend('SUPPLIER'))).toBe('/');
+  it('routes a signed-in supplier to its own catalogue workspace', () => {
+    expect(mapBackendRoleToFrontend('SUPPLIER')).toBe('supplier');
+    expect(mapFrontendRoleToBackend('supplier')).toBe('SUPPLIER');
+    expect(getDashboardRoute('supplier')).toBe('/supplier-dashboard/my');
   });
 });

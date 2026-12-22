@@ -1,3 +1,4 @@
+import { displayProductSku } from '../../utils/productMapper';
 import { useCallback, useRef, useState } from 'react';
 import Modal from '../../components/superadmin/Modal';
 import { ListState, Paginator, useOperationsResource } from '../../components/superadmin/OperationsView';
@@ -16,7 +17,7 @@ export default function ProcurementListings({ onPublished }) {
   const [feedback, setFeedback] = useState(null);
   const writing = useRef(false);
   const search = useDebouncedValue(searchInput, 250);
-  const load = useCallback(() => catalogService.drafts({ search, page, limit: 12 }), [search, page]);
+  const load = useCallback(() => catalogService.drafts({ search, page, limit: 10 }), [search, page]);
   const resource = useOperationsResource(load, 'Unable to load procurement products.', expanded);
 
   async function save(event) {
@@ -46,18 +47,18 @@ export default function ProcurementListings({ onPublished }) {
       {resource.data?.products?.length ? <ul className="divide-y">
         {resource.data.products.map((row) => <li key={row._id} className="flex flex-wrap items-center justify-between gap-2 py-3">
           <div className="min-w-0 break-words"><strong>{row.name}</strong><p className="text-sm text-slate-600">
-            {[row.sku, row.categoryId?.name, row.unit, row.packSize].filter(Boolean).join(' · ')} · {row.price > 0 ? 'Configured draft' : 'Procurement product'}</p></div>
+            {[displayProductSku(row.sku), row.categoryId?.name, row.unit, row.packSize].filter(Boolean).join(' · ')} · {row.price > 0 ? 'Configured draft' : 'Procurement product'}</p></div>
           <button className="min-h-11 rounded-lg border px-3 text-sm" type="button" onClick={() => {
             setFeedback(null); setEditing(row);
             setForm({ price: row.price > 0 ? row.price : '', description: row.description || '', moq: row.moq || 1, gst: row.gst || 0, publish: false });
           }}>Configure listing<span className="sr-only"> for {row.name}</span></button>
         </li>)}
       </ul> : <ListState resource={resource} empty="No procurement products match this search." />}
-      <Paginator page={page} pages={resource.data?.pages} loading={resource.loading} onPage={setPage} />
+      <Paginator page={page} pages={resource.data?.pages} total={resource.data?.total} loading={resource.loading} onPage={setPage} />
     </div>}
     <Modal variant="management" isOpen={Boolean(editing)} title="Configure customer listing" onClose={() => { if (!busy) setEditing(null); }}>
       {editing && <form className="sa-form" onSubmit={save}>
-        <p className="text-sm">{editing.name} · {editing.sku}</p>
+        <p className="text-sm">{editing.name}{displayProductSku(editing.sku) && ' · ' + displayProductSku(editing.sku)}</p>
         {feedback?.error && <p role="alert" className="sa-error">{feedback.text}</p>}
         <label>Customer selling price (INR)<input required type="number" min="0.01" step="0.01" value={form.price} onChange={(event) => setForm({ ...form, price: event.target.value })} /></label>
         <label>Customer description<textarea maxLength={2000} value={form.description} onChange={(event) => setForm({ ...form, description: event.target.value })} /></label>

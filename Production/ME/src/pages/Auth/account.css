@@ -21,3 +21,38 @@
 @media (min-width: 800px) {
   .vc-auth-layout:has(.vc-auth-aside) { grid-template-columns: minmax(0, 1.6fr) minmax(240px, 1fr); }
 }
+
+/* Login and registration share the public storefront's palette and controls. */
+:is(.vc-auth-login, .vc-auth-registration) {
+  background: radial-gradient(ellipse at top, #eaf2ff 0, var(--vc-paper) 57%);
+}
+:is(.vc-auth-login, .vc-auth-registration) .vc-auth-header { min-height: 76px; }
+:is(.vc-auth-login, .vc-auth-registration) .vc-auth-header .vc-brand { font-size: clamp(1.25rem, 2.2vw, 1.65rem); }
+:is(.vc-auth-login, .vc-auth-registration) .vc-auth-header .vc-brand img { width: 40px; height: 40px; }
+:is(.vc-auth-login, .vc-auth-registration) .vc-auth-header > .vc-link { padding: 10px 18px; border: 1px solid var(--vc-line); border-radius: 8px; background: var(--vc-white); }
+:is(.vc-auth-login, .vc-auth-registration) .vc-auth-layout { max-width: 810px; padding-block: clamp(24px, 6vw, 76px); }
+.vc-auth-login .vc-auth-layout { max-width: 530px; }
+:is(.vc-auth-login, .vc-auth-registration) .vc-auth-card { padding: clamp(24px, 4vw, 42px); gap: 25px; border-radius: 16px; box-shadow: 0 12px 38px rgb(15 23 42 / 7%); border-top: 4px solid var(--vc-blue); }
+:is(.vc-auth-login, .vc-auth-registration) .vc-auth-card h1 { font-size: clamp(1.7rem, 3vw, 2.15rem); letter-spacing: -.035em; line-height: 1.2; }
+:is(.vc-auth-login, .vc-auth-registration) .vc-heading p { color: var(--vc-muted); margin-top: 7px; }
+:is(.vc-auth-login, .vc-auth-registration) .vc-auth-form { gap: 18px; }
+:is(.vc-auth-login, .vc-auth-registration) .vc-auth-field { gap: 7px; min-width: 0; }
+:is(.vc-auth-login, .vc-auth-registration) .vc-auth-field .vc-input { min-height: 50px; border-radius: 8px; }
+:is(.vc-auth-login, .vc-auth-registration) .vc-auth-submit .vc-button { flex: 1; justify-content: center; min-height: 50px; }
+.vc-auth-login .vc-auth-meta { text-align: center; }
+.vc-auth-registration .vc-auth-progress { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; padding-bottom: 0; border: 0; }
+.vc-auth-registration .vc-auth-progress li { padding: 12px 8px; border-radius: 7px; text-align: center; background: var(--vc-soft); }
+.vc-auth-registration .vc-auth-progress [aria-current] { background: var(--vc-blue); color: white; }
+.vc-auth-registration .vc-auth-strength { display: flex; align-items: center; gap: 10px; color: var(--vc-muted); font-size: .8rem; }
+.vc-auth-strength meter { flex: 1; width: 100%; height: 8px; }
+.vc-auth-registration fieldset { min-width: 0; }
+@media (min-width: 650px) {
+  .vc-auth-registration .vc-auth-form { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .vc-auth-registration .vc-auth-form > :not(.vc-auth-field) { grid-column: 1 / -1; }
+  .vc-auth-registration .vc-auth-field:has(#application-phone) { grid-column: 1 / -1; }
+  .vc-auth-registration .vc-auth-field { align-content: start; }
+}
+@media (max-width: 480px) {
+  :is(.vc-auth-login, .vc-auth-registration) .vc-auth-card { padding: 20px 16px; }
+  .vc-auth-registration .vc-auth-progress li { font-size: .73rem; padding-inline: 4px; }
+}

@@ -3,6 +3,7 @@ import Product from '../product/product.model.js';
 import AppError from '../../errors/AppError.js';
 import mongoose from 'mongoose';
 import { isSupplierOnlyProduct } from '../product/productCatalog.utils.js';
+import { buildPaginationMeta, parsePaginationParams } from '../../utils/pagination.js';
 
 export const addToWishlist = async (userId, productId) => {
   if (!mongoose.Types.ObjectId.isValid(productId)) {
@@ -39,7 +40,13 @@ export const addToWishlist = async (userId, productId) => {
   return repo.findByUser(userId);
 };
 
-export const getWishlist = async (userId) => {
+export const getWishlist = async (userId, query = {}) => {
+  if (query.idsOnly === 'true') return await repo.findProductIds(userId) || { items: [] };
+  if (query.page !== undefined) {
+    const { page, limit, skip } = parsePaginationParams(query);
+    const result = await repo.findByUserPage(userId, { skip, limit });
+    return { items: result.items, pagination: buildPaginationMeta(page, limit, result.total) };
+  }
   const wishlist = await repo.findByUser(userId);
   if (!wishlist) {
     return { items: [] };

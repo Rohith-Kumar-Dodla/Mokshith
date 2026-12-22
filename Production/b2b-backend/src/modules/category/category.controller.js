@@ -38,10 +38,10 @@ export const createCategory = asyncHandler(async (req, res) => {
 
 export const getCategories = asyncHandler(async (req, res) => {
   res.set('Cache-Control', 'no-store, no-cache, must-revalidate');
-  const categories = await service.getCategories();
+  const categories = await service.getCategories({ query: req.query });
   successResponse(res, categories);
 });
-export const getStaffCategories = asyncHandler(async (req, res) => successResponse(res, await service.getCategories({ staff: true })));
+export const getStaffCategories = asyncHandler(async (req, res) => successResponse(res, await service.getCategories({ staff: true, query: req.query })));
 
 export const getCategoryById = asyncHandler(async (req, res) => {
   const category = await service.getCategoryById(req.params.id);

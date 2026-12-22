@@ -124,11 +124,11 @@ describe('Super Admin production hardening', () => {
     render(<Platform />);
     expect(await screen.findByRole('alert')).toHaveTextContent('Monitoring data is currently unavailable');
     expect(screen.getByText('Monitoring unavailable')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
     expect(await screen.findByText('9 ms')).toBeInTheDocument();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     superAdminService.getHealth.mockRejectedValueOnce(new Error('endpoint timed out'));
-    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+    fireEvent(document, new Event('visibilitychange'));
     expect(await screen.findByRole('alert')).toHaveTextContent('Showing the last successful check');
     expect(screen.getByText('Stale')).toBeInTheDocument();
     expect(screen.getByText('9 ms')).toBeInTheDocument();

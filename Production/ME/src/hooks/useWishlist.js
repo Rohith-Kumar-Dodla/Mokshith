@@ -7,24 +7,31 @@ function extractPayload(response) {
   return response?.data ?? response ?? null;
 }
 
-export function useWishlist({ autoLoad = true } = {}) {
+export function useWishlist({ autoLoad = true, idsOnly = false } = {}) {
   const [wishlist, setWishlist] = useState(null);
   const [loading, setLoading] = useState(autoLoad);
   const [error, setError] = useState(null);
   const [actionLoading, setActionLoading] = useState(false);
 
   const applyWishlistResponse = useCallback((response) => {
-    const mappedWishlist = mapBackendWishlist(extractPayload(response));
+    const payload = extractPayload(response);
+    const mappedWishlist = mapBackendWishlist(payload);
+    if (idsOnly && payload?.items?.some(item => typeof item.productId === 'string')) {
+      mappedWishlist.items = payload.items.flatMap(item => {
+        const id = typeof item.productId === 'string' ? item.productId : item.productId?._id;
+        return id ? [{ productId: id }] : [];
+      });
+    }
     setWishlist(mappedWishlist);
     return mappedWishlist;
-  }, []);
+  }, [idsOnly]);
 
   const loadWishlist = useCallback(async () => {
     setLoading(true);
     setError(null);
 
     try {
-      const response = await wishlistService.getWishlist();
+      const response = await (idsOnly ? wishlistService.getWishlist({ idsOnly: true }) : wishlistService.getWishlist());
       return applyWishlistResponse(response);
     } catch (loadError) {
       setWishlist(mapBackendWishlist(null));
@@ -35,7 +42,7 @@ export function useWishlist({ autoLoad = true } = {}) {
     } finally {
       setLoading(false);
     }
-  }, [applyWishlistResponse]);
+  }, [applyWishlistResponse, idsOnly]);
 
   useEffect(() => {
     if (autoLoad) {

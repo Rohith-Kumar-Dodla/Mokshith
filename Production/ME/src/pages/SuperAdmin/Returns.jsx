@@ -59,7 +59,7 @@ export default function Returns() {
   const inFlight = useRef(false);
   const search = useDebouncedValue(searchText, 250);
   const selected = selection === null ? id : selection;
-  const load = useCallback(() => returns.list({ search, status: status || 'all', page, limit: 20 }), [search, status, page]);
+  const load = useCallback(() => returns.list({ search, status: status || 'all', page, limit: 10 }), [search, status, page]);
   const loadDetail = useCallback(() => returns.get(selected), [selected]);
   const list = useOperationsResource(load, 'Unable to load returns.');
   const counts = useOperationsResource(loadCounts, 'Unable to load return counts.');
@@ -138,7 +138,7 @@ export default function Returns() {
     <div className="sa-ops-chips" aria-label="Return views">{countStatuses.map(([key, label]) =>
       <button type="button" className="sa-action" key={key} aria-pressed={status === key} onClick={() => { setPage(1); setStatus(key); }}>{key ? label : 'All Requests'}</button>)}</div>
     <OperationsTable label="Return requests" rows={list.data?.returns} columns={columns} resource={list} empty="No return requests match these filters."
-      pagination={<Paginator page={page} pages={list.data?.pagination?.pages} loading={list.loading} onPage={setPage} />}
+      pagination={<Paginator page={page} pages={list.data?.pagination?.pages} total={list.data?.pagination?.total} loading={list.loading} onPage={setPage} />}
       toolbar={<div className="sa-ops-toolbar">
         <label className="sa-query">Search returns<input value={searchText} placeholder="Return or order ID" onChange={(event) => { setPage(1); setSearchText(event.target.value); }} /></label>
         <FilterSelect label="Return status" value={status} onChange={(value) => { setPage(1); setStatus(value); }} options={statuses} />

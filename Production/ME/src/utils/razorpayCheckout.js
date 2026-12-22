@@ -39,12 +39,14 @@ export async function openRazorpayCheckout({ amountMinor, publicKeyId, currency 
   if (!Number.isSafeInteger(amountMinor) || amountMinor < 100 || currency !== 'INR' || !razorpayOrderId) {
     throw new Error('The server did not provide a valid payment amount and reference.');
   }
+  const digits = String(customerPhone ?? '').replace(/[^\d+]/g, '');
+  const contact = /^\d{10}$/.test(digits) ? '+91' + digits : /^91\d{10}$/.test(digits) ? '+' + digits : digits;
   const Razorpay = await loadRazorpayScript();
   return new Promise((resolve, reject) => {
     let failed = false;
     const checkout = new Razorpay({
       key, amount: amountMinor, currency, name: brand.name, description, order_id: razorpayOrderId,
-      prefill: { name: customerName || '', email: customerEmail || '', contact: customerPhone || '' },
+      prefill: { name: customerName || '', email: customerEmail || '', contact },
       theme: { color: '#2563EB' },
       handler: response => resolve({ orderId, razorpay_order_id: response.razorpay_order_id,
         razorpay_payment_id: response.razorpay_payment_id, razorpay_signature: response.razorpay_signature }),

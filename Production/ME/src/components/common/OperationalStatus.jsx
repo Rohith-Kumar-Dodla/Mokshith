@@ -1,8 +1,8 @@
 const tones = {
-  success: ['active', 'approved', 'delivered', 'completed', 'confirmed', 'healthy', 'paid', 'refunded', 'received at warehouse'],
-  warning: ['pending', 'low stock', 'awaiting review', 'pending payment', 'pending allocation', 'partially received', 'no eligible supplier', 'customer unavailable'],
+  success: ['success', 'active', 'approved', 'delivered', 'completed', 'confirmed', 'healthy', 'paid', 'received at warehouse'],
+  warning: ['initiated', 'pending', 'pending external settlement', 'awaiting payment', 'low stock', 'awaiting review', 'pending payment', 'pending allocation', 'partially received', 'no eligible supplier', 'customer unavailable'],
   error: ['inactive', 'rejected', 'delivery partner rejected', 'cancelled', 'canceled', 'suspended', 'out of stock', 'failed', 'delivery failed'],
-  info: ['processing', 'packed', 'dispatched', 'assigned', 'accepted', 'out for pickup', 'picked up', 'out for delivery', 'in transit'],
+  info: ['refunded', 'partially refunded', 'processing', 'packed', 'dispatched', 'assigned', 'accepted', 'out for pickup', 'picked up', 'out for delivery', 'in transit'],
 };
 
 export default function OperationalStatus({ status, children }) {

@@ -34,7 +34,7 @@ export const getSystemStats = async () => {
     Product.countDocuments(),
     User.countDocuments({
       status: USER_STATUS.PENDING,
-      role: ROLES.ADMIN,
+        role: { $ne: ROLES.SUPER_ADMIN },
       isDeleted: { $ne: true },
     }),
     Order.aggregate([

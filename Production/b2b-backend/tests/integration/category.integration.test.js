@@ -28,6 +28,18 @@ describe('Category Module - Integration Tests', () => {
   let superAdminToken;
   let customerToken;
 
+  it('pages active public root categories without exposing procurement-only or child rows', async () => {
+    const parent = await Category.create({ name: 'Public root category', slug: 'public-root-category', isActive: true });
+    await Category.insertMany([
+      { name: 'Public child category', slug: 'public-child-category', parentId: parent._id, isActive: true },
+      { name: 'Private procurement category', slug: 'private-procurement-category', procurementOnly: true, isActive: true },
+      { name: 'Inactive root category', slug: 'inactive-root-category', isActive: false },
+    ]);
+    const response = await request.get('/api/v1/categories?page=1&rootsOnly=true&status=active&search=category').expect(200);
+    expect(response.body.data.categories.map(row => row._id)).toEqual([String(parent._id)]);
+    expect(response.body.data.pagination).toMatchObject({ currentPage: 1, itemsPerPage: 10, totalItems: 1 });
+  });
+
   beforeEach(async () => {
     await clearDatabase();
     await redisClient.flushdb();
@@ -87,16 +99,16 @@ describe('Category Module - Integration Tests', () => {
   });
 
   describe('POST /api/v1/categories - Create Category', () => {
-    it('should create a category with valid data (admin)', async () => {
+    it('should create a category with valid data (super admin)', async () => {
       const categoryData = {
         name: 'Electronics',
       };
 
       const response = await request
         .post('/api/v1/categories')
-        .set('Authorization', `Bearer ${adminToken.token}`)
-        .set('x-csrf-token', adminToken.csrf)
-        .set('Cookie', `csrf-token=${adminToken.csrf}`)
+        .set('Authorization', `Bearer ${superAdminToken.token}`)
+        .set('x-csrf-token', superAdminToken.csrf)
+        .set('Cookie', `csrf-token=${superAdminToken.csrf}`)
         .send(categoryData)
         .expect(200);
 
@@ -125,9 +137,9 @@ describe('Category Module - Integration Tests', () => {
 
       const response = await request
         .post('/api/v1/categories')
-        .set('Authorization', `Bearer ${adminToken.token}`)
-        .set('x-csrf-token', adminToken.csrf)
-        .set('Cookie', `csrf-token=${adminToken.csrf}`)
+        .set('Authorization', `Bearer ${superAdminToken.token}`)
+        .set('x-csrf-token', superAdminToken.csrf)
+        .set('Cookie', `csrf-token=${superAdminToken.csrf}`)
         .send(subcategoryData)
         .expect(200);
 
@@ -141,9 +153,9 @@ describe('Category Module - Integration Tests', () => {
 
       const response = await request
         .post('/api/v1/categories')
-        .set('Authorization', `Bearer ${adminToken.token}`)
-        .set('x-csrf-token', adminToken.csrf)
-        .set('Cookie', `csrf-token=${adminToken.csrf}`)
+        .set('Authorization', `Bearer ${superAdminToken.token}`)
+        .set('x-csrf-token', superAdminToken.csrf)
+        .set('Cookie', `csrf-token=${superAdminToken.csrf}`)
         .send(invalidData)
         .expect(400);
 
@@ -166,9 +178,9 @@ describe('Category Module - Integration Tests', () => {
 
       const response = await request
         .post('/api/v1/categories')
-        .set('Authorization', `Bearer ${adminToken.token}`)
-        .set('x-csrf-token', adminToken.csrf)
-        .set('Cookie', `csrf-token=${adminToken.csrf}`)
+        .set('Authorization', `Bearer ${superAdminToken.token}`)
+        .set('x-csrf-token', superAdminToken.csrf)
+        .set('Cookie', `csrf-token=${superAdminToken.csrf}`)
         .send(duplicateData)
         .expect(400);
 
@@ -184,9 +196,9 @@ describe('Category Module - Integration Tests', () => {
 
       const response = await request
         .post('/api/v1/categories')
-        .set('Authorization', `Bearer ${adminToken.token}`)
-        .set('x-csrf-token', adminToken.csrf)
-        .set('Cookie', `csrf-token=${adminToken.csrf}`)
+        .set('Authorization', `Bearer ${superAdminToken.token}`)
+        .set('x-csrf-token', superAdminToken.csrf)
+        .set('Cookie', `csrf-token=${superAdminToken.csrf}`)
         .send(invalidData)
         .expect(200);
 
@@ -217,9 +229,9 @@ describe('Category Module - Integration Tests', () => {
 
       const response = await request
         .post('/api/v1/categories')
-        .set('Authorization', `Bearer ${adminToken.token}`)
-        .set('x-csrf-token', adminToken.csrf)
-        .set('Cookie', `csrf-token=${adminToken.csrf}`)
+        .set('Authorization', `Bearer ${superAdminToken.token}`)
+        .set('x-csrf-token', superAdminToken.csrf)
+        .set('Cookie', `csrf-token=${superAdminToken.csrf}`)
         .send(categoryData)
         .expect(200);
 
@@ -314,9 +326,9 @@ describe('Category Module - Integration Tests', () => {
 
       const response = await request
         .put(`/api/v1/categories/${testCategory._id}`)
-        .set('Authorization', `Bearer ${adminToken.token}`)
-        .set('x-csrf-token', adminToken.csrf)
-        .set('Cookie', `csrf-token=${adminToken.csrf}`)
+        .set('Authorization', `Bearer ${superAdminToken.token}`)
+        .set('x-csrf-token', superAdminToken.csrf)
+        .set('Cookie', `csrf-token=${superAdminToken.csrf}`)
         .send(updateData)
         .expect(200);
 
@@ -335,9 +347,9 @@ describe('Category Module - Integration Tests', () => {
 
       const response = await request
         .put(`/api/v1/categories/${testCategory._id}`)
-        .set('Authorization', `Bearer ${adminToken.token}`)
-        .set('x-csrf-token', adminToken.csrf)
-        .set('Cookie', `csrf-token=${adminToken.csrf}`)
+        .set('Authorization', `Bearer ${superAdminToken.token}`)
+        .set('x-csrf-token', superAdminToken.csrf)
+        .set('Cookie', `csrf-token=${superAdminToken.csrf}`)
         .send(updateData)
         .expect(200);
 
@@ -354,9 +366,9 @@ describe('Category Module - Integration Tests', () => {
 
       const response = await request
         .put(`/api/v1/categories/${fakeId}`)
-        .set('Authorization', `Bearer ${adminToken.token}`)
-        .set('x-csrf-token', adminToken.csrf)
-        .set('Cookie', `csrf-token=${adminToken.csrf}`)
+        .set('Authorization', `Bearer ${superAdminToken.token}`)
+        .set('x-csrf-token', superAdminToken.csrf)
+        .set('Cookie', `csrf-token=${superAdminToken.csrf}`)
         .send(updateData)
         .expect(404);
 
@@ -452,7 +464,7 @@ describe('Category Module - Integration Tests', () => {
       expect(stillExists).toBeDefined();
     });
 
-    it('should return 403 for admin while preserving edit access', async () => {
+    it('should enforce read-only category access for admin', async () => {
       await request
         .delete(`/api/v1/categories/${testCategory._id}`)
         .set('Authorization', `Bearer ${adminToken.token}`)
@@ -467,7 +479,7 @@ describe('Category Module - Integration Tests', () => {
         .set('x-csrf-token', adminToken.csrf)
         .set('Cookie', `csrf-token=${adminToken.csrf}`)
         .send({ name: 'Still Editable' })
-        .expect(200);
+        .expect(403);
     });
   });
 
@@ -532,9 +544,9 @@ describe('Category Module - Integration Tests', () => {
 
       const response = await request
         .post('/api/v1/categories')
-        .set('Authorization', `Bearer ${adminToken.token}`)
-        .set('x-csrf-token', adminToken.csrf)
-        .set('Cookie', `csrf-token=${adminToken.csrf}`)
+        .set('Authorization', `Bearer ${superAdminToken.token}`)
+        .set('x-csrf-token', superAdminToken.csrf)
+        .set('Cookie', `csrf-token=${superAdminToken.csrf}`)
         .send(categoryData)
         .expect(200);
 

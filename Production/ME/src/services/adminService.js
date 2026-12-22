@@ -7,8 +7,8 @@ const adminService = {
     return response.data;
   },
 
-  getUsers: async (params = {}) => {
-    const response = await api.get('/admin/users', { params });
+  getUsers: async (params = {}, signal) => {
+    const response = await api.get('/admin/users', { params, signal });
     return response.data;
   },
 
@@ -16,6 +16,8 @@ const adminService = {
     const response = await api.patch(`/admin/users/${userId}`, { status });
     return response.data;
   },
+  deleteUser: async (id) => (await api.delete(`/users/${id}`)).data,
+  updateVendorContact: async (id, data) => (await api.patch(`/admin/users/${id}/vendor-contact`, data)).data,
 
   approveUser: async (userId) => {
     const response = await api.post(`/admin/approve/${userId}`);

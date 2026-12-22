@@ -43,6 +43,6 @@ export const corsConfig = cors({
     'idempotency-key', // 🔥 Support idempotency
     'x-razorpay-signature' // 🔥 Support Razorpay webhooks
   ],
-  exposedHeaders: ['Content-Range', 'X-Content-Range'], // 🔥 For pagination
+  exposedHeaders: ['Content-Range', 'X-Content-Range', 'Retry-After'],
   maxAge: 86400, // Cache preflight requests for 24 hours
 });

@@ -31,6 +31,6 @@ it('pages through the review queue, preserves claimed states and resets when fil
   expect(screen.queryByRole('button', { name: 'Approve' })).toBeNull();
   fireEvent.change(screen.getByRole('combobox', { name: 'Request status' }), { target: { value: 'STALE' } });
   await screen.findByText('No delete requests found.');
-  expect(superAdminService.getDeleteRequests).toHaveBeenLastCalledWith({ status: 'STALE', page: 1, limit: 20, entityType: undefined });
+  expect(superAdminService.getDeleteRequests).toHaveBeenLastCalledWith({ status: 'STALE', page: 1, limit: 10, entityType: undefined });
   expect(screen.queryByRole('button', { name: 'Next' })).toBeNull();
 });

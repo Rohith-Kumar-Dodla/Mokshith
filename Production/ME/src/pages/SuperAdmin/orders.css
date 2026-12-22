@@ -1,0 +1,22 @@
+.dd-order-totals { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px }
+.dd-order-totals button { text-align:left; display:grid; gap:9px; padding:14px; border:1px solid #dbe4ef; border-radius:12px; background:white }
+.dd-order-totals button:hover, .dd-order-totals button[aria-pressed=true] { border-color:#2563eb; background:#eff6ff }
+.dd-order-totals span { display:flex; align-items:center; gap:7px; color:#334155; font-size:.83rem }
+.dd-order-totals strong { color:#102949; font-size:1.55rem; line-height:1; font-variant-numeric:tabular-nums }
+.dd-orders .sa-panel { overflow-x:auto }
+.dd-orders .sa-table th { white-space:nowrap }
+.dd-orders .sa-table :is(th,td) { padding-inline:9px }
+.dd-orders .sa-table tbody td:nth-child(4) { white-space:nowrap; font-variant-numeric:tabular-nums }
+.dd-order-search > .sa-action { min-height:40px; align-self:end }
+.dd-order-filter-tags { display:flex; flex-wrap:wrap; gap:6px; padding:0 14px 12px }
+.dd-order-filter-tags span { border-radius:999px; background:#eff6ff; color:#1e40af; padding:4px 9px; font-size:.75rem; overflow-wrap:anywhere }
+.dd-order-lines { margin-block:10px; border-block:1px solid #e2e8f0 }
+.dd-order-lines li { display:flex; align-items:center; gap:10px; padding:9px 0; font-size:.85rem }
+.dd-order-lines li + li { border-top:1px solid #e2e8f0 }
+.dd-order-lines img { width:42px; height:42px; flex:none; border-radius:7px; object-fit:contain; background:white }
+.dd-order-lines div { flex:1; min-width:0; overflow-wrap:anywhere }
+.dd-order-lines small { display:block; color:#475569 }
+.dd-orders .op-status[data-status="awaiting procurement"] { background:#fff1df; color:#92400e }
+.dd-orders .op-status[data-status="ready for delivery"] { background:#dcfce7; color:#166534 }
+.dd-orders .op-status[data-status="processing"] { background:#f3e8ff; color:#6b21a8 }
+@media(max-width:760px) { .dd-order-totals { grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px } .dd-order-totals button { padding:11px } }

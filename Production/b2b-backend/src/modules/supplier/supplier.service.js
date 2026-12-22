@@ -1,11 +1,21 @@
 import mongoose from 'mongoose';
 import Supplier from './supplier.model.js';
+import SupplierCategory from './supplierCategory.model.js';
+import SupplierProduct from './supplierProduct.model.js';
+import SupplierProductPriceHistory from './supplierProductPriceHistory.model.js';
+import SupplierAllocation from '../procurement/supplierAllocation.model.js';
+import SupplierOrder from '../procurement/supplierOrder.model.js';
+import ProcurementPlan from '../procurement/procurementPlan.model.js';
+import PurchaseRequest from '../procurement/purchaseRequest.model.js';
+import User from '../user/user.model.js';
 import Audit from '../audit/audit.model.js';
 import AppError from '../../errors/AppError.js';
 import { ROLES } from '../../constants/roles.js';
+import { USER_STATUS } from '../../constants/userStatus.js';
 import { publishSuperAdminEvent } from '../notification/businessNotification.service.js';
 import { aggregateSupplierCatalogSummaries } from './supplierProduct.service.js';
 import {
+  aggregateProductLinkedCategoryCounts,
   aggregateSupplierCategoryCounts,
   getSupplierCategorySummaries,
 } from './supplierCategory.service.js';
@@ -158,6 +168,63 @@ const attachCatalogSummaries = async (suppliers) => {
   });
 };
 
+async function attachOperationalSummaries(suppliers) {
+  const ids = suppliers.map((supplier) => supplier._id);
+  if (!ids.length) return suppliers;
+  const [categoryCounts, requestCounts] = await Promise.all([
+    aggregateProductLinkedCategoryCounts(ids),
+    SupplierOrder.aggregate([
+      { $match: { supplierId: { $in: ids } } },
+      { $group: {
+        _id: '$supplierId',
+        pending: { $sum: { $cond: [{ $in: ['$status', ['PENDING', 'ASSIGNED', 'SENT', 'ACKNOWLEDGED']] }, 1, 0] } },
+        completed: { $sum: { $cond: [{ $eq: ['$status', 'RECEIVED_AT_WAREHOUSE'] }, 1, 0] } },
+      } },
+    ]),
+  ]);
+  const requestsBySupplier = new Map(requestCounts.map((row) => [String(row._id), row]));
+  return suppliers.map((supplier) => {
+    const id = String(supplier._id);
+    const requests = requestsBySupplier.get(id);
+    return {
+      ...supplier,
+      operationalSummary: {
+        categoryCount: categoryCounts.get(id) ?? 0,
+        pendingRequests: requests?.pending ?? 0,
+        completedRequests: requests?.completed ?? 0,
+      },
+    };
+  });
+}
+
+async function recentSupplierActivity(supplierId) {
+  const [products, prices, requests] = await Promise.all([
+    SupplierProduct.find({ supplierId }).select('productId createdAt').populate('productId', 'name')
+      .sort({ createdAt: -1, _id: -1 }).limit(6).lean(),
+    SupplierProductPriceHistory.find({ supplierId, previousPrice: { $type: 'number' } })
+      .select('productId changedAt price').populate('productId', 'name')
+      .sort({ changedAt: -1, _id: -1 }).limit(6).lean(),
+    SupplierOrder.find({ supplierId }).select('supplierOrderNumber createdAt statusHistory receiptHistory')
+      .sort({ updatedAt: -1, _id: -1 }).limit(6).lean(),
+  ]);
+  return [
+    ...products.filter((row) => row.productId).map((row) => ({
+      kind: 'product', name: row.productId.name, at: row.createdAt,
+    })),
+    ...prices.filter((row) => row.productId).map((row) => ({
+      kind: 'price', name: row.productId.name, at: row.changedAt, amount: row.price,
+    })),
+    ...requests.flatMap((row) => [
+      { kind: 'request', name: row.supplierOrderNumber, at: row.createdAt, requestId: row._id },
+      ...(row.statusHistory || []).filter(({ status }) => ['ACKNOWLEDGED', 'CONFIRMED', 'REJECTED'].includes(status))
+        .map(({ status, at }) => ({ kind: 'response', name: row.supplierOrderNumber, at, status, requestId: row._id })),
+      ...(row.receiptHistory || []).map(({ receivedAt }) => ({
+        kind: 'receiving', name: row.supplierOrderNumber, at: receivedAt, requestId: row._id,
+      })),
+    ]),
+  ].filter(({ at }) => at).sort((a, b) => b.at - a.at).slice(0, 6);
+}
+
 const writeAudit = async ({
   actorId,
   ip,
@@ -165,8 +232,9 @@ const writeAudit = async ({
   entityId,
   details,
   severity = 'INFO',
+  session,
 }) => {
-  await Audit.create({
+  await new Audit({
     userId: actorId,
     action,
     entity: 'SUPPLIER',
@@ -174,13 +242,14 @@ const writeAudit = async ({
     details,
     ip,
     severity,
-  });
+  }).save({ session });
 };
 
 export const listSuppliers = async ({ page = 1, limit = 10, search = '', status = 'all' } = {}) => {
-  const filter = {};
+  const filter = { isDeleted: { $ne: true } };
 
-  if (status && status !== 'all') {
+  filter.archivedAt = status === 'ARCHIVED' ? { $ne: null } : null;
+  if (status && status !== 'all' && status !== 'ARCHIVED') {
     filter.status = status;
   }
 
@@ -197,11 +266,11 @@ export const listSuppliers = async ({ page = 1, limit = 10, search = '', status 
 
   const skip = (Number(page) - 1) * Number(limit);
   const [suppliers, total] = await Promise.all([
-    Supplier.find(filter).sort({ createdAt: -1 }).skip(skip).limit(Number(limit)),
+    Supplier.find(filter).sort({ createdAt: -1, _id: -1 }).skip(skip).limit(Number(limit)),
     Supplier.countDocuments(filter),
   ]);
 
-  const suppliersWithSummary = await attachCatalogSummaries(suppliers);
+  const suppliersWithSummary = await attachOperationalSummaries(await attachCatalogSummaries(suppliers));
 
   return {
     suppliers: suppliersWithSummary,
@@ -217,11 +286,12 @@ export const getSupplierById = async (id) => {
   if (!supplier) {
     throw new AppError('Supplier not found', 404);
   }
-  const [[withSummary], categories] = await Promise.all([
-    attachCatalogSummaries([supplier]),
+  const [[withSummary], categories, recentActivity] = await Promise.all([
+    attachCatalogSummaries([supplier]).then(attachOperationalSummaries),
     getSupplierCategorySummaries(id),
+    recentSupplierActivity(supplier._id),
   ]);
-  return { ...withSummary, categories };
+  return { ...withSummary, categories, recentActivity };
 };
 
 export const createSupplier = async (data, actorId, ip) => {
@@ -271,6 +341,7 @@ export const updateSupplier = async (id, data, actorId, ip) => {
   if (!supplier) {
     throw new AppError('Supplier not found', 404);
   }
+  if (supplier.archivedAt) throw new AppError('Archived suppliers cannot be edited.', 409);
 
   const updates = pickUpdateFields(data);
   if (Object.keys(updates).length === 0) {
@@ -300,7 +371,8 @@ export const updateSupplier = async (id, data, actorId, ip) => {
     updateQuery.$unset = unset;
   }
 
-  const updated = await Supplier.findByIdAndUpdate(id, updateQuery, { new: true });
+  const updated = await Supplier.findOneAndUpdate({ _id: id, archivedAt: null }, updateQuery, { new: true });
+  if (!updated) throw new AppError('This supplier is no longer available for editing.', 409);
 
   await writeAudit({
     actorId,
@@ -317,15 +389,28 @@ export const updateSupplier = async (id, data, actorId, ip) => {
 
 export const updateSupplierStatus = async (id, nextStatus, actorId, ip) => {
   assertValidId(id);
-  const supplier = await Supplier.findById(id);
-  if (!supplier) {
-    throw new AppError('Supplier not found', 404);
-  }
-
-  assertSupplierStatusTransition(supplier.status, nextStatus);
-
-  supplier.status = nextStatus;
-  await supplier.save();
+  const supplier = await mongoose.connection.transaction(async session => {
+    const record = await Supplier.findById(id).select('+linkedAccessPaused').session(session);
+    if (!record) throw new AppError('Supplier not found', 404);
+    if (record.archivedAt) throw new AppError('Archived suppliers cannot change status.', 409);
+    assertSupplierStatusTransition(record.status, nextStatus);
+    if (record.userId) {
+      const account = { _id: record.userId, role: ROLES.SUPPLIER, isDeleted: { $ne: true } };
+      if (nextStatus === SUPPLIER_STATUS.INACTIVE) {
+        const paused = await User.updateOne({ ...account, status: USER_STATUS.ACTIVE },
+          { $set: { status: USER_STATUS.INACTIVE, activeSessionId: null } }, { session });
+        record.linkedAccessPaused = paused.modifiedCount > 0;
+      } else if (nextStatus === SUPPLIER_STATUS.ACTIVE && record.linkedAccessPaused) {
+        await User.updateOne({ ...account, status: USER_STATUS.INACTIVE }, { $set: { status: USER_STATUS.ACTIVE } }, { session });
+        record.linkedAccessPaused = false;
+      }
+    }
+    record.status = nextStatus;
+    await record.save({ session });
+    const publicRecord = record.toObject();
+    delete publicRecord.linkedAccessPaused;
+    return publicRecord;
+  });
 
   const actionByStatus = {
     [SUPPLIER_STATUS.APPROVED]: 'APPROVE_SUPPLIER',
@@ -345,3 +430,38 @@ export const updateSupplierStatus = async (id, nextStatus, actorId, ip) => {
 
   return supplier;
 };
+
+export async function removeSupplier(id, actorId, ip) {
+  assertValidId(id);
+  const result = await mongoose.connection.transaction(async session => {
+    const supplier = await Supplier.findById(id).session(session);
+    if (!supplier) throw new AppError('Supplier not found', 404);
+    const references = [
+      [SupplierCategory, { supplierId: id }], [SupplierProduct, { supplierId: id }],
+      [SupplierProductPriceHistory, { supplierId: id }], [SupplierAllocation, { supplierId: id }],
+      [SupplierOrder, { $or: [{ supplierId: id }, { recommendedSupplierId: id }] }],
+      [ProcurementPlan, { 'items.supplierId': id }], [PurchaseRequest, { supplierId: id }],
+    ];
+    let retainedHistory = false;
+    for (const [model, filter] of references) {
+      if (await model.exists(filter).session(session)) {
+        retainedHistory = true;
+        break;
+      }
+    }
+    if (supplier.archivedAt) return { outcome: 'archived', retainedHistory, changed: false };
+    supplier.archivedAt = new Date();
+    supplier.status = SUPPLIER_STATUS.INACTIVE;
+    supplier.linkedAccessPaused = false;
+    await supplier.save({ session });
+    if (supplier.userId) await User.updateOne({ _id: supplier.userId, role: ROLES.SUPPLIER },
+      { $set: { isDeleted: true, status: USER_STATUS.INACTIVE, activeSessionId: null } }, { session });
+    await writeAudit({ actorId, ip, session, action: 'ARCHIVE_SUPPLIER', entityId: id,
+      details: retainedHistory ? 'Supplier archived with related catalogue or procurement records' : 'Supplier archived without related catalogue or procurement records' });
+    return { outcome: 'archived', retainedHistory, changed: true };
+  });
+  if (result.changed) await publishSuperAdminEvent('SUPPLIER_ARCHIVED', {
+    entityType: 'SUPPLIER', entityId: id, actorId, businessKey: 'archived',
+  });
+  return { outcome: result.outcome, retainedHistory: result.retainedHistory };
+}

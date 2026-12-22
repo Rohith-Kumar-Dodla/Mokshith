@@ -4,9 +4,10 @@ export const heroImage = {
   large: '/storefront/editorial-hero.webp',
 };
 
-export function catalogLink({ query, categoryId, page } = {}) {
+export function catalogLink({ query, categoryId, page, collection } = {}) {
   const params = new URLSearchParams();
   if (query) params.set('q', query);
+  if (collection) params.set('collection', collection);
   if (categoryId) params.set('categoryId', categoryId);
   if (page > 1) params.set('page', page);
   return `/${params.size ? `?${params}` : ''}#catalog`;

@@ -9,7 +9,7 @@ export const markAsReadSchema = Joi.object({
 export const listNotificationsSchema = Joi.object({
   query: Joi.object({
     page: Joi.number().integer().min(1).default(1),
-    limit: Joi.number().integer().min(1).max(100).default(20),
+    limit: Joi.number().integer().min(1).max(100).default(10),
     read: Joi.string().valid('true', 'false'),
     category: Joi.string().uppercase().max(30),
     eventType: Joi.string().uppercase().max(80),

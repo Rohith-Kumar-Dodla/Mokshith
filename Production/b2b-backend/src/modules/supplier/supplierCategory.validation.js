@@ -10,6 +10,7 @@ export const listSupplierCategoriesSchema = Joi.object({
       .valid('all', ...Object.values(SUPPLIER_CATEGORY_STATUS))
       .optional(),
     search: Joi.string().trim().max(100).allow('').optional(),
+    productLinkedOnly: Joi.boolean().default(false),
     page: Joi.number().integer().min(1).default(1),
     limit: Joi.number().integer().min(1).max(100).default(20),
   }),

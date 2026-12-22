@@ -1,12 +1,12 @@
 ﻿import { useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
-import { FiArrowRight, FiCheckCircle, FiMapPin, FiShield } from 'react-icons/fi';
+import { FiArrowRight, FiCheckCircle } from 'react-icons/fi';
 import AccountFrame from './AccountFrame';
 import ApplicationContact from './ApplicationContact';
 import PasswordInput from '../../components/common/PasswordInput';
 import VendorAddressFields from '../../components/vendor/VendorAddressFields';
-import { getPasswordRequirementsText, validatePasswordLength } from '../../utils/authValidationPolicy';
+import { getPasswordRequirementsText, validatePasswordLength, getPasswordStrength } from '../../utils/authValidationPolicy';
 import { EMPTY_VENDOR_ADDRESS, buildVendorAddressPayload } from '../../utils/vendorAddress';
 
 const steps = ['Account details', 'Business details', 'Review application'];
@@ -37,7 +37,7 @@ function validate(values, stage) {
   return errors;
 }
 
-function Field({ name, label, error, note, password = false, ...props }) {
+function Field({ name, label, error, note, strength, password = false, ...props }) {
   const id = 'application-' + name;
   const Input = password ? PasswordInput : 'input';
   return <div className="vc-auth-field">
@@ -45,6 +45,7 @@ function Field({ name, label, error, note, password = false, ...props }) {
     <Input id={id} name={name} className="vc-input" aria-invalid={error ? 'true' : undefined}
       aria-describedby={error || note ? id + '-hint' : undefined} {...props} />
     {(error || note) && <p id={id + '-hint'} className={error ? 'vc-auth-error' : 'vc-auth-meta'}>{error || note}</p>}
+    {strength && <div className="vc-auth-strength"><meter min={0} max={4} value={strength.score} aria-label="Password strength" /><span>{strength.label}</span></div>}
   </div>;
 }
 
@@ -104,14 +105,7 @@ export default function Register() {
     }
   }
 
-  const aside = <>
-    <h2><FiShield aria-hidden="true" /> Business account approval</h2>
-    <p>DailyDropp reviews your business details before enabling wholesale ordering. You can check your application by signing in with the details you enter here.</p>
-    <h2><FiMapPin aria-hidden="true" /> Registered business address</h2>
-    <p>Use the address where your business receives orders. The review does not guarantee delivery coverage.</p>
-  </>;
-
-  if (application) return <AccountFrame title="Application submitted" aside={aside}>
+  if (application) return <AccountFrame variant="registration" title="Application submitted">
     <h2 ref={heading} tabIndex={-1}><FiCheckCircle aria-hidden="true" /> Awaiting review</h2>
     <dl className="vc-auth-review">
       <div><dt>Business</dt><dd>{application.businessName}</dd></div>
@@ -123,7 +117,8 @@ export default function Register() {
   </AccountFrame>;
 
   const common = name => ({ name, value: fields[name], onChange: update, error: errors[name] });
-  return <AccountFrame title="Vendor registration" description="Apply for a wholesale buying account." aside={aside}>
+  const strength = getPasswordStrength(fields.password);
+  return <AccountFrame variant="registration" title="Vendor registration" description="Create your DailyDropp business account.">
     <ol className="vc-auth-progress" aria-label="Application progress">
       {steps.map((label, index) => <li key={label} aria-current={step === index ? 'step' : undefined}>{index + 1}. {label}</li>)}
     </ol>
@@ -133,13 +128,14 @@ export default function Register() {
         <Field {...common('ownerName')} label="Full name" autoComplete="name" maxLength={100} required />
         <Field {...common('email')} label="Email address" type="email" autoComplete="email" maxLength={254} required />
         <Field {...common('phone')} label="Mobile number" type="tel" inputMode="numeric" autoComplete="tel-national" maxLength={10} required />
-        <Field {...common('password')} label="Password" password autoComplete="new-password" note={getPasswordRequirementsText()} required />
+        <Field {...common('password')} label="Password" password autoComplete="new-password"
+          note={getPasswordRequirementsText()} strength={fields.password ? strength : undefined} required />
         <Field {...common('confirmPassword')} label="Confirm password" password visibilityLabel="password confirmation" autoComplete="new-password" required />
       </>}
       {step === 1 && <>
         <Field {...common('businessName')} label="Business name" autoComplete="organization" maxLength={200} required />
         <Field {...common('gstNumber')} label="GSTIN (optional)" maxLength={15} />
-        <fieldset><legend className="vc-auth-meta">Registered business address</legend>
+        <fieldset><legend className="vc-auth-meta">Business address</legend>
           <VendorAddressFields idPrefix="register-address" value={fields.address} errors={errors.address}
             onChange={address => setFields(previous => ({ ...previous, address }))} />
         </fieldset>
@@ -148,12 +144,12 @@ export default function Register() {
         <dl className="vc-auth-review">
           <div><dt>Account contact</dt><dd>{fields.ownerName}<br />{fields.email}<br />{fields.phone}</dd></div>
           <div><dt>Business</dt><dd>{fields.businessName}{fields.gstNumber && <><br />{fields.gstNumber}</>}</dd></div>
-          <div><dt>Registered business address</dt><dd>{[fields.address.line1, fields.address.line2, fields.address.area, fields.address.city, fields.address.district, fields.address.state, fields.address.pincode, fields.address.country].filter(Boolean).join(', ')}</dd></div>
+          <div><dt>Business address</dt><dd>{[fields.address.line1, fields.address.line2, fields.address.area, fields.address.city, fields.address.district, fields.address.state, fields.address.pincode, fields.address.country].filter(Boolean).join(', ')}</dd></div>
         </dl>
         <p className="vc-auth-meta">Your business account will be available once the application is approved.</p>
       </>}
       {errors.submit && <p className="vc-cart-alert" role="alert">{errors.submit}</p>}
-      <div className="vc-auth-actions">
+      <div className="vc-auth-actions vc-auth-submit">
         {step > 0 && <button type="button" className="vc-outline" disabled={submitting} onClick={() => move(step - 1)}>Back</button>}
         <button type="submit" className="vc-button" disabled={submitting}>{step < 2 ? 'Continue' : submitting ? 'Submitting…' : 'Submit application'} <FiArrowRight aria-hidden="true" /></button>
       </div>

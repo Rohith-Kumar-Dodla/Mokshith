@@ -1,14 +1,24 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import DeliveryCard from '../../components/delivery/DeliveryCard';
 import SearchBar from '../../components/delivery/SearchBar';
 import FilterPanel from '../../components/delivery/FilterPanel';
 import useDelivery from '../../hooks/useDelivery';
 import DeliveryOfferCard from '../../components/delivery/DeliveryOfferCard';
+import { Paginator } from '../../components/superadmin/OperationsView';
 
 const AssignedOrders = () => {
   const [searchParams] = useSearchParams();
-  const { assignments, offers, loading, error, actionLoading, acceptOffer, rejectOffer, refreshAll } = useDelivery();
+  const [page, setPage] = useState(1);
+  const [searchTerm, setSearchTerm] = useState('');
+  const statusFromUrl = searchParams.get('status');
+  const [filters, setFilters] = useState({
+    status: statusFromUrl || 'all',
+    priority: 'all',
+    date: '',
+  });
+  const assignmentQuery = useMemo(() => ({ page, limit: 10, includeHistory: true, search: searchTerm.trim() || undefined, ...filters }), [page, searchTerm, filters]);
+  const { assignments, assignmentPage, offers, loading, error, actionLoading, acceptOffer, rejectOffer, refreshAll } = useDelivery({ assignmentQuery });
 
   useEffect(() => {
     const intervalId = window.setInterval(() => {
@@ -19,29 +29,25 @@ const AssignedOrders = () => {
 
     return () => window.clearInterval(intervalId);
   }, [refreshAll]);
-  const [searchTerm, setSearchTerm] = useState('');
-  const statusFromUrl = searchParams.get('status');
-  const [filters, setFilters] = useState({
-    status: statusFromUrl || 'all',
-    priority: 'all',
-    date: '',
-  });
-
   useEffect(() => {
     if (statusFromUrl) {
+      setPage(1);
       setFilters((prev) => ({ ...prev, status: statusFromUrl }));
     }
   }, [statusFromUrl]);
 
   const handleSearch = (term) => {
+    setPage(1);
     setSearchTerm(term);
   };
 
   const handleFilterChange = (key, value) => {
+    setPage(1);
     setFilters((prev) => ({ ...prev, [key]: value }));
   };
 
   const handleClearFilters = () => {
+    setPage(1);
     setFilters({
       status: 'all',
       priority: 'all',
@@ -50,7 +56,7 @@ const AssignedOrders = () => {
     setSearchTerm('');
   };
 
-  const filteredOrders = assignments.filter((order) => {
+  const filteredOrders = assignmentPage ? assignments : assignments.filter((order) => {
     const matchesSearch =
       searchTerm === '' ||
       String(order.id).toLowerCase().includes(searchTerm.toLowerCase()) ||
@@ -66,13 +72,17 @@ const AssignedOrders = () => {
     return matchesSearch && matchesStatus && matchesPriority && matchesDate;
   });
 
-  const stats = {
+  const stats = assignmentPage?.summary || {
     total: assignments.length,
     assigned: assignments.filter((o) => o.status === 'assigned').length,
     accepted: assignments.filter((o) => o.status === 'accepted').length,
     pickedUp: assignments.filter((o) => o.status === 'picked_up').length,
     outForDelivery: assignments.filter((o) => o.status === 'out_for_delivery').length,
   };
+  const pages = Math.max(1, assignmentPage?.totalPages || 1);
+  useEffect(() => {
+    if (assignmentPage?.currentPage === page && page > pages) setPage(pages);
+  }, [assignmentPage, page, pages]);
 
   if (loading && assignments.length === 0) {
     return (
@@ -90,7 +100,7 @@ const AssignedOrders = () => {
       <div className="op-page">
         <div>
           <h1 className="text-xl sm:text-2xl lg:text-3xl font-bold text-gray-900">Assigned Deliveries</h1>
-          <p className="text-xs sm:text-sm text-red-600 mt-1">{error}</p>
+          <p className="text-xs sm:text-sm text-red-600 mt-1">{error} <button type="button" onClick={() => refreshAll()}>Try again</button></p>
         </div>
       </div>
     );
@@ -103,23 +113,6 @@ const AssignedOrders = () => {
         <p className="text-sm text-slate-600 mt-1">View and manage your assigned orders</p>
       </div>
       {error ? <div role="alert" className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div> : null}
-
-      {offers.filter((offer) => offer.status === 'OFFERED').length > 0 ? (
-        <section className="space-y-3" aria-label="New delivery offers">
-          <div><h2 className="text-lg font-bold text-gray-900">New delivery offers</h2><p className="text-sm text-gray-600">Review the earnings and route before accepting.</p></div>
-          <div className="op-delivery-grid">
-            {offers.filter((offer) => offer.status === 'OFFERED').map((offer) => (
-              <DeliveryOfferCard
-                key={offer._id}
-                offer={offer}
-                actionLoading={actionLoading}
-                onAccept={() => acceptOffer(offer.logisticsId?._id || offer.logisticsId, offer._id)}
-                onReject={(payload) => rejectOffer(offer.logisticsId?._id || offer.logisticsId, offer._id, payload)}
-              />
-            ))}
-          </div>
-        </section>
-      ) : null}
 
       <div className="op-metric-grid">
         <div className="sa-metric">
@@ -144,6 +137,9 @@ const AssignedOrders = () => {
         </div>
       </div>
 
+      <div className="dd-partner-tabs" role="group" aria-label="Delivery status">
+        {[["all", "All"], ["assigned", "New / Pending"], ["accepted", "Accepted"], ["picked_up", "Picked Up"], ["out_for_delivery", "On the Way"], ["delivered", "Completed"], ["failed", "Cancelled / Failed"]].map(([key, label]) => <button key={key} type="button" aria-pressed={filters.status === key} onClick={() => handleFilterChange('status', key)}>{label}</button>)}
+      </div>
       <div className="op-fields grid grid-cols-1 gap-3 lg:grid-cols-3">
         <div className="lg:col-span-2">
           <SearchBar
@@ -166,11 +162,15 @@ const AssignedOrders = () => {
         </div>
       ) : (
         <div className="op-delivery-grid">
-          {filteredOrders.map((order) => (
-            <DeliveryCard key={order.id} order={order} />
-          ))}
+          {filteredOrders.map((order) => {
+            const offer = offers.find(item => item.status === 'OFFERED' && item.logisticsId === order.id);
+            return offer ? <DeliveryOfferCard key={order.id} offer={offer} actionLoading={actionLoading}
+              onAccept={() => acceptOffer(offer.logisticsId, offer.offerId)}
+              onReject={payload => rejectOffer(offer.logisticsId, offer.offerId, payload)} /> : <DeliveryCard key={order.id} order={order} />;
+          })}
         </div>
       )}
+      <Paginator page={page} pages={pages} total={assignmentPage?.totalItems} loading={loading} onPage={setPage} />
     </div>
   );
 };

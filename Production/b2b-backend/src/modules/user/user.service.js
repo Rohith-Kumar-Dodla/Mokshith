@@ -3,6 +3,7 @@ import * as repo from './user.repository.js';
 import { publishSuperAdminEvent } from '../notification/businessNotification.service.js';
 import User from './user.model.js';
 import { ROLES } from '../../constants/roles.js';
+import { USER_STATUS } from '../../constants/userStatus.js';
 import { syncLegacyAddressFromVendorAddress } from '../../utils/vendorAddress.utils.js';
 import { addressFingerprint, geocodeAddress, hasValidCoordinates } from '../../services/geocoding.service.js';
 
@@ -161,7 +162,8 @@ export const getUserById = async (id) => {
 export const deleteUser = async (id, version) => {
   const existing = await User.findById(id).select('role');
   if (existing?.role === ROLES.SUPER_ADMIN) throw new AppError('A Super Admin account cannot be deleted through user management.', 403);
-  const user = await repo.updateUserById(id, { isDeleted: true }, { ...version, role: { $ne: ROLES.SUPER_ADMIN } });
+  const user = await repo.updateUserById(id, { isDeleted: true, status: USER_STATUS.INACTIVE, activeSessionId: null },
+    { ...version, role: { $ne: ROLES.SUPER_ADMIN } });
   if (!user && version) throw new AppError('Account changed before deletion', 409, 'DELETE_TARGET_STALE');
 
   if (!user) throw new AppError('User not found', 404);

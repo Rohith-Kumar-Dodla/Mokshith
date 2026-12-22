@@ -3,12 +3,12 @@ import * as controller from './user.controller.js';
 import { authenticate } from '../../middlewares/auth.middleware.js';
 import { requirePermission, requireRole } from '../../middlewares/permission.middleware.js';
 import { validate } from '../../middlewares/validate.middleware.js';
-import { changePasswordSchema } from '../auth/auth.validation.js';
+import { changePasswordSchema, validateAuth } from '../auth/auth.validation.js';
 import { changePassword, logoutAll } from '../auth/auth.controller.js';
 import { authLimiter } from '../../config/rateLimiter.js';
 import { updateProfileSchema } from './user.validation.js';
 import { uploadImageToCloud } from '../../middlewares/upload.middleware.js';
-import { csrfProtection } from '../../middlewares/csrf.middleware.js';
+import { csrfProtection, requireCsrfProtection } from '../../middlewares/csrf.middleware.js';
 import { PERMISSIONS } from '../../constants/permissions.js';
 import { ROLES } from '../../constants/roles.js';
 
@@ -35,7 +35,7 @@ router.post(
   controller.updateProfileImage
 );
 
-router.put('/change-password', authenticate, csrfProtection, authLimiter, validate(changePasswordSchema), changePassword);
+router.put('/change-password', authenticate, csrfProtection, authLimiter, validateAuth(changePasswordSchema), changePassword);
 router.post('/logout-all', authenticate, csrfProtection, logoutAll);
 
 // ADMIN
@@ -60,6 +60,7 @@ router.delete(
   authenticate,
   requireRole(ROLES.SUPER_ADMIN),
   requirePermission(PERMISSIONS.USERS_DELETE),
+  requireCsrfProtection,
   controller.deleteUser
 );
 

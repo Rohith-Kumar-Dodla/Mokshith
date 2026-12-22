@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { FiArrowLeft, FiCreditCard, FiMapPin, FiShield, FiTruck } from 'react-icons/fi';
 import { useAuth } from '../../context/AuthContext';
 import { useMaintenanceMode } from '../../context/MaintenanceContext';
-import { CartState, CartTotals, cartItemIssue, formatCartMoney } from '../../components/vendor/CartReview';
+import { CartLines, CartState, CartTotals, cartItemIssue, formatCartMoney } from '../../components/vendor/CartReview';
 import useVendorCart from '../../hooks/useVendorCart';
 import useCheckout from '../../hooks/useCheckout';
 import useCredit from '../../hooks/useCredit';
@@ -16,6 +16,7 @@ export default function Checkout() {
   const cart = useVendorCart();
   const { credit } = useCredit({ autoLoad: publicConfig?.creditSystem === true });
   const [selected, setSelected] = useState('');
+  const [addressId, setAddressId] = useState('');
   const [message, setMessage] = useState('');
   const [checking, setChecking] = useState(false);
   const lock = useRef(false);
@@ -25,7 +26,11 @@ export default function Checkout() {
     onSuccess: cart.loadCart,
     rememberOrder: id => id ? localStorage.setItem(storageKey, id) : localStorage.removeItem(storageKey),
   });
-  const address = vendorProfileToCheckoutForm(user || {});
+  const registered = vendorProfileToCheckoutForm(user || {});
+  const saved = (user?.addresses || []).filter(item => item._id && item.addressLine);
+  const selectedAddress = saved.find(item => String(item._id) === addressId);
+  const address = selectedAddress ? { ...registered, contactPerson: selectedAddress.name, phone: selectedAddress.phone,
+    deliveryAddress: selectedAddress.addressLine, city: selectedAddress.city, state: selectedAddress.state, pincode: selectedAddress.pincode } : registered;
   const validAddress = address.deliveryAddress.trim().length >= 5 && address.city.trim().length >= 2 && address.state.trim().length >= 2
     && /^\d{6}$/.test(address.pincode) && /^(?:\+?91[ -]?)?\d{10}$/.test(address.phone.replace(/\s/g, ''));
   const codOff = publicConfig?.enableCOD === false || publicConfig?.featureFlags?.cod === false;
@@ -42,7 +47,7 @@ export default function Checkout() {
 
   async function submit(event) {
     event.preventDefault();
-    if (lock.current || pending || !validAddress || !methods.some(method => method.id === selected && !method.disabled)) return;
+    if (lock.current || pending || cart.actionLoading || !validAddress || !methods.some(method => method.id === selected && !method.disabled)) return;
     lock.current = true;
     setChecking(true);
     setError(null);
@@ -60,7 +65,7 @@ export default function Checkout() {
         setMessage('Your cart changed. Review the updated summary before confirming again.');
         return;
       }
-      await placeOrder({ formData: { ...address, useRegisteredAddress: true }, paymentMethodId: selected, orderTotal: amount, idempotencyKey: key });
+      await placeOrder({ formData: { ...address, addressId: selectedAddress?._id, useRegisteredAddress: true }, paymentMethodId: selected, orderTotal: amount, idempotencyKey: key });
     } catch (failure) {
       if (failure.code === 'CHECKOUT_TOTAL_CHANGED') await cart.loadCart();
       setMessage(failure.message || 'Unable to complete your order.');
@@ -80,12 +85,18 @@ export default function Checkout() {
     {!showPending && (cart.cartItems.length === 0 ? <CartState cart={cart} /> : <form onSubmit={submit} className="vc-purchase-layout">
       <div className="vc-checkout-main">
         <section className="vc-panel vc-checkout-block" aria-labelledby="checkout-address"><h2 id="checkout-address"><FiMapPin aria-hidden="true" /> Delivery address</h2>
-          <div className="vc-checkout-address"><strong>{address.businessName || address.contactPerson || 'Registered business address'}</strong>
+          {!!saved.length && <label>Saved delivery address <select className="vc-input" disabled={busy} value={addressId} onChange={event => setAddressId(event.target.value)}>
+            <option value="">Registered business address</option>{saved.map(item => <option key={item._id} value={item._id}>{item.name} · {item.addressLine}, {item.city}</option>)}
+          </select></label>}
+          <div className="vc-checkout-address"><strong>{selectedAddress?.name || address.businessName || address.contactPerson || 'Registered business address'}</strong>
             {address.deliveryAddress && <p>{[address.deliveryAddress, address.city, address.state, address.pincode].filter(Boolean).join(', ')}</p>}
             {address.phone && <p>{address.phone}</p>}
           </div>
-          {!validAddress && <p className="vc-cart-alert">Complete your registered address, PIN code and contact number to continue.</p>}
+          {!validAddress && <p className="vc-cart-alert">Choose a valid delivery address with a PIN code and contact number to continue.</p>}
           <Link className="vc-link" to="/vendor/settings">Manage business address</Link>
+        </section>
+        <section className="vc-panel vc-checkout-block" aria-labelledby="checkout-products"><h2 id="checkout-products">Ordered products</h2>
+          <CartLines cart={{ ...cart, actionLoading: busy || cart.actionLoading }} />
         </section>
         <fieldset className="vc-panel vc-checkout-block"><legend className="sr-only">Payment method</legend><h2><FiShield aria-hidden="true" /> Payment method</h2>
           {methods.map(method => <label key={method.id} className="vc-payment-choice">
@@ -102,7 +113,7 @@ export default function Checkout() {
         <CartTotals cart={cart} checkout />
         {(message || error) && <p className="vc-cart-alert" role="alert">{message || error}</p>}
         {cart.cartItems.some(cartItemIssue) && <Link className="vc-link" to="/vendor/cart">Resolve unavailable items in your cart</Link>}
-        <button className="vc-button" type="submit" disabled={busy || cart.loading || !validAddress || !selected || cart.cartItems.some(cartItemIssue)}>{busy ? (submitting ? 'Processing your order…' : 'Checking your cart…') : action}</button>
+        <button className="vc-button" type="submit" disabled={busy || cart.loading || cart.actionLoading || !validAddress || !methods.some(method => method.id === selected && !method.disabled) || cart.cartItems.some(cartItemIssue)}>{busy ? (submitting ? 'Processing your order…' : 'Checking your cart…') : action}</button>
       </aside>
     </form>)}
   </div>;

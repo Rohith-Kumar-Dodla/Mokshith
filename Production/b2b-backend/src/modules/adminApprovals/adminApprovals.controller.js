@@ -9,7 +9,7 @@ export const getAdminApprovals = asyncHandler(async (req, res) => {
 });
 
 export const getPendingAdminApprovals = asyncHandler(async (req, res) => {
-  const approvals = await adminService.getPendingUsers();
+  const approvals = await adminService.getPendingUsers(req.query);
   successResponse(res, approvals);
 });
 

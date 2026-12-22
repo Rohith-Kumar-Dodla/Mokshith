@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from '@jest/globals';
 import supertest from 'supertest';
 import app from '../../src/app.js';
 import { clearDatabase } from '../helpers/testUtils.js';
-import { seedDeliveryPartner, seedProduct, seedCategory, seedSuperAdminUser, seedVendorUser } from '../helpers/integrationFixtures.js';
+import { seedDeliveryPartner, seedProduct, seedCategory, seedSuperAdminUser, seedVendorUser, seedWarehouse } from '../helpers/integrationFixtures.js';
 import { withAuth } from '../helpers/httpTestHelpers.js';
 import Order from '../../src/modules/order/order.model.js';
 import Logistics from '../../src/modules/logistics/logistics.model.js';
@@ -30,6 +30,8 @@ describe('Customer-order warehouse receiving and delivery eligibility', () => {
     partner = await seedDeliveryPartner({ email: 'warehouse-driver@example.invalid' });
     const category = await seedCategory({ name: 'Receiving fixtures' });
     product = await seedProduct(category._id, { name: 'Fixture grain bag' });
+    await seedWarehouse({ name: 'DailyDropp Warehouse', isDeliveryOrigin: true,
+      location: { address: 'DailyDropp Warehouse', coordinates: { latitude: 17.4, longitude: 78.4 } } });
     order = await Order.create({
       userId: buyer.user._id, items: [{ productId: product._id, name: product.name, quantity: 5, price: 50 }],
       totalAmount: 250, paymentMethod: 'COD', paymentStatus: 'PENDING', status: 'CONFIRMED', warehouseReceiptRequired: true,
@@ -41,7 +43,7 @@ describe('Customer-order warehouse receiving and delivery eligibility', () => {
       { supplierName: 'Supplier B', companyName: 'Company B', phone: '9000000102', status: 'ACTIVE' },
     ]);
     mappings = await SupplierProduct.create(suppliers.map((supplier) => ({
-      supplierId: supplier._id, productId: product._id, minimumOrderQuantity: 1, currentSupplierPrice: 20,
+      supplierId: supplier._id, productId: product._id, minimumOrderQuantity: 1, currentSupplierPrice: 20, quantity: 5,
     })));
   });
 

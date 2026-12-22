@@ -14,7 +14,7 @@ import BulkPricingEditor from '../../components/admin/BulkPricingEditor';
 import useProducts from '../../hooks/useProducts';
 import useCategories from '../../hooks/useCategories';
 import productService from '../../services/productService';
-import { getProductImageKey } from '../../utils/productMapper';
+import { displayProductSku, getProductImageKey } from '../../utils/productMapper';
 import {
   tiersToDiscountForm,
   discountFormToTiers,
@@ -316,11 +316,10 @@ const Products = ({ canDelete = false, canRequestDelete = false }) => {
                       />
                       <div>
                         <p className="text-xs sm:text-sm font-medium text-gray-900">{product.name}</p>
-                        <p className="text-xs text-gray-500">{product.id}</p>
                       </div>
                     </div>
                   </td>
-                  <td className="px-4 sm:px-6 py-3 sm:py-4 text-xs sm:text-sm text-gray-700">{product.sku || '—'}{product.activePromotion && <span className="ml-2 rounded-full bg-green-100 px-2 py-1 text-xs text-green-700">Promo</span>}</td>
+                  <td className="px-4 sm:px-6 py-3 sm:py-4 text-xs sm:text-sm text-gray-700">{displayProductSku(product.sku) || '—'}{product.activePromotion && <span className="ml-2 rounded-full bg-green-100 px-2 py-1 text-xs text-green-700">Promo</span>}</td>
                   <td className="px-4 sm:px-6 py-3 sm:py-4 text-xs sm:text-sm text-gray-700">{product.category}</td>
                   <td className="px-4 sm:px-6 py-3 sm:py-4 text-xs sm:text-sm font-medium text-gray-900">₹{product.price.toFixed(2)}</td>
                   <td className="px-4 sm:px-6 py-3 sm:py-4 text-xs sm:text-sm text-gray-700">{product.stock}</td>

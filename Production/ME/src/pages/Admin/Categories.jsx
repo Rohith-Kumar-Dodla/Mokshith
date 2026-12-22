@@ -5,7 +5,6 @@ import Card from '../../components/admin/Card';
 import TableResponsive from '../../components/common/TableResponsive';
 import StatusBadge from '../../components/admin/StatusBadge';
 import Modal from '../../components/admin/Modal';
-import DeleteRequestDialog from '../../components/admin/DeleteRequestDialog';
 import PublishProcurementCategory from './PublishProcurementCategory';
 import ImageUpload from '../../components/common/ImageUpload';
 import useCategories from '../../hooks/useCategories';
@@ -17,16 +16,15 @@ const EMPTY_FORM = {
   isActive: true,
 };
 
-const Categories = ({ canDelete = false, canRequestDelete = false }) => {
-  const [deleteTarget, setDeleteTarget] = useState(null);
-  const [requestSent, setRequestSent] = useState(false);
+const Categories = ({ canDelete = false }) => {
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState('all');
   const [sort, setSort] = useState('name');
   const [page, setPage] = useState(1);
-  const [view, setView] = useState(canRequestDelete ? 'grid' : 'list');
+  const [view, setView] = useState(canDelete ? 'list' : 'grid');
   const {
     categories,
+    pagination,
     loading,
     refreshing,
     saving,
@@ -38,7 +36,7 @@ const Categories = ({ canDelete = false, canRequestDelete = false }) => {
     deleteCategory,
     clearMessages,
     refetch,
-  } = useCategories({ staffCatalog: canRequestDelete || canDelete });
+  } = useCategories({ staffCatalog: true, page, search: search.trim(), status, sort });
 
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [isViewModalOpen, setIsViewModalOpen] = useState(false);
@@ -142,26 +140,22 @@ const Categories = ({ canDelete = false, canRequestDelete = false }) => {
     return () => clearTimeout(timer);
   }, [successMessage, clearMessages]);
 
-  const filtered = categories.filter((row) => row.name.toLowerCase().includes(search.trim().toLowerCase())
-    && (status === 'all' || (status === 'procurement' ? row.procurementOnly : !row.procurementOnly && row.status === status)))
-    .sort((a, b) => sort === 'updated' ? Date.parse(b.updatedAt) - Date.parse(a.updatedAt) : a.name.localeCompare(b.name));
-  const pages = Math.max(1, Math.ceil(filtered.length / 20));
-  const currentPage = Math.min(page, pages);
-  const visible = filtered.slice((currentPage - 1) * 20, currentPage * 20);
+  const pages = Math.max(1, pagination?.totalPages || 1);
+  const visible = categories;
+  useEffect(() => {
+    if (pagination?.currentPage === page && page > pages) setPage(pages);
+  }, [pagination, pages, page]);
 
   const cardStatus = (category) => category.procurementOnly
     ? <span className="dd-category-state">Procurement only</span> : <StatusBadge status={category.status} />;
   const categoryActions = (category) => <div className="dd-category-actions">
     <button type="button" className="sa-action" onClick={() => handleViewCategory(category)} aria-label={'View ' + category.name} title="View"><FiEye aria-hidden="true" /></button>
-    <button type="button" className="sa-action" onClick={() => handleEditCategory(category)} aria-label={'Edit ' + category.name} title="Edit"><FiEdit aria-hidden="true" /></button>
-    {!category.procurementOnly && <button type="button" disabled={saving} className="sa-action"
+    {canDelete && <button type="button" className="sa-action" onClick={() => handleEditCategory(category)} aria-label={'Edit ' + category.name} title="Edit"><FiEdit aria-hidden="true" /></button>}
+    {canDelete && !category.procurementOnly && <button type="button" disabled={saving} className="sa-action"
       onClick={() => updateCategory(category.id, { isActive: category.status === 'inactive' }).catch(() => {})}>
       {category.status === 'inactive' ? 'Activate' : 'Deactivate'}
     </button>}
-    {canRequestDelete && <button type="button" className="sa-action" data-danger="true"
-      onClick={() => { setRequestSent(false); setDeleteTarget(category); }} title="Request deletion"
-      aria-label={'Request deletion of ' + category.name}><FiTrash2 aria-hidden="true" /></button>}
-    {category.procurementOnly && <PublishProcurementCategory category={category} onPublished={refetch} />}
+    {canDelete && category.procurementOnly && <PublishProcurementCategory category={category} onPublished={refetch} />}
     {canDelete && <button type="button" className="sa-action" data-danger="true" onClick={() => handleDeleteCategory(category)}
       aria-label={'Delete ' + category.name} title="Delete"><FiTrash2 aria-hidden="true" /></button>}
   </div>;
@@ -192,14 +186,11 @@ const Categories = ({ canDelete = false, canRequestDelete = false }) => {
 
   return (
     <div className="space-y-4 sm:space-y-6">
-      {requestSent && <p role="status" className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800">Deletion request sent to Super Admin for approval.</p>}
-      {deleteTarget && <DeleteRequestDialog target={deleteTarget} entityType="CATEGORY" onClose={() => setDeleteTarget(null)}
-        onSent={() => { setDeleteTarget(null); setRequestSent(true); }} />}
       <PageHeader
         title="Product Categories"
-        subtitle="Manage product categories within your assigned area"
-        buttonText="Add Category"
-        onButtonClick={openCreateModal}
+        subtitle={canDelete ? 'Manage the shared product categories' : 'Browse the shared product categories'}
+        buttonText={canDelete ? 'Add Category' : undefined}
+        onButtonClick={canDelete ? openCreateModal : undefined}
       />
 
       {refreshing && (
@@ -243,7 +234,7 @@ const Categories = ({ canDelete = false, canRequestDelete = false }) => {
           <button type="button" aria-pressed={view === 'list'} onClick={() => setView('list')}><FiList aria-hidden="true" /> List</button>
         </div>
       </div>
-      <p className="dd-results-count" role="status">{filtered.length} {filtered.length === 1 ? 'category' : 'categories'}</p>
+      <p className="dd-results-count" role="status">{pagination?.totalItems ?? categories.length} categories</p>
       {view === 'grid' && visible.length > 0 && <div className="dd-category-grid">
         {visible.map((category) => <article key={category.id} className="dd-surface dd-category">
           <div className="dd-category-image">
@@ -292,16 +283,14 @@ const Categories = ({ canDelete = false, canRequestDelete = false }) => {
                       <button type="button" onClick={() => handleViewCategory(category)} className="p-2 hover:bg-blue-100 rounded-lg" title="View">
                         <FiEye size={14} className="text-blue-600" />
                       </button>
-                      <button type="button" onClick={() => handleEditCategory(category)} className="p-2 hover:bg-green-100 rounded-lg" title="Edit">
+                      {canDelete && <button type="button" onClick={() => handleEditCategory(category)} className="p-2 hover:bg-green-100 rounded-lg" title="Edit">
                         <FiEdit size={14} className="text-green-600" />
-                      </button>
-                      {!category.procurementOnly && <button type="button" disabled={saving} className="rounded-lg border px-2 py-1 text-xs"
+                      </button>}
+                      {canDelete && !category.procurementOnly && <button type="button" disabled={saving} className="rounded-lg border px-2 py-1 text-xs"
                         onClick={() => updateCategory(category.id, { isActive: category.status === 'inactive' }).catch(() => {})}>
                         {category.status === 'inactive' ? 'Activate' : 'Deactivate'}
                       </button>}
-                      {canRequestDelete && <button type="button" onClick={() => { setRequestSent(false); setDeleteTarget(category); }}
-                        className="rounded-lg p-2 text-red-700 hover:bg-red-50" title="Request deletion" aria-label={`Request deletion of ${category.name}`}><FiTrash2 /></button>}
-                      {category.procurementOnly && <PublishProcurementCategory category={category} onPublished={refetch} />}
+                      {canDelete && category.procurementOnly && <PublishProcurementCategory category={category} onPublished={refetch} />}
                       {canDelete && <button type="button" onClick={() => handleDeleteCategory(category)} className="p-2 hover:bg-red-100 rounded-lg" title="Delete">
                         <FiTrash2 size={14} className="text-red-600" />
                       </button>}
@@ -314,12 +303,11 @@ const Categories = ({ canDelete = false, canRequestDelete = false }) => {
         </TableResponsive>
       </Card>}
       {!visible.length && <Card><p className="sa-table-state">No categories match your filters.</p></Card>}
-      <Paginator page={currentPage} pages={pages} onPage={setPage} />
+      <Paginator page={page} pages={pages} total={pagination?.totalItems} loading={loading || refreshing} onPage={setPage} />
 
       <Modal
         isOpen={isAddModalOpen}
         onClose={handleCloseModal}
-        presentation={canRequestDelete ? 'drawer' : undefined}
         title={selectedCategory ? 'Edit Category' : 'Add New Category'}
         size="md"
       >

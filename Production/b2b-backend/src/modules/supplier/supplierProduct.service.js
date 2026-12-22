@@ -147,7 +147,7 @@ const requireActiveSupplier = async (supplierId) => {
 
 const requireProduct = async (productId) => {
   assertValidId(productId, 'product');
-  const product = await Product.findById(productId).populate('categoryId', 'name');
+  const product = await Product.findOne({ _id: productId, catalogRemovedAt: null }).populate('categoryId', 'name');
   if (!product) {
     throw new AppError('Product not found', 404);
   }
@@ -198,7 +198,7 @@ const serializeProductSearchResult = (product, mappedProductIds) => ({
 
 const requireMapping = async (supplierId, mappingId, { session } = {}) => {
   assertValidId(mappingId, 'supplier product');
-  let query = SupplierProduct.findOne({ _id: mappingId, supplierId });
+  let query = SupplierProduct.findOne({ _id: mappingId, supplierId, catalogRemovedAt: null });
   if (session) query = query.session(session);
   const mapping = await populateProduct(query);
   if (!mapping) {
@@ -235,7 +235,7 @@ const buildSupplierProductCatalogFilter = ({
   priceStatus = 'all',
   productIds = null,
 } = {}) => {
-  const filter = { supplierId };
+  const filter = { supplierId, catalogRemovedAt: null };
 
   if (status && status !== 'all') {
     filter.availabilityStatus = status;
@@ -268,7 +268,7 @@ export const aggregateSupplierCatalogSummaries = async (supplierIds = []) => {
   }
 
   const rows = await SupplierProduct.aggregate([
-    { $match: { supplierId: { $in: normalizedIds } } },
+    { $match: { supplierId: { $in: normalizedIds }, catalogRemovedAt: null } },
     {
       $lookup: {
         from: 'products',
@@ -391,7 +391,10 @@ export const listSupplierCategoryProducts = async (
 
   const association = await SupplierCategory.findOne({ supplierId, categoryId }).select('_id status').lean();
   if (!association) {
-    throw new AppError('Supplier category association not found', 404);
+    const productIds = await Product.find({ categoryId }).distinct('_id');
+    if (!await SupplierProduct.exists({ supplierId, productId: { $in: productIds } })) {
+      throw new AppError('Supplier category association not found', 404);
+    }
   }
 
   const result = await listSupplierProducts(supplierId, {
@@ -413,8 +416,8 @@ export const listSupplierCategoryProducts = async (
       _id: category._id,
       name: category.name,
       isActive: category.isActive,
-      associationId: association._id,
-      associationStatus: association.status,
+      associationId: association?._id,
+      associationStatus: association?.status ?? (category.isActive === false ? 'INACTIVE' : 'ACTIVE'),
     },
     products: result.mappings,
     total: result.total,
@@ -575,6 +578,27 @@ export const createSupplierProduct = async (supplierId, data, actorId, ip) => {
   return serializeMapping(populated);
 };
 
+// The master is being created in the caller's transaction. Store the initial
+// offer and its price history before making either record visible.
+export async function createInitialSupplierOffer(supplierId, product, { supplierPrice, quantity, minimumOrderQuantity }, actorId, ip, session) {
+  const supplier = await Supplier.findOne({ _id: supplierId, archivedAt: null, status: SUPPLIER_STATUS.ACTIVE }).session(session);
+  if (!supplier) throw new AppError('Select an active supplier.', 400);
+  const price = normalizeSupplierPrice(supplierPrice);
+  await SupplierCategory.findOneAndUpdate({ supplierId, categoryId: product.categoryId }, {
+    $setOnInsert: { createdBy: actorId, updatedBy: actorId },
+  }, { upsert: true, session });
+  const [offer] = await SupplierProduct.create([{
+    supplierId, productId: product._id, minimumOrderQuantity, quantity, currentSupplierPrice: price,
+    createdBy: actorId, updatedBy: actorId,
+  }], { session });
+  await SupplierProductPriceHistory.create([{
+    supplierProductId: offer._id, supplierId, productId: product._id, price, changedBy: actorId,
+  }], { session });
+  await writeAudit({ actorId, ip, action: 'CREATE_SUPPLIER_PRODUCT', entityId: offer._id,
+    details: `Mapped product ${product._id} and recorded its initial supplier price`, session });
+  return serializeMapping(offer);
+}
+
 export const createSupplierCategoryProduct = async (supplierId, categoryId, data, actorId, ip) => {
   await requireSupplier(supplierId);
   assertValidId(categoryId, 'category');
@@ -595,8 +619,6 @@ const requireCategoryScopedMapping = async (supplierId, categoryId, mappingId) =
   assertValidId(categoryId, 'category');
   const category = await Category.findById(categoryId).select('_id').lean();
   if (!category) throw new AppError('Category not found', 404);
-  const association = await SupplierCategory.findOne({ supplierId, categoryId }).select('_id').lean();
-  if (!association) throw new AppError('Supplier category association not found', 404);
   const mapping = await requireMapping(supplierId, mappingId);
   const productCategoryId = String(mapping.productId?.categoryId?._id || mapping.productId?.categoryId || '');
   if (productCategoryId !== String(categoryId)) {
@@ -787,7 +809,7 @@ export const removeSupplierCategoryProduct = async (supplierId, categoryId, mapp
 };
 
 export const listNetworkSupplierProducts = async ({ page = 1, limit = 20, search = '', supplierId, categoryId, status = 'all' } = {}) => {
-  const match = {};
+  const match = { catalogRemovedAt: null };
   if (supplierId && supplierId !== 'all') {
     assertValidId(supplierId, 'supplier');
     match.supplierId = new mongoose.Types.ObjectId(supplierId);
@@ -810,6 +832,7 @@ export const listNetworkSupplierProducts = async ({ page = 1, limit = 20, search
     { $match: productMatch },
     { $lookup: { from: 'suppliers', localField: 'supplierId', foreignField: '_id', as: 'supplier' } },
     { $unwind: '$supplier' },
+    { $match: { 'supplier.isDeleted': { $ne: true }, 'supplier.archivedAt': null } },
     { $lookup: { from: 'categories', localField: 'product.categoryId', foreignField: '_id', as: 'category' } },
     { $unwind: { path: '$category', preserveNullAndEmptyArrays: true } },
     { $sort: { createdAt: -1 } },
@@ -831,14 +854,16 @@ export const listNetworkSupplierProducts = async ({ page = 1, limit = 20, search
 };
 
 export const getSupplierNetworkDashboard = async () => {
-  const [totalSuppliers, activeSuppliers, categoryRows, productRows] = await Promise.all([
-    Supplier.countDocuments({ isDeleted: { $ne: true } }), Supplier.countDocuments({ status: SUPPLIER_STATUS.ACTIVE, isDeleted: { $ne: true } }),
-    SupplierCategory.countDocuments(), SupplierProduct.aggregate([{ $group: { _id: null, total: { $sum: 1 }, quantity: { $sum: { $ifNull: ['$quantity', 0] } }, averagePrice: { $avg: '$currentSupplierPrice' }, suppliers: { $addToSet: '$supplierId' } } }]),
+  const suppliers = await Supplier.find({ archivedAt: null }).select('status').lean();
+  const totalSuppliers = suppliers.length;
+  const activeSuppliers = suppliers.filter(supplier => supplier.status === SUPPLIER_STATUS.ACTIVE).length;
+  const supplierMatch = { supplierId: { $in: suppliers.map(supplier => supplier._id) } };
+  const [categoryRows, productRows, categoryIds, productIds] = await Promise.all([
+    SupplierCategory.countDocuments(supplierMatch),
+    SupplierProduct.aggregate([{ $match: supplierMatch }, { $group: { _id: null, total: { $sum: 1 }, quantity: { $sum: { $ifNull: ['$quantity', 0] } }, averagePrice: { $avg: '$currentSupplierPrice' }, suppliers: { $addToSet: '$supplierId' } } }]),
+    SupplierCategory.distinct('categoryId', supplierMatch), SupplierProduct.distinct('productId', supplierMatch),
   ]);
   const summary = productRows[0] || { total: 0, quantity: 0, averagePrice: null, suppliers: [] };
-  const [categoryIds, productIds] = await Promise.all([
-    SupplierCategory.distinct('categoryId'), SupplierProduct.distinct('productId'),
-  ]);
   const [uniqueProcurementCategories, uniqueProcurementProducts] = await Promise.all([
     Category.countDocuments({ $or: [{ _id: { $in: categoryIds } }, { procurementOnly: true }] }),
     Product.countDocuments({ $or: [{ _id: { $in: productIds } }, { catalogScope: CATALOG_SCOPE.SUPPLIER_ONLY }] }),
@@ -908,7 +933,7 @@ export const setSupplierProductPrice = async (supplierId, mappingId, priceInput,
     }
 
     let updateQuery = SupplierProduct.findOneAndUpdate(
-      { _id: mapping._id, supplierId, ...priceFilter },
+      { _id: mapping._id, supplierId, catalogRemovedAt: null, ...priceFilter },
       {
         $set: {
           currentSupplierPrice: nextPrice,

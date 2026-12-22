@@ -3,8 +3,8 @@ import BrandMark from '../../components/BrandMark';
 import '../../layouts/vendor.css';
 import './account.css';
 
-export default function AccountFrame({ title, description, children, aside, alternate = '/login', alternateLabel = 'Sign in' }) {
-  return <div className="vc-shell vc-public-account">
+export default function AccountFrame({ title, description, children, aside, variant, alternate = '/login', alternateLabel = 'Sign in' }) {
+  return <div className={`vc-shell vc-public-account${variant ? ` vc-auth-${variant}` : ''}`}>
     <header className="vc-header">
       <div className="vc-auth-wrap vc-auth-header">
         <Link to="/" className="vc-brand" aria-label="DailyDropp home"><BrandMark /></Link>

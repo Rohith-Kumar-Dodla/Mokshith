@@ -76,7 +76,15 @@ export const createTicket = async (user, data) => {
   return ticket;
 };
 
-export const getMyTickets = async (userId) => Support.find({ userId }).select('-staffRead').sort({ updatedAt: -1 });
+export const getMyTickets = async (userId, query = {}) => {
+  const match = { userId };
+  const tickets = Support.find(match).select('-staffRead').sort({ updatedAt: -1, _id: -1 });
+  if (query.page === undefined && query.limit === undefined) return tickets;
+  const page = Math.max(1, parseInt(query.page, 10) || 1);
+  const limit = Math.min(100, Math.max(1, parseInt(query.limit, 10) || 10));
+  const [rows, total] = await Promise.all([tickets.skip((page - 1) * limit).limit(limit), Support.countDocuments(match)]);
+  return { tickets: rows, pagination: { page, limit, total, pages: Math.max(1, Math.ceil(total / limit)) } };
+};
 
 export const getTicketById = async (ticketId, user) => {
   const ticket = await Support.findById(ticketId).select('-staffRead')

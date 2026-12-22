@@ -65,7 +65,6 @@ export default function BankProofReview({ onDecision, onCount }) {
 
   return <section className="sa-panel sa-panel-pad">
     <div className="sa-section-heading"><h2>Bank transfers awaiting verification</h2>
-      <button className="sa-action" onClick={load} type="button">Refresh proofs</button>
     </div>
     {!selected && error && <p role="alert" className="sa-error">{error}</p>}
     {message && <p role="status" className="sa-success">{message}</p>}

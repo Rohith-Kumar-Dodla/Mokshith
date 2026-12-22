@@ -7,14 +7,16 @@ export const errorHandler = (err, req, res, next) => {
   error.statusCode = err.statusCode || 500;
 
   // 🔥 Log for developers (full technical detail; classification happens below)
+  const path = (req.originalUrl || req.path || '').split('?')[0];
+  const authRoute = /^\/api(?:\/v1)?\/auth(?:\/|$)/.test(path);
   const logData = {
-    message: err.message,
+    message: authRoute ? (err.code || err.name || 'Authentication request failed') : err.message,
     statusCode: err.statusCode || 500,
-    path: req.originalUrl,
+    path,
     method: req.method,
     ip: req.ip,
     correlationId: req.correlationId,
-    stack: err.stack,
+    stack: authRoute ? undefined : err.stack,
   };
 
   // Classification-aware client messages below; log immediately with stack for ops
@@ -54,7 +56,7 @@ export const errorHandler = (err, req, res, next) => {
     logger.warn({
       message: 'Mongoose validation failed',
       detail,
-      path: req.originalUrl,
+      path,
       correlationId: req.correlationId,
     });
     error = new AppError('Please check the highlighted fields and try again.', 400);
@@ -120,7 +122,7 @@ export const errorHandler = (err, req, res, next) => {
     error: {
       statusCode,
       timestamp: new Date().toISOString(),
-      path: req.originalUrl,
+      path,
       ...(req.correlationId ? { correlationId: req.correlationId } : {}),
     },
     data: null,

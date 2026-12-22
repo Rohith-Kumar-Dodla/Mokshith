@@ -1,8 +1,7 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { FiArrowRight, FiMinus, FiPlus, FiShoppingBag } from 'react-icons/fi';
+import { FiArrowRight, FiMinus, FiPlus, FiShoppingBag, FiX } from 'react-icons/fi';
 import CatalogImage from '../../pages/Home/CatalogImage';
-import CommerceDialog from './CommerceDialog';
 
 const inr = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' });
 export const formatCartMoney = value => inr.format(Number(value) || 0);
@@ -35,7 +34,7 @@ export function CartLines({ cart }) {
   }
 
   return <>
-    {cart.error && <p className="vc-cart-alert" role="alert">{cart.error} <button type="button" className="vc-link" onClick={() => cart.loadCart()}>Refresh cart</button></p>}
+    {cart.error && <p className="vc-cart-alert" role="alert">{cart.error} <button type="button" className="vc-link" onClick={() => cart.loadCart()}>Try again</button></p>}
     <div className="sr-only" aria-live="polite">{status}</div>
     <ul className="vc-cart-lines" aria-label="Cart items">
       {cart.cartItems.map(item => {
@@ -91,15 +90,32 @@ export function CartState({ cart }) {
   </div>;
 }
 
-export function QuickCart({ cart, onClose }) {
+export function QuickCart({ cart, onClose, added }) {
   const blocked = cart.cartItems.some(cartItemIssue) || cart.actionLoading || cart.loading;
-  return <CommerceDialog title="Shopping cart" variant="vc-quick-cart" onClose={onClose}>
+  const closeButton = useRef(null);
+  const manual = useRef(!added);
+  const close = useRef(onClose);
+  close.current = onClose;
+  useEffect(() => {
+    const previous = document.activeElement;
+    if (manual.current) closeButton.current?.focus();
+    const escape = event => { if (event.key === 'Escape') close.current(); };
+    window.addEventListener('keydown', escape);
+    return () => {
+      window.removeEventListener('keydown', escape);
+      if (manual.current && previous?.isConnected) previous.focus();
+    };
+  }, []);
+  return <aside role="dialog" aria-label="Shopping cart" aria-modal="false" className="vc-mini-cart">
+    <header className="vc-dialog-heading"><h2>Shopping cart</h2><button type="button" ref={closeButton} className="vc-icon" aria-label="Close shopping cart" onClick={onClose}><FiX /></button></header>
+    {added && <p className="vc-mini-confirm" role="status">Item added to your cart.</p>}
     <p className="vc-cart-count">{cart.itemCount} {cart.itemCount === 1 ? 'product' : 'products'}</p>
     <div className="vc-quick-cart-items">{cart.cartItems.length ? <CartLines cart={cart} /> : <CartState cart={cart} />}</div>
     {cart.cartItems.length > 0 && <div className="vc-quick-cart-footer">
       <div><span>Subtotal after discounts</span><strong>{formatCartMoney(cart.subtotal)}</strong></div>
       <Link className="vc-outline" to="/vendor/cart" onClick={onClose}>View cart</Link>
       {!blocked && <Link className="vc-button" to="/vendor/checkout" onClick={onClose}>Proceed to checkout <FiArrowRight aria-hidden="true" /></Link>}
+      <button className="vc-link" type="button" onClick={onClose}>Continue Shopping</button>
     </div>}
-  </CommerceDialog>;
+  </aside>;
 }

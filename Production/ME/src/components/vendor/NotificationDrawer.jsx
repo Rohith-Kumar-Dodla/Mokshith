@@ -2,17 +2,19 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { FiBell, FiX, FiCheck, FiShoppingCart, FiTruck, FiPackage, FiTag } from 'react-icons/fi';
 import { useFocusTrap } from '../../hooks/useFocusTrap';
+import { vendorNotificationDestination } from '../../utils/vendorNotifications';
 
-const NotificationDrawer = ({ isOpen, onClose, notifications = [], markAllAsRead }) => {
+const NotificationDrawer = ({ isOpen, onClose, notifications = [], unreadCount = 0, markAsRead, markAllAsRead }) => {
   const drawerRef = useFocusTrap(isOpen);
   const close = useRef(onClose);
   close.current = onClose;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  async function readAll() {
+  async function mark(id) {
+    if (busy) return;
     setBusy(true);
     setError('');
-    try { await markAllAsRead(); }
+    try { if (id) await markAsRead(id); else await markAllAsRead(); }
     catch { setError('Unable to update notifications.'); }
     finally { setBusy(false); }
   }
@@ -63,7 +65,6 @@ const NotificationDrawer = ({ isOpen, onClose, notifications = [], markAllAsRead
     }
   };
 
-  const unreadCount = notifications.filter(n => !n.read).length;
   if (!isOpen) return null;
 
   return (
@@ -114,10 +115,12 @@ const NotificationDrawer = ({ isOpen, onClose, notifications = [], markAllAsRead
             </div>
           ) : (
             <div className="divide-y divide-gray-100">
-              {notifications.map((notification) => (
+              {notifications.map((notification) => {
+                const destination = vendorNotificationDestination(notification.actionUrl);
+                return (
                 <div
                   key={notification.id}
-                  className={`p-4 hover:bg-gray-50 transition-colors cursor-pointer ${
+                  className={`p-4 hover:bg-gray-50 transition-colors ${
                     !notification.read ? 'bg-blue-50' : ''
                   }`}
                 >
@@ -134,10 +137,14 @@ const NotificationDrawer = ({ isOpen, onClose, notifications = [], markAllAsRead
                       </div>
                       <p className="text-sm text-gray-600 mb-2">{notification.message}</p>
                       <p className="text-xs text-gray-400">{notification.time}</p>
+                      <div className="vc-post-actions">
+                        {destination && <Link className="vc-link" to={destination} onClick={onClose}>Open update</Link>}
+                        {!notification.read && markAsRead && <button type="button" className="vc-link" disabled={busy} onClick={() => mark(notification.id)}>Mark as read</button>}
+                      </div>
                     </div>
                   </div>
                 </div>
-              ))}
+              ); })}
             </div>
           )}
         </div>
@@ -147,7 +154,7 @@ const NotificationDrawer = ({ isOpen, onClose, notifications = [], markAllAsRead
           {error && <p role="alert">{error}</p>}
           <div className="vc-post-actions">
             <Link className="vc-button" to="/vendor/notifications" onClick={onClose}>View all notifications</Link>
-            {unreadCount > 0 && <button className="vc-link" type="button" disabled={busy} onClick={readAll}>Mark All as Read</button>}
+            {unreadCount > 0 && <button className="vc-link" type="button" disabled={busy} onClick={() => mark()}>Mark All as Read</button>}
           </div>
         </div>}
       </div>

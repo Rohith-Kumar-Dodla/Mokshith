@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import categoryService from '../services/categoryService';
 import { mapBackendCategories, mapBackendCategory } from '../utils/categoryMapper';
 import { unwrapApiData, unwrapApiList, getUserFacingErrorMessage } from '../utils/apiResponse';
 
 
-export function useCategories({ staffCatalog = false, autoLoad = true } = {}) {
+export function useCategories({ staffCatalog = false, autoLoad = true, page, search, status, sort, rootsOnly } = {}) {
   const [categories, setCategories] = useState([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -12,8 +12,15 @@ export function useCategories({ staffCatalog = false, autoLoad = true } = {}) {
   const [error, setError] = useState(null);
   const [actionError, setActionError] = useState(null);
   const [successMessage, setSuccessMessage] = useState(null);
+  const [pagination, setPagination] = useState(null);
+  const requested = useRef(null);
 
   const fetchCategories = useCallback(async ({ bustCache = false, preserveOnError = false, initial = false } = {}) => {
+    const controller = page === undefined ? null : new AbortController();
+    if (controller) {
+      requested.current?.abort();
+      requested.current = controller;
+    }
     if (initial) {
       setLoading(true);
     } else {
@@ -22,23 +29,37 @@ export function useCategories({ staffCatalog = false, autoLoad = true } = {}) {
     setError(null);
 
     try {
-      const response = await categoryService.getCategories(staffCatalog ? { bustCache, staffCatalog } : { bustCache });
-      const list = unwrapApiList(unwrapApiData(response));
+      const options = staffCatalog ? { bustCache, staffCatalog } : { bustCache };
+      if (controller) Object.assign(options, { params: { page, limit: 10, search, status, sort, rootsOnly }, signal: controller.signal });
+      const response = await categoryService.getCategories(options);
+      if (controller?.signal.aborted) return;
+      const payload = unwrapApiData(response);
+      const list = payload?.categories || unwrapApiList(payload);
+      setPagination(payload?.pagination || null);
       setCategories(mapBackendCategories(staffCatalog ? list : list.filter((row) => row.isActive !== false)));
     } catch (fetchError) {
+      if (controller?.signal.aborted) return;
       if (!preserveOnError) {
         setCategories([]);
       }
       setError(getUserFacingErrorMessage(fetchError, 'Failed to load categories'));
     } finally {
-      setLoading(false);
-      setRefreshing(false);
+      if (!controller?.signal.aborted) {
+        setLoading(false);
+        setRefreshing(false);
+      }
     }
-  }, [staffCatalog]);
+  }, [staffCatalog, page, search, status, sort, rootsOnly]);
 
   useEffect(() => {
-    if (autoLoad) fetchCategories({ initial: true });
-  }, [fetchCategories, autoLoad]);
+    if (!autoLoad) return;
+    if (page === undefined) {
+      fetchCategories({ initial: true });
+      return;
+    }
+    const timer = setTimeout(() => fetchCategories({ initial: true }), search ? 180 : 0);
+    return () => { clearTimeout(timer); requested.current?.abort(); };
+  }, [fetchCategories, autoLoad, page, search]);
 
   const upsertCategory = useCallback((category) => {
     const mapped = mapBackendCategory(category, categories.length);
@@ -129,6 +150,7 @@ export function useCategories({ staffCatalog = false, autoLoad = true } = {}) {
 
   return {
     categories,
+    pagination,
     loading,
     refreshing,
     saving,

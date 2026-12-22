@@ -4,8 +4,12 @@ import { successResponse } from '../../utils/responseHandler.js';
 
 export const getUsers = asyncHandler(async (req, res) => {
   const { role } = req.query;
-  const users = await adminService.getAllUsers(role);
+  const users = await adminService.getAllUsers(role, req.query);
   successResponse(res, users);
+});
+
+export const updateVendorContact = asyncHandler(async (req, res) => {
+  successResponse(res, await adminService.updateVendorContact(req.params.id, req.body), 'Vendor updated');
 });
 
 export const createB2BCustomer = asyncHandler(async (req, res) => {

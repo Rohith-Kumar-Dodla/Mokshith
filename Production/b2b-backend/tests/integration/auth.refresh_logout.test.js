@@ -13,6 +13,15 @@ describe('Auth refresh token rotation and logout-all', () => {
     await clearDatabase();
   });
 
+  it('preserves the current session when a new refresh credential cannot be written', async () => {
+    const password = 'Fixture@Password98';
+    const user = await User.create({ name: 'Fixture', email: 'failed-login@example.com', mobile: '9876500112',
+      password: await hashPassword(password), role: 'B2B_CUSTOMER', status: 'ACTIVE', activeSessionId: 'existing-session' });
+    jest.spyOn(RefreshToken, 'create').mockRejectedValueOnce(new Error('Fixture write failure'));
+    await expect(authService.loginWithPassword({ identifier: user.email, password })).rejects.toThrow('Fixture write failure');
+    expect((await User.findById(user._id)).activeSessionId).toBe('existing-session');
+  });
+
   it('rotates refresh token and rejects reused token', async () => {
     const password = 'Test@12345';
     const hashed = await hashPassword(password);
@@ -45,6 +54,7 @@ describe('Auth refresh token rotation and logout-all', () => {
     await expect(authService.refreshAuthToken(tokenValue, { ip: '127.0.0.1' })).rejects.toThrow(
       /Invalid refresh token/
     );
+    expect(await RefreshToken.countDocuments({ family, isRevoked: false })).toBe(0);
   });
 
   it('logoutAll revokes all user tokens', async () => {
@@ -95,10 +105,11 @@ describe('Auth refresh token rotation and logout-all', () => {
       authService.refreshAuthToken(token),
       authService.refreshAuthToken(token),
     ]);
-    expect(results.map(result => result.status).sort()).toEqual(['fulfilled', 'rejected']);
-    const [active] = await RefreshToken.find({ userId: user._id, isRevoked: false });
-    expect(active.token).not.toBe(results.find(result => result.status === 'fulfilled').value.refreshToken);
-    expect(await RefreshToken.countDocuments({ userId: user._id, isRevoked: false })).toBe(1);
+    // A competing refresh is reuse of the consumed credential. At most one
+    // response can succeed and the family must be unusable afterwards.
+    expect(results.filter(result => result.status === 'fulfilled').length).toBeLessThanOrEqual(1);
+    expect(await RefreshToken.countDocuments({ userId: user._id, isRevoked: false })).toBe(0);
+    expect(await RefreshToken.countDocuments({ userId: user._id, reuseDetected: true })).toBe(1);
   });
 
   it('requires a password-issued 2FA challenge and accepts it once', async () => {

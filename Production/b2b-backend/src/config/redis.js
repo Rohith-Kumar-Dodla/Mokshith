@@ -5,7 +5,7 @@ const require = createRequire(import.meta.url);
 let Redis;
 try {
   // Use ioredis-mock in test environment for deterministic tests
-  if (process.env.NODE_ENV === 'test') {
+  if (process.env.NODE_ENV === 'test' && process.env.AUTH_LOAD_REAL_REDIS !== 'true') {
     Redis = require('ioredis-mock');
   } else {
     Redis = require('ioredis');
@@ -135,6 +135,7 @@ let redisConfig = env.REDIS_URL
       host: env.REDIS_HOST,
       port: env.REDIS_PORT,
       password: env.REDIS_PASSWORD || undefined,
+      keyPrefix: env.NODE_ENV === 'test' && process.env.AUTH_LOAD_REAL_REDIS === 'true' ? process.env.AUTH_LOAD_KEY_PREFIX : undefined,
       ...sharedRedisOptions,
     };
 

@@ -1,9 +1,9 @@
 import { logger } from '../config/logger.js';
 
-export const validate = (schemaOrFactory) => (req, res, next) => {
+export const validate = (schemaOrFactory, { normalizeBody = true } = {}) => (req, res, next) => {
   const schema = typeof schemaOrFactory === 'function' ? schemaOrFactory() : schemaOrFactory;
   // 🔥 Pre-processing: Convert common stringified values from FormData to proper types
-  if (req.body) {
+  if (normalizeBody && req.body) {
     Object.keys(req.body).forEach(key => {
       // Convert 'true'/'false' strings to Booleans
       if (req.body[key] === 'true') req.body[key] = true;

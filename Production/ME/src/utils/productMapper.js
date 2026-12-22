@@ -4,6 +4,10 @@ import { resolveUploadUrl } from './bankTransferUtils';
 const DEFAULT_RATING = 4;
 const DEFAULT_REVIEWS = 0;
 
+export function displayProductSku(sku) {
+  return sku && !/^MASTER-/i.test(sku) ? sku : '';
+}
+
 export function deriveProductStatus(stock = 0, moq = 1, isActive) {
   if (isActive === false) {
     return 'inactive';

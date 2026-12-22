@@ -1,8 +1,8 @@
 import api from './api';
 
 const wishlistService = {
-  getWishlist: async () => {
-    const response = await api.get('/wishlist');
+  getWishlist: async (params) => {
+    const response = await (params ? api.get('/wishlist', { params }) : api.get('/wishlist'));
     return response.data;
   },
 

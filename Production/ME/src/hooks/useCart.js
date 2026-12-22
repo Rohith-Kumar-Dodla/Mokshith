@@ -6,6 +6,7 @@ import { calculateCartTotals } from '../utils/pricingCalculator';
 import { unwrapApiData, getUserFacingErrorMessage } from '../utils/apiResponse';
 
 export const CART_UPDATED_EVENT = 'mokshith:cart-updated';
+export const CART_ITEM_ADDED_EVENT = 'dailydropp:cart-item-added';
 
 function extractCartPayload(response) {
   return unwrapApiData(response);
@@ -92,6 +93,7 @@ export function useCart({ autoLoad = true } = {}) {
         const mappedCart = applyMutation(response);
         skipReloadRef.current = true;
         emitCartUpdated();
+        window.dispatchEvent(new CustomEvent(CART_ITEM_ADDED_EVENT, { detail: { productId } }));
         return mappedCart;
       } catch (addError) {
         const message =

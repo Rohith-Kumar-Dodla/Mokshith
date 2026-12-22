@@ -4,6 +4,7 @@ export const BACKEND_TO_FRONTEND_ROLE = {
   VENDOR: 'vendor',
   B2B_CUSTOMER: 'vendor',
   DELIVERY_PARTNER: 'delivery',
+  SUPPLIER: 'supplier',
 };
 
 export const FRONTEND_TO_BACKEND_ROLE = {
@@ -11,6 +12,7 @@ export const FRONTEND_TO_BACKEND_ROLE = {
   admin: 'ADMIN',
   vendor: 'VENDOR',
   delivery: 'DELIVERY_PARTNER',
+  supplier: 'SUPPLIER',
 };
 
 const DASHBOARD_ROUTES = {
@@ -18,6 +20,7 @@ const DASHBOARD_ROUTES = {
   admin: '/admin/dashboard',
   vendor: '/vendor/dashboard',
   delivery: '/delivery/dashboard',
+  supplier: '/supplier-dashboard/my',
 };
 
 export function mapBackendRoleToFrontend(backendRole) {

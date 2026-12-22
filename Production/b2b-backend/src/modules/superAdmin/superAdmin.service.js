@@ -1,3 +1,4 @@
+import mongoose from 'mongoose';
 import * as repo from './superAdmin.repository.js';
 import AppError from '../../errors/AppError.js';
 import User from '../user/user.model.js';
@@ -144,26 +145,20 @@ export const createAdmin = async (data, creatorId, ip) => {
   return admin;
 };
 
-export const deleteAdmin = async (id, deleterId, ip) => {
-  const user = await User.findById(id);
-  if (!user || user.role !== ROLES.ADMIN) {
-    throw new AppError('Admin not found', 404);
-  }
-  
-  // 🔥 Use soft delete for consistency
-  await User.findByIdAndUpdate(id, { isDeleted: true });
-  
-  // Log action
-  await Audit.create({
-    userId: deleterId,
-    action: 'DELETE_ADMIN',
-    entity: 'USER',
-    entityId: id,
-    details: `Deleted admin: ${user.email}`,
-    ip,
-    severity: 'WARNING'
+const removeManagedAccount = (id, role, label, action, deleterId, ip) =>
+  mongoose.connection.transaction(async session => {
+    const user = await User.findOneAndUpdate({ _id: id, role },
+      { isDeleted: true, status: USER_STATUS.INACTIVE, activeSessionId: null }, { session });
+    if (!user) throw new AppError(`${label} not found`, 404);
+    await new Audit({
+      userId: deleterId, action, entity: 'USER', entityId: id,
+      details: `Removed ${label.toLowerCase()}: ${user.email}`, ip, severity: 'WARNING',
+    }).save({ session });
+    return user;
   });
 
+export const deleteAdmin = async (id, deleterId, ip) => {
+  const user = await removeManagedAccount(id, ROLES.ADMIN, 'Admin', 'DELETE_ADMIN', deleterId, ip);
   await publishSuperAdminEvent('ADMIN_UPDATED', { entityType: 'USER', entityId: user._id, actorId: deleterId, businessKey: 'deleted', status: 'DEACTIVATED', message: `Admin “${user.name}” was disabled.` });
 
   return { message: 'Admin deleted successfully' };
@@ -308,23 +303,9 @@ export const updateDeliveryAgent = async (id, data, updaterId, ip) => {
 };
 
 export const deleteDeliveryAgent = async (id, deleterId, ip) => {
-  const user = await User.findById(id);
-  if (!user || user.role !== ROLES.DELIVERY_PARTNER) {
-    throw new AppError('Delivery agent not found', 404);
-  }
-
-  await User.findByIdAndUpdate(id, { isDeleted: true });
-
-  await Audit.create({
-    userId: deleterId,
-    action: 'DELETE_DELIVERY_AGENT',
-    entity: 'USER',
-    entityId: id,
-    details: `Deleted delivery agent: ${user.email}`,
-    ip,
-    severity: 'WARNING',
-  });
-
+  const user = await removeManagedAccount(id, ROLES.DELIVERY_PARTNER, 'Delivery agent', 'DELETE_DELIVERY_AGENT', deleterId, ip);
+  await publishSuperAdminEvent('DELIVERY_PARTNER_UPDATED', { entityType: 'USER', entityId: user._id, actorId: deleterId,
+    businessKey: 'deleted', status: USER_STATUS.INACTIVE, message: 'A delivery partner was removed from active management.' });
   return { message: 'Delivery agent deleted successfully' };
 };
 
@@ -378,6 +359,7 @@ export const getMetrics = async () => {
   
   const pendingApprovals = await User.countDocuments({
     status: USER_STATUS.PENDING,
+    role: { $ne: ROLES.SUPER_ADMIN },
     isDeleted: { $ne: true }
   });
 

@@ -3,6 +3,12 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import SupplierCategoryProducts from './SupplierCategoryProducts';
 import superAdminService from '../../services/superAdminService';
+import { readSupplierCatalogue, saveSupplierCatalogue } from '../../services/supplierCatalogueService';
+
+vi.mock('../../services/supplierCatalogueService', () => ({
+  readSupplierCatalogue: vi.fn(),
+  saveSupplierCatalogue: vi.fn(),
+}));
 
 vi.mock('../../services/superAdminService', () => ({ default: {
   getSupplierCategoryProducts: vi.fn(),
@@ -36,8 +42,8 @@ describe('Supplier Category Products', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     superAdminService.getSupplierCategoryProducts.mockResolvedValue(response);
-    superAdminService.searchSupplierProducts.mockResolvedValue({ data: { products: [{ _id: 'product-2', name: 'Brown Rice', sku: 'BR-2', alreadyMapped: false }] } });
-    superAdminService.createSupplierCategoryProduct.mockResolvedValue({ data: {} });
+    readSupplierCatalogue.mockResolvedValue({ products: [{ _id: 'product-2', name: 'Brown Rice', categoryId: { name: 'Rice & Grains' } }] });
+    saveSupplierCatalogue.mockResolvedValue({ data: {} });
     superAdminService.updateSupplierCategoryProduct.mockResolvedValue({ data: {} });
     superAdminService.removeSupplierCategoryProduct.mockResolvedValue({ data: {} });
     superAdminService.updateSupplierProduct.mockResolvedValue({ data: {} });
@@ -63,16 +69,17 @@ describe('Supplier Category Products', () => {
     renderPage();
     await screen.findByText('Premium Rice');
     fireEvent.click(screen.getAllByRole('button', { name: 'Add Product' }).at(-1));
-    expect(screen.getByRole('heading', { name: 'Add Existing Product' })).toBeInTheDocument();
-    expect(screen.getByLabelText('Supplier')).toHaveValue('Sunrise Staples');
-    expect(screen.getByLabelText('Category')).toHaveValue('Rice & Grains');
-    fireEvent.change(screen.getByPlaceholderText('Product name or SKU'), { target: { value: 'brown' } });
-    await waitFor(() => expect(superAdminService.searchSupplierProducts).toHaveBeenLastCalledWith('supplier-1', expect.objectContaining({ search: 'brown', categoryId: 'category-1' })));
-    fireEvent.change(screen.getByLabelText('Product'), { target: { value: 'product-2' } });
+    expect(screen.getByRole('heading', { name: 'Add Product' })).toBeInTheDocument();
+    expect(screen.getByLabelText('Product Category')).toHaveValue('Rice & Grains');
+    fireEvent.change(screen.getByRole('combobox', { name: 'Product Name' }), { target: { value: 'brown' } });
+    await waitFor(() => expect(readSupplierCatalogue).toHaveBeenLastCalledWith('/products', expect.objectContaining({ search: 'brown', categoryId: 'category-1' }), expect.anything()));
+    fireEvent.click(await screen.findByRole('option', { name: /Brown Rice/ }));
     fireEvent.change(screen.getByLabelText('Supplier Price (₹)'), { target: { value: '55.5' } });
-    fireEvent.change(screen.getByLabelText('MOQ'), { target: { value: '12' } });
-    fireEvent.click(screen.getAllByRole('button', { name: 'Add Product' }).at(-1));
-    await waitFor(() => expect(superAdminService.createSupplierCategoryProduct).toHaveBeenCalledWith('supplier-1', 'category-1', expect.objectContaining({ productId: 'product-2', supplierPrice: 55.5, minimumOrderQuantity: 12 })));
+    fireEvent.change(screen.getByLabelText('Available Quantity'), { target: { value: '100' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Submit Product' }));
+    await waitFor(() => expect(saveSupplierCatalogue).toHaveBeenCalledWith('/offers', {
+      supplierId: 'supplier-1', categoryId: 'category-1', productId: 'product-2', supplierPrice: 55.5, quantity: 100, minimumOrderQuantity: 1,
+    }));
   });
 
   it('edits supplier fields and preserves product identity', async () => {

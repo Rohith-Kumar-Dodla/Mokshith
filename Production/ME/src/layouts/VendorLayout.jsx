@@ -7,7 +7,7 @@ import CommerceSearch from '../components/vendor/CommerceSearch';
 import { QuickCart } from '../components/vendor/CartReview';
 import { useLogoutConfirm } from '../hooks/useLogoutConfirm';
 import useNotifications from '../hooks/useNotifications';
-import useCart from '../hooks/useCart';
+import useCart, { CART_ITEM_ADDED_EVENT } from '../hooks/useCart';
 import useWishlist from '../hooks/useWishlist';
 import useCategories from '../hooks/useCategories';
 import { useAuth } from '../context/AuthContext';
@@ -27,13 +27,14 @@ function Count({ amount }) {
 
 export default function VendorLayout() {
   const [panel, setPanel] = useState(null);
+  const [added, setAdded] = useState(false);
   const location = useLocation();
   const navigationType = useNavigationType();
   const { requestLogout, LogoutConfirmDialog } = useLogoutConfirm();
   const inbox = useNotifications();
   const shoppingCart = useCart();
   const { itemCount: cartCount } = shoppingCart;
-  const wishlist = useWishlist();
+  const wishlist = useWishlist({ idsOnly: true });
   const categoryData = useCategories();
   const { user } = useAuth();
   const displayName = user?.businessName || user?.name || 'Your account';
@@ -42,6 +43,11 @@ export default function VendorLayout() {
   const storefrontHome = /^\/vendor\/dashboard\/?$/.test(location.pathname);
 
   useEffect(() => { setPanel(null); }, [location.key]);
+  useEffect(() => {
+    const show = () => { setAdded(true); setPanel('cart'); };
+    window.addEventListener(CART_ITEM_ADDED_EVENT, show);
+    return () => window.removeEventListener(CART_ITEM_ADDED_EVENT, show);
+  }, []);
   useEffect(() => {
     if (navigationType !== 'POP') window.scrollTo(0, 0);
   }, [location.pathname, navigationType]);
@@ -66,7 +72,7 @@ export default function VendorLayout() {
           <Link className="vc-icon" to="/vendor/wishlist" aria-label="Wishlist" title="Saved products">
             <FiHeart aria-hidden="true" /><Count amount={wishlist.itemCount} />
           </Link>
-          <button type="button" className="vc-icon vc-header-cart" onClick={() => setPanel('cart')} aria-label="Open quick cart" aria-haspopup="dialog" title="Quick cart">
+          <button type="button" className="vc-icon vc-header-cart" onClick={() => { setAdded(false); setPanel(current => current === 'cart' ? null : 'cart'); }} aria-label="Open quick cart" aria-expanded={panel === 'cart'} aria-haspopup="dialog" title="Quick cart">
             <FiShoppingCart aria-hidden="true" /><Count amount={cartCount} />
           </button>
           <button type="button" className="vc-account-trigger" aria-label="Account" aria-expanded={panel === 'account'} onClick={() => setPanel('account')}>
@@ -84,12 +90,12 @@ export default function VendorLayout() {
       <NavLink to="/vendor/cart" onClick={event => {
         if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || location.pathname === '/vendor/cart') return;
         event.preventDefault();
-        setPanel('cart');
+        setAdded(false); setPanel('cart');
       }}><FiShoppingCart /><Count amount={cartCount} />Cart</NavLink>
       <NavLink to="/vendor/orders"><FiPackage />Orders</NavLink>
       <button type="button" aria-expanded={panel === 'account'} onClick={() => setPanel('account')}><FiUser />Account</button>
     </nav>
-    {panel === 'cart' && <QuickCart cart={shoppingCart} onClose={close} />}
+    {panel === 'cart' && <QuickCart cart={shoppingCart} onClose={close} added={added} />}
     {panel === 'account' && <CommerceDialog title="Your account" onClose={close} variant="vc-account-dialog">
       <p className="vc-account-name">{displayName}</p>
       <div className="vc-account-links">
@@ -98,7 +104,7 @@ export default function VendorLayout() {
         <button type="button" onClick={() => { close(); requestLogout(); }}><FiLogOut aria-hidden="true" />Logout</button>
       </div>
     </CommerceDialog>}
-    <NotificationDrawer isOpen={panel === 'notifications'} onClose={close} notifications={inbox.notifications} markAllAsRead={inbox.markAllAsRead} />
+    <NotificationDrawer isOpen={panel === 'notifications'} onClose={close} notifications={inbox.notifications} unreadCount={inbox.unreadCount} markAsRead={inbox.markAsRead} markAllAsRead={inbox.markAllAsRead} />
     <LogoutConfirmDialog />
   </div>;
 }

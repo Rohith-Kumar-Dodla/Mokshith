@@ -79,7 +79,6 @@ export const createRefund = asyncHandler(async (req, res) => {
   
   const refund = await service.createRefund(
     orderId,
-    req.user.id,
     amount,
     reason,
     req.user // Pass full user object for role checking

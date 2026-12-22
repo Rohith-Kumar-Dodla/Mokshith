@@ -122,6 +122,13 @@ export const getSuppliers = asyncHandler(async (req, res) => {
   successResponse(res, suppliers);
 });
 
+export const deleteSupplier = asyncHandler(async (req, res) => {
+  const result = await supplierService.removeSupplier(req.params.id, req.user._id, req.ip);
+  successResponse(res, result, result.retainedHistory
+    ? 'Supplier archived. Related catalogue and procurement records were retained.'
+    : 'Supplier archived. The profile was removed from active management.');
+});
+
 export const getSupplier = asyncHandler(async (req, res) => {
   const supplier = await supplierService.getSupplierById(req.params.id);
   successResponse(res, supplier);

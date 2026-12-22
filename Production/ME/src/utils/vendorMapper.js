@@ -19,7 +19,7 @@ export const mapBackendStatus = (uiStatus) => {
 export const mapVendorUser = (user) => ({
   id: user._id || user.id,
   shopName: user.businessName || user.name || '—',
-  ownerName: user.name || '—',
+  ownerName: user.ownerName || user.name || '—',
   phone: user.mobile || '—',
   email: user.email || '—',
   area: user.addresses?.[0]?.city || user.addresses?.[0]?.area || '—',

@@ -5,6 +5,17 @@ import { assertInventoryClearedForFulfilment, validateTransition } from './order
 import { logger } from '../../config/logger.js';
 import Order from './order.model.js';
 import { emitToSocketAudience } from '../../config/realtime.js';
+import { sendNotification } from '../notification/notification.service.js';
+
+const CUSTOMER_STATUS_NOTICES = {
+  CONFIRMED: ['Order confirmed', 'Your order has been confirmed.'],
+  PROCESSING: ['Order processing', 'Your order is being prepared.'],
+  PACKED: ['Order packed', 'Your order has been packed.'],
+  SHIPPED: ['Order shipped', 'Your order has been shipped.'],
+  OUT_FOR_DELIVERY: ['Out for delivery', 'Your order is out for delivery.'],
+  DELIVERED: ['Order delivered', 'Your order has been delivered.'],
+  CANCELLED: ['Order cancelled', 'Your order was cancelled.'],
+};
 
 export const LOGISTICS_TO_ORDER_STATUS = {
   [DELIVERY_STATUS.PENDING]: ORDER_STATUS.ASSIGNED,
@@ -110,6 +121,9 @@ export async function applyOrderStatusUpdate(
   }
 
   const previousStatus = order.status;
+  if (source === 'admin' && (DELIVERY_PHASE_STATUSES.has(newStatus) || DELIVERY_PHASE_STATUSES.has(previousStatus) || newStatus === ORDER_STATUS.SHIPPED)) {
+    throw new AppError('Delivery progress is controlled by the assigned delivery partner.', 403);
+  }
   if (expectedStatus && expectedStatus !== previousStatus) throw new AppError('Order status changed. Refresh and try again.', 409);
   if (previousStatus === newStatus) {
     return order;
@@ -168,6 +182,12 @@ export async function applyOrderStatusUpdate(
     deliveryPartnerId,
   });
 
+  const notice = source === 'admin' && CUSTOMER_STATUS_NOTICES[newStatus];
+  if (notice) {
+    await sendNotification({ userId: order.userId, type: 'ORDER', category: 'ORDER', eventType: 'ORDER_' + newStatus,
+      title: notice[0], message: notice[1], entityType: 'ORDER', entityId: order._id,
+      actionUrl: '/vendor/orders/' + order._id, eventKey: 'order:' + order._id + ':' + newStatus.toLowerCase() }).catch(() => {});
+  }
   return order;
 }
 

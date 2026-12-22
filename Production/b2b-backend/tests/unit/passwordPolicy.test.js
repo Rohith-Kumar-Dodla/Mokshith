@@ -1,5 +1,8 @@
 import { describe, it, expect, jest, beforeEach, afterEach } from '@jest/globals';
 import { createHash } from 'node:crypto';
+import bcrypt from 'bcryptjs';
+import { comparePassword } from '../../src/utils/comparePassword.js';
+import { hashPassword } from '../../src/utils/hashPassword.js';
 import * as passwordPolicy from '../../src/utils/passwordPolicy.js';
 import AppError from '../../src/errors/AppError.js';
 
@@ -173,5 +176,20 @@ describe('Password Policy Service - Unit Tests', () => {
         );
       }).toThrow(AppError);
     });
+  });
+});
+describe('Password hash interoperability', () => {
+  it('accepts bcryptjs records and keeps new hashes readable by existing deployments', async () => {
+    const password = 'AuthFixture!9Mixed';
+    const legacy = await bcrypt.hash(password, 10);
+    expect(await comparePassword(password, legacy)).toBe(true);
+    expect(await comparePassword('invalid-password', legacy)).toBe(false);
+    const current = await hashPassword(password);
+    expect(bcrypt.getRounds(current)).toBe(10);
+    expect(await bcrypt.compare(password, current)).toBe(true);
+  });
+
+  it('rejects a new password exceeding bcrypt’s UTF-8 input limit', async () => {
+    await expect(hashPassword('é'.repeat(37))).rejects.toMatchObject({ statusCode: 400 });
   });
 });

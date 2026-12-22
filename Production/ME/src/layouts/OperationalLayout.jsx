@@ -108,8 +108,8 @@ export default function OperationalLayout({
             </button>
             {openPanel === 'profile' && <div className="op-popover op-profile-menu" id={panelId}>
               <p>{name}<small>{accountDetail}</small></p>
-              <Link to={profileTo} onClick={closePanel}><FiUser aria-hidden="true" />{profileLabel}</Link>
-              <Link to={settingsTo} onClick={closePanel}><FiSettings aria-hidden="true" />{settingsLabel}</Link>
+              {profileTo && <Link to={profileTo} onClick={closePanel}><FiUser aria-hidden="true" />{profileLabel}</Link>}
+              {settingsTo && <Link to={settingsTo} onClick={closePanel}><FiSettings aria-hidden="true" />{settingsLabel}</Link>}
               <button type="button" onClick={() => { closePanel(); profileButton.current?.focus(); requestLogout(); }}>
                 <FiLogOut aria-hidden="true" />Logout
               </button>

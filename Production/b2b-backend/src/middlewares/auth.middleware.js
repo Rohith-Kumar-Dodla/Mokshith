@@ -1,9 +1,10 @@
-import jwt from 'jsonwebtoken';
+import { verifyToken } from '../modules/auth/auth.token.js';
 import AppError from '../errors/AppError.js';
 import { findUserById } from '../modules/auth/auth.repository.js';
 import { ROLES } from '../constants/roles.js';
 import { USER_STATUS } from '../constants/userStatus.js';
 import { logger } from '../config/logger.js';
+import { isDatabaseConnectionError } from '../utils/databaseHealth.js';
 
 export const protect = async (req, res, next) => {
   try {
@@ -44,7 +45,7 @@ export const protect = async (req, res, next) => {
     // Verify token
     let decoded;
     try {
-      decoded = jwt.verify(token, process.env.JWT_SECRET);
+      decoded = verifyToken(token);
     } catch (err) {
       if (err.name === 'TokenExpiredError') {
         return next(new AppError('Token expired - Please log in again', 401));
@@ -94,6 +95,7 @@ export const protect = async (req, res, next) => {
     req.user = user;
     next();
   } catch (err) {
+    if (isDatabaseConnectionError(err)) return next(new AppError('Authentication service temporarily unavailable', 503));
     logger.error('Auth middleware error:', err);
     next(new AppError('Authentication failed', 401));
   }

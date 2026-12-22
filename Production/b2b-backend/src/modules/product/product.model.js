@@ -68,6 +68,12 @@ const productSchema = new mongoose.Schema(
       default: CATALOG_SCOPE.CUSTOMER,
       index: true,
     },
+    catalogRemovedAt: { type: Date, default: null },
+    createdBySupplierId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Supplier',
+      select: false,
+    },
 
     unit: {
       type: String,

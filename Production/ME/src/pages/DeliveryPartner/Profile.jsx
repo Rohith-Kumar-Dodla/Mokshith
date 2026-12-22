@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import ProfileCard from '../../components/delivery/ProfileCard';
 import { FiUser, FiPhone, FiMail, FiMapPin, FiCalendar, FiShield, FiTruck, FiEdit2, FiSave, FiX, FiRefreshCw } from 'react-icons/fi';
 import useDelivery from '../../hooks/useDelivery';
@@ -157,8 +158,8 @@ const Profile = () => {
     <div className="op-page op-fields">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h1 className="text-xl sm:text-2xl lg:text-3xl font-bold text-gray-900">Delivery Partner Profile</h1>
-          <p className="text-xs sm:text-sm text-gray-600 mt-1">Manage your profile information</p>
+          <h1 className="text-xl sm:text-2xl lg:text-3xl font-bold text-gray-900">Profile &amp; Settings</h1>
+          <p className="text-xs sm:text-sm text-gray-600 mt-1">Manage your profile information</p><p className="text-xs text-gray-500">Partner ID {profile.id}</p><Link className="sa-link" to="/delivery/settings">Account settings</Link>
         </div>
         {!isEditing && (
           <div className="flex flex-wrap gap-2">

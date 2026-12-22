@@ -253,16 +253,20 @@ function ReturnHistory({ selected, select, onDone }) {
   </div>;
 }
 
-export default function VendorReturns() {
+export default function VendorReturns({ embedded = false }) {
   const { id } = useParams();
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
   return <div className="vc-purchase vc-post">
-    <header className="vc-heading vc-post-head">
+    {!embedded && <header className="vc-heading vc-post-head">
       <Link className="vc-link" to={id ? '/vendor/returns' : '/vendor/orders'}><FiArrowLeft aria-hidden="true" /> {id ? 'All returns' : 'My orders'}</Link>
       <h1>{id ? 'Return request' : 'Returns'}</h1>
       {!id && <p>Request a return and follow its progress.</p>}
-    </header>
-    {id ? <ReturnDetail key={id} id={id} /> : <ReturnHistory selected={params.get('orderId') || ''} select={value => setParams(value ? { orderId: value } : {})} onDone={returnId => navigate(`/vendor/returns/${returnId}`)} />}
+    </header>}
+    {id ? <ReturnDetail key={id} id={id} /> : <ReturnHistory selected={params.get('orderId') || ''} select={value => setParams(previous => {
+      const next = new URLSearchParams(previous);
+      if (value) next.set('orderId', value); else next.delete('orderId');
+      return next;
+    })} onDone={returnId => navigate(`/vendor/returns/${returnId}`)} />}
   </div>;
 }

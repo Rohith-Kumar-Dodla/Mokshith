@@ -5,6 +5,8 @@ import * as service from './order.service.js';
 import { successResponse } from '../../utils/responseHandler.js';
 import { withOrderReference } from '../../utils/orderReference.js';
 
+export const cancelCustomerOrder = asyncHandler(async (req, res) => successResponse(res, await service.cancelCustomerOrder(req.params.id, req.user)));
+
 export const createOrder = asyncHandler(async (req, res) => {
   // TEMP LOG: trace incoming order creation attempts (for debug)
   try {

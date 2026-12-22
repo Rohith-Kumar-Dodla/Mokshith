@@ -1,3 +1,4 @@
+import HomepageSettings from './HomepageSettings';
 import { useCallback, useRef, useState } from 'react';
 import Modal from '../../components/superadmin/Modal';
 import { ListState, OperationsHeading, useOperationsResource } from '../../components/superadmin/OperationsView';
@@ -109,6 +110,7 @@ export default function SystemSettings() {
   return <div className="sa-page">
     <OperationsHeading title="System Settings" description="Manage platform-wide business configurations."
       refresh={() => { setSaved(null); resource.refresh(); }} loading={resource.loading} />
+    <HomepageSettings />
     {config ? <PlatformForms config={config} onSaved={setSaved} /> : <div className="sa-panel"><ListState resource={resource} empty="Platform settings are unavailable." /></div>}
   </div>;
 }

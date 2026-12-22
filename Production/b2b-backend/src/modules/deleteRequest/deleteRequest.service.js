@@ -5,6 +5,7 @@ import Category from '../category/category.model.js';
 import Warehouse from '../warehouse/warehouse.model.js';
 import User from '../user/user.model.js';
 import * as productService from '../product/product.service.js';
+import { removeCatalogueProduct } from '../product/productRemoval.service.js';
 import * as categoryService from '../category/category.service.js';
 import * as warehouseService from '../warehouse/warehouse.service.js';
 import * as userService from '../user/user.service.js';
@@ -17,7 +18,7 @@ import Inventory from '../inventory/inventory.model.js';
 import Logistics from '../logistics/logistics.model.js';
 
 const targets = {
-  PRODUCT: { model: Product, select: 'name sku updatedAt isActive', display: (row) => `${row.name}${row.sku ? ` (${row.sku})` : ''}`, execute: (id, version, actor) => productService.deleteProduct(id, { userId: actor._id, role: actor.role }, version) },
+  PRODUCT: { model: Product, select: 'name sku updatedAt isActive catalogRemovedAt', display: (row) => row.name, execute: (id, version, actor) => productService.deleteProduct(id, { userId: actor._id, role: actor.role }, version) },
   CATEGORY: { model: Category, select: 'name updatedAt', display: (row) => row.name, execute: (id, version, actor) => categoryService.deleteCategory(id, version, actor._id) },
   WAREHOUSE: { model: Warehouse, select: 'name code updatedAt isDeliveryOrigin', display: (row) => `${row.name}${row.code ? ` (${row.code})` : ''}`, execute: warehouseService.deleteWarehouse },
   USER: { model: User, select: 'updatedAt isDeleted role name', display: (row) => row.name || 'User account', execute: userService.deleteUser },
@@ -35,7 +36,7 @@ export async function createDeleteRequest(data, requester) {
     throw new AppError('Access denied', 403);
   }
   const entity = await config.model.findById(data.entityId).select(config.select).lean();
-  if (!entity || entity.isDeleted || entity.isActive === false) throw new AppError('Entity not found', 404);
+  if (!entity || entity.isDeleted || entity.catalogRemovedAt || (!data.permanentCatalogueRemoval && entity.isActive === false)) throw new AppError('Entity not found', 404);
   if (data.entityType === 'USER' && (entity.role === 'SUPER_ADMIN' || String(entity._id) === String(requester._id))) {
     throw new AppError('This account cannot be submitted for deletion.', 403);
   }
@@ -43,7 +44,7 @@ export async function createDeleteRequest(data, requester) {
     $or: [{ status: 'PENDING' }, { status: 'FAILED', 'executionResult.reconciliationRequired': true }] });
   if (duplicate) throw new AppError('A pending delete request already exists for this entity', 409);
   let request;
-  try { request = await DeleteRequest.create({ requester: requester._id, requesterRole: requester.role, entityType: data.entityType, entityId: data.entityId, entityDisplay: config.display(entity), entityVersion: entity.updatedAt || null, reason: data.reason || '' }); }
+  try { request = await DeleteRequest.create({ requester: requester._id, requesterRole: requester.role, entityType: data.entityType, entityId: data.entityId, entityDisplay: config.display(entity), entityVersion: entity.updatedAt || null, reason: data.reason || '', permanentCatalogueRemoval: data.permanentCatalogueRemoval || false }); }
   catch (error) { if (error?.code === 11000) throw new AppError('A pending delete request already exists for this entity', 409); throw error; }
   await audit(requester._id, 'DELETE_REQUEST_CREATED', request, `Requested deletion of ${request.entityDisplay}`);
   await publishSuperAdminEvent('DELETE_REQUEST_CREATED', { entityType: 'DELETE_REQUEST', entityId: request._id, actorId: requester._id, businessKey: 'created', actionUrl: '/super-admin/delete-requests', message: `${requester.name} requested deletion of ${request.entityDisplay}.` }).catch(() => {});
@@ -123,13 +124,18 @@ export async function approveDeleteRequest(id, reviewer) {
   try {
     const config = targets[request.entityType];
     const entity = await config.model.findById(request.entityId).select(config.select).lean();
-    if (!entity || entity.isDeleted || entity.isActive === false || (request.entityVersion && new Date(entity.updatedAt).getTime() !== new Date(request.entityVersion).getTime())) return markStale(request, reviewer);
+    if (!entity || entity.isDeleted || entity.catalogRemovedAt || (!request.permanentCatalogueRemoval && entity.isActive === false)
+      || (request.entityVersion && new Date(entity.updatedAt).getTime() !== new Date(request.entityVersion).getTime())) return markStale(request, reviewer);
     const blocker = await dependencies(request, entity);
     if (blocker) throw new AppError(blocker, 409, 'DELETE_DEPENDENCIES');
     await audit(reviewer._id, 'DELETE_REQUEST_EXECUTION_STARTED', request, 'Deletion execution started', 'WARNING');
     attempted = true;
-    await config.execute(request.entityId, { updatedAt: entity.updatedAt ?? null }, reviewer);
-    request.executionResult = { message: 'Deletion executed' };
+    if (request.permanentCatalogueRemoval && request.entityType === 'PRODUCT') {
+      request.executionResult = await removeCatalogueProduct(request.entityId, reviewer._id, entity.updatedAt);
+    } else {
+      await config.execute(request.entityId, { updatedAt: entity.updatedAt ?? null }, reviewer);
+      request.executionResult = { message: 'Deletion executed' };
+    }
     request.status = 'APPROVED';
   } catch (error) {
     if (error.code === 'DELETE_TARGET_STALE') return markStale(request, reviewer);

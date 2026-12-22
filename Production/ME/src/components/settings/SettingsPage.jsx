@@ -7,7 +7,6 @@ import {
   FiMonitor,
   FiSave,
   FiLogOut,
-  FiRefreshCw,
   FiMapPin,
 } from 'react-icons/fi';
 import useSettings from '../../hooks/useSettings';
@@ -43,7 +42,7 @@ function Toast({ message, type, onClose }) {
 }
 
 export default function SettingsPage({ PageHeader, role = 'vendor', selectedTab, onTabChange, warehousePanel, preferencesPanel, onProfileUpdated, onPasswordChanged }) {
-  const { profile, settings, sessions, loading, saving, error, success, twoFASetup, clearMessages, loadAll, saveProfile, uploadProfilePhoto, saveSettings, changePassword, logoutAllDevices, revokeSession, start2FASetup, confirm2FASetup, disable2FA } = useSettings();
+  const { profile, settings, sessions, loading, saving, error, success, twoFASetup, clearMessages, saveProfile, uploadProfilePhoto, saveSettings, changePassword, logoutAllDevices, revokeSession, start2FASetup, confirm2FASetup, disable2FA } = useSettings();
 
   const [localTab, setLocalTab] = useState(role === 'delivery' ? 'account' : 'profile');
   const [profileForm, setProfileForm] = useState({});
@@ -590,9 +589,6 @@ export default function SettingsPage({ PageHeader, role = 'vendor', selectedTab,
             </form>
           )}
 
-          <button type="button" onClick={loadAll} disabled={loading} className="inline-flex items-center gap-2 text-sm text-gray-600 hover:text-gray-900">
-            <FiRefreshCw size={14} className={loading ? 'animate-spin' : ''} /> Refresh
-          </button>
         </div>
       </div>
     </div>

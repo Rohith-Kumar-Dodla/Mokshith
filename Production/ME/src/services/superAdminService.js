@@ -125,6 +125,7 @@ const superAdminService = {
     const response = await api.patch(`/super-admin/suppliers/${id}`, payload);
     return unwrap(response);
   },
+  deleteSupplier: async (id) => unwrap(await api.delete(`/super-admin/suppliers/${id}`)),
 
   updateSupplierStatus: async (id, status) => {
     const response = await api.patch(`/super-admin/suppliers/${id}/status`, { status });

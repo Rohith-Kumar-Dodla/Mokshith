@@ -37,6 +37,17 @@ describe('delivery mapper authority rules', () => {
     expect(buildEarningsSeries([mapped])).toEqual([]);
   });
 
+  it('keeps failed deliveries out of earnings and preserves actual timestamps', () => {
+    const mapped = mapHistoryItem({ _id: 'failed', status: 'FAILED', deliveryAmount: 100, updatedAt: '2026-01-01' });
+    expect(mapped.earnings).toBeNull();
+    expect(mapped.completedAt).toBeNull();
+    expect(buildEarningsSeries([mapped])).toEqual([]);
+    const assigned = mapShipmentToDeliveryOrder({ _id: 'active', status: 'PICKED', assignedAt: '2026-01-01', pickedAt: '2026-01-02' });
+    expect(assigned.assignedTime).toBe('2026-01-01');
+    expect(assigned.pickedAt).toBe('2026-01-02');
+    expect(assigned.acceptedAt).toBeNull();
+  });
+
   it('normalizes offer and Logistics identifiers together', () => {
     const mapped = mapDeliveryOffer({
       _id: 'offer-1',

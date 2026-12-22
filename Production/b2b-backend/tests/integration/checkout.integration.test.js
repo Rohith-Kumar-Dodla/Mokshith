@@ -6,6 +6,7 @@ import Order from '../../src/modules/order/order.model.js';
 import Cart from '../../src/modules/cart/cart.model.js';
 import Product from '../../src/modules/product/product.model.js';
 import Inventory from '../../src/modules/inventory/inventory.model.js';
+import Notification from '../../src/modules/notification/notification.model.js';
 import {
   clearDatabase,
 } from '../helpers/testUtils.js';
@@ -239,6 +240,52 @@ describe('Checkout Workflow - End-to-End Tests', () => {
   });
 
   describe('Complete Checkout Flow - ONLINE Payment', () => {
+    it('uses an owned saved address and releases an unpaid reservation exactly once on cancellation', async () => {
+      const User = mongoose.model('User');
+      const address = { ...validShippingAddress, name: 'Warehouse receiving' };
+      await User.updateOne({ _id: testUser._id }, { $push: { addresses: address } });
+      const savedUser = await User.findById(testUser._id);
+      const addressId = String(savedUser.addresses[0]._id);
+      const other = await seedActiveUser({ email: 'other-checkout@test.com', mobile: '9876543227' });
+      await withCsrf(request.post('/api/v1/orders').send({ paymentMethod: 'ONLINE', addressId }), other).expect(404);
+      await withCsrf(request.post('/api/v1/cart').send({ productId: testProduct1.id, quantity: 10 }), customerSession);
+      const created = await withCsrf(request.post('/api/v1/orders').send({ paymentMethod: 'ONLINE', addressId }), customerSession).expect(200);
+      expect(created.body.data.shippingAddress.name).toBe('Warehouse receiving');
+      expect(created.body.data.items[0].itemSubtotal).toBeGreaterThan(0);
+      expect(created.body.data.items[0].sku).toBe(testProduct1.sku);
+      const orderId = created.body.data._id;
+      await request.get('/api/v1/orders/' + orderId).set(bearerHeaders(other.accessToken)).expect(403);
+      await request.get('/api/v1/invoices/' + orderId).set(bearerHeaders(other.accessToken)).expect(403);
+      await withCsrf(request.post('/api/v1/payments/initiate/' + orderId), other).expect(403);
+      const otherOrders = await request.get('/api/v1/orders?customerView=all&customerSummary=true')
+        .set(bearerHeaders(other.accessToken)).expect(200);
+      expect(otherOrders.body.data.summary).toMatchObject({ all: 0, invoices: 0, returns: 0 });
+      await withCsrf(request.post('/api/v1/orders/' + orderId + '/cancel'), other).expect(404);
+      await withCsrf(request.post('/api/v1/orders/' + orderId + '/cancel'), customerSession).expect(200);
+      await withCsrf(request.post('/api/v1/orders/' + orderId + '/cancel'), customerSession).expect(200);
+      const cancelled = await Order.findById(orderId).select('+inventoryReservation');
+      expect(cancelled.status).toBe(ORDER_STATUS.CANCELLED);
+      expect(cancelled.inventoryReservation.state).toBe('RELEASED');
+      expect(cancelled.statusHistory.filter(event => event.status === ORDER_STATUS.CANCELLED)).toHaveLength(1);
+      expect((await request.get('/api/v1/products/' + testProduct1.id).expect(200)).body.data.stock).toBe(100);
+    });
+
+    it('isolates wishlists and persists notification read state for the authenticated customer', async () => {
+      const other = await seedActiveUser({ email: 'other-inbox@test.com', mobile: '9876543228' });
+      const notification = await Notification.create({ userId: testUser.id, type: 'ORDER', title: 'Order confirmed', message: 'Your order is confirmed.' });
+      await withCsrf(request.post('/api/v1/wishlist/add').send({ productId: testProduct1.id }), customerSession).expect(200);
+      const otherWishlist = await request.get('/api/v1/wishlist').set(bearerHeaders(other.accessToken)).expect(200);
+      expect(otherWishlist.body.data.items).toHaveLength(0);
+      await withCsrf(request.patch('/api/v1/notifications/' + notification.id + '/read'), other).expect(404);
+      await withCsrf(request.patch('/api/v1/notifications/read-all'), other).expect(200);
+      expect((await Notification.findById(notification.id)).isRead).toBe(false);
+      const read = await withCsrf(request.patch('/api/v1/notifications/read-all'), customerSession).expect(200);
+      expect(read.body.data).toMatchObject({ updated: 1, unreadCount: 0 });
+      const repeat = await withCsrf(request.patch('/api/v1/notifications/read-all'), customerSession).expect(200);
+      expect(repeat.body.data).toMatchObject({ updated: 0, unreadCount: 0 });
+      expect((await Notification.findById(notification.id)).isRead).toBe(true);
+    });
+
     it('should complete checkout with payment pending: cart → order → inventory reserved', async () => {
       // Step 1: Add products to cart
       await request

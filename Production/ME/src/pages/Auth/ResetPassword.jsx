@@ -1,5 +1,5 @@
 ﻿import { useEffect, useRef, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import AccountFrame from './AccountFrame';
 import PasswordInput from '../../components/common/PasswordInput';
 import authService from '../../services/authService';
@@ -7,18 +7,24 @@ import { getUserFacingErrorMessage } from '../../utils/apiResponse';
 import { getPasswordRequirementsText, validatePasswordLength } from '../../utils/authValidationPolicy';
 
 export default function ResetPassword() {
-  const [params, setParams] = useSearchParams();
-  const [token] = useState(() => params.get('token') || '');
+  const { pathname, search, hash } = useLocation();
+  const navigate = useNavigate();
+  const [token] = useState(() => new URLSearchParams(hash.slice(1)).get('token') || new URLSearchParams(search).get('token') || '');
   const [values, setValues] = useState({ password: '', confirmation: '' });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [done, setDone] = useState(false);
   const inFlight = useRef(false);
   useEffect(() => {
-    if (params.has('token')) setParams(previous => {
-      const next = new URLSearchParams(previous); next.delete('token'); return next;
-    }, { replace: true });
-  }, [params, setParams]);
+    const query = new URLSearchParams(search);
+    const fragment = new URLSearchParams(hash.slice(1));
+    const hadQueryToken = query.has('token');
+    const hadFragmentToken = fragment.has('token');
+    if (!hadQueryToken && !hadFragmentToken) return;
+    query.delete('token');
+    fragment.delete('token');
+    navigate({ pathname, search: query.toString(), hash: hadFragmentToken ? fragment.toString() : hash }, { replace: true });
+  }, [pathname, search, hash, navigate]);
 
   async function submit(event) {
     event.preventDefault();

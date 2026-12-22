@@ -46,17 +46,17 @@ class FraudDetectionService {
     const ipKey = `fraud:login:ip:${ip}`;
 
     try {
+      if (success) {
+        await redisClient.del(key);
+        return { attempts: 0, remaining: this.thresholds.maxLoginAttempts };
+      }
       // Increment attempt counter
-      await redisClient.incr(key);
-      await redisClient.incr(ipKey);
+      const attempts = await redisClient.incr(key);
+      const ipAttempts = await redisClient.incr(ipKey);
       
       // Set expiry on first attempt
-      await redisClient.expire(key, this.thresholds.loginAttemptWindow);
-      await redisClient.expire(ipKey, this.thresholds.loginAttemptWindow);
-
-      // Get current count
-      const attempts = await redisClient.get(key);
-      const ipAttempts = await redisClient.get(ipKey);
+      if (attempts === 1) await redisClient.expire(key, this.thresholds.loginAttemptWindow);
+      if (ipAttempts === 1) await redisClient.expire(ipKey, this.thresholds.loginAttemptWindow);
 
       // Check if exceeded threshold
       if (attempts > this.thresholds.maxLoginAttempts) {
@@ -79,11 +79,6 @@ class FraudDetectionService {
         });
 
         throw new AppError('Too many requests from this IP address', 429);
-      }
-
-      // Clear on successful login
-      if (success) {
-        await redisClient.del(key);
       }
 
       return {

@@ -112,6 +112,11 @@ describe('Delivery order status synchronization', () => {
 
     const updatedOrder = await Order.findById(order._id);
     expect(updatedOrder.status).toBe(ORDER_STATUS.DELIVERED);
+    const updatedShipment = await Logistics.findById(shipment._id);
+    expect(updatedShipment.acceptedAt).toBeInstanceOf(Date);
+    expect(updatedShipment.pickedAt).toBeInstanceOf(Date);
+    expect(updatedShipment.startedAt).toBeInstanceOf(Date);
+    expect(updatedShipment.deliveredAt).toBeInstanceOf(Date);
 
     const historyStatuses = updatedOrder.statusHistory.map((entry) => entry.status);
     expect(historyStatuses).toEqual(
@@ -123,6 +128,39 @@ describe('Delivery order status synchronization', () => {
         ORDER_STATUS.DELIVERED,
       ])
     );
+  });
+
+  it('excludes failed delivery amounts from partner earnings and reports completed earnings', async () => {
+    await Logistics.findByIdAndUpdate(shipment._id, { status: 'FAILED', deliveryAmount: 150 });
+    const failed = await request.get('/api/v1/logistics/analytics').set('Authorization', `Bearer ${partnerToken}`).expect(200);
+    expect(failed.body.data.totalEarnings).toBe(0);
+    expect(failed.body.data.failedDeliveries).toBe(1);
+    await Logistics.findByIdAndUpdate(shipment._id, { status: 'COMPLETED', deliveredAt: new Date(), completedAt: new Date() });
+    const completed = await request.get('/api/v1/logistics/analytics').set('Authorization', `Bearer ${partnerToken}`).expect(200);
+    expect(completed.body.data.totalEarnings).toBe(150);
+    expect(completed.body.data.earningsByDay).toHaveLength(1);
+    const other = await request.get('/api/v1/logistics/analytics').set('Authorization', `Bearer ${otherPartnerToken}`).expect(200);
+    expect(other.body.data.totalEarnings).toBe(0);
+  });
+
+  it('requires COD payment collection before delivery and records payment separately from earnings', async () => {
+    await Order.findByIdAndUpdate(order._id, { paymentMethod: 'COD', paymentStatus: 'PENDING' });
+    await Logistics.findByIdAndUpdate(shipment._id, { deliveryAmount: 75 });
+    const action = (name, payload = {}) => request.post(`/api/v1/logistics/${shipment._id}/${name}`)
+      .set('Authorization', `Bearer ${partnerToken}`).send(payload);
+    await action('accept').expect(200);
+    await action('pick').expect(200);
+    await action('start').expect(200);
+    await action('delivered').expect(400);
+    await action('collect-payment', { collectionMode: 'CASH' }).expect(400);
+    await action('collect-payment', { collectionMode: 'QR' }).expect(200);
+    await action('delivered').expect(200);
+    await action('complete', { notes: 'Handed to customer' }).expect(200);
+    const paidOrder = await Order.findById(order._id);
+    expect(paidOrder.paymentStatus).toBe('PAID');
+    expect(paidOrder.paymentCollectedAt).toBeInstanceOf(Date);
+    const analytics = await request.get('/api/v1/logistics/analytics').set('Authorization', `Bearer ${partnerToken}`).expect(200);
+    expect(analytics.body.data.totalEarnings).toBe(75);
   });
 
   it('prevents unassigned delivery partner from updating status', async () => {

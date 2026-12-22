@@ -44,6 +44,7 @@ const supplierProductSchema = new mongoose.Schema(
       default: SUPPLIER_PRODUCT_STATUS.ACTIVE,
       index: true,
     },
+    catalogRemovedAt: { type: Date, default: null },
     notes: {
       type: String,
       trim: true,

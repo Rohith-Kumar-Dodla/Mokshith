@@ -1,4 +1,5 @@
-import jwt from 'jsonwebtoken';
+import { verifyToken } from '../modules/auth/auth.token.js';
+import { findUserById } from '../modules/auth/auth.repository.js';
 import AppError from '../errors/AppError.js';
 import {
   getPlatformSettings,
@@ -10,7 +11,7 @@ import { logger } from '../config/logger.js';
 const READ_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
 const WRITE_ALLOWLIST = [
-  /^\/api\/(?:v1\/)?auth\/(?:login|register|refresh-token|forgot-password|reset-password|csrf-token|2fa\/verify)(?:\/)?$/,
+  /^\/api\/(?:v1\/)?auth\/(?:login|logout|logout-all|register|refresh-token|forgot-password|reset-password|csrf-token|2fa\/verify)(?:\/)?$/,
   /^\/api\/(?:v1\/)?settings\/public\/config/,
   /^\/api\/(?:v1\/)?health(?:\/|$)/,
   /^\/health(?:\/|$)/,
@@ -36,15 +37,17 @@ function extractBearerToken(req) {
   return null;
 }
 
-function decodeSuperAdminFromRequest(req) {
+async function decodeSuperAdminFromRequest(req) {
   const token = extractBearerToken(req);
   if (!token || token === 'null' || token === 'undefined' || !process.env.JWT_SECRET) {
     return false;
   }
 
   try {
-    const decoded = jwt.verify(token, process.env.JWT_SECRET);
-    return decoded?.role === ROLES.SUPER_ADMIN;
+    const decoded = verifyToken(token);
+    if (decoded.role !== ROLES.SUPER_ADMIN) return false;
+    const user = await findUserById(decoded.id);
+    return user && !user.isDeleted && user.role === ROLES.SUPER_ADMIN && (user.activeSessionId || null) === (decoded.sessionId || null);
   } catch {
     return false;
   }
@@ -66,7 +69,7 @@ export const maintenanceMiddleware = async (req, res, next) => {
       return next();
     }
 
-    if (decodeSuperAdminFromRequest(req)) {
+    if (await decodeSuperAdminFromRequest(req)) {
       return next();
     }
 

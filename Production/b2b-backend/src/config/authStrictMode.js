@@ -7,6 +7,7 @@
  * RE-ENABLE BEFORE PRODUCTION: set AUTH_STRICT_MODE=true in .env
  */
 export const isAuthStrictMode = () => {
+  if (process.env.NODE_ENV === 'production') return true;
   const value = process.env.AUTH_STRICT_MODE;
 
   if (value === undefined || value === '') {

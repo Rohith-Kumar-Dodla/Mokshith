@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import {
   FiBarChart2, FiBriefcase, FiChevronDown, FiCreditCard, FiFileText, FiGrid,
-  FiMonitor, FiPackage, FiRotateCcw, FiShare2, FiTool, FiTrash2, FiUserCheck,
+  FiMonitor, FiPackage, FiRotateCcw, FiShare2, FiTag, FiTool, FiTrash2, FiUserCheck,
 } from 'react-icons/fi';
 import { useAuth } from '../context/AuthContext';
 import useNotifications from '../hooks/useNotifications';
@@ -13,6 +13,8 @@ const groups = [
   { label: 'Overview', items: [['dashboard', 'Dashboard', FiGrid]] },
   { label: 'Management', items: [
     ['user-management', 'User Management', FiUserCheck],
+    ['brands', 'Brand Management', FiTag],
+    ['catalog/products', 'Products', FiPackage],
     ['orders', 'Orders', FiPackage, [['returns', 'Returns', FiRotateCcw]]],
     ['supplier-allocation', 'Supplier Allocation', FiShare2],
     ['payments', 'Payments', FiCreditCard],

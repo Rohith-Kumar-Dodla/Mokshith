@@ -13,8 +13,20 @@ import { publishSuperAdminEvent } from '../notification/businessNotification.ser
 import { sendNotification } from '../notification/notification.service.js';
 import { vendorApplicationDetails } from '../auth/vendorApplication.js';
 import Audit from '../audit/audit.model.js';
+import { buildPaginationMeta, parsePaginationParams } from '../../utils/pagination.js';
 
-export const getAllUsers = async (role) => {
+const hasPage = options => options.page !== undefined || options.limit !== undefined;
+const searchUsers = search => {
+  const term = String(search || '').trim().slice(0, 100);
+  if (!term) return {};
+  const expression = new RegExp(term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+  const fields = ['name', 'ownerName', 'businessName', 'email', 'mobile', 'phone', 'vendorAddress.area'];
+  const matches = fields.map(field => ({ [field]: expression }));
+  if (/^[a-f\d]{24}$/i.test(term)) matches.push({ _id: term });
+  return { $or: matches };
+};
+
+export const getAllUsers = async (role, options = {}) => {
   const query = { isDeleted: { $ne: true } };
   if (role) {
     const normalized = String(role).toUpperCase();
@@ -24,6 +36,20 @@ export const getAllUsers = async (role) => {
     } else {
       query.role = normalized;
     }
+  }
+  if (hasPage(options)) {
+    const roleScope = { ...query };
+    Object.assign(query, searchUsers(options.search));
+    if (Object.values(USER_STATUS).includes(options.status)) query.status = options.status;
+    if (options.status === 'restricted') query.status = { $in: ['REJECTED', 'SUSPENDED'] };
+    const { page, limit, skip } = parsePaginationParams({ ...options, limit: options.limit ?? 10 });
+    const [users, total, statuses] = await Promise.all([
+      User.find(query).sort({ createdAt: -1, _id: -1 }).skip(skip).limit(limit).lean(),
+      User.countDocuments(query),
+      options.summary === 'true' ? User.aggregate([{ $match: roleScope }, { $group: { _id: '$status', count: { $sum: 1 } } }]) : null,
+    ]);
+    return { users, pagination: buildPaginationMeta(page, limit, total),
+      ...(statuses && { summary: Object.fromEntries(statuses.map(row => [row._id, row.count])) }) };
   }
   if (query.role === ROLES.DELIVERY_PARTNER) {
     const [partners, workload] = await Promise.all([
@@ -78,14 +104,27 @@ const mapPendingUser = (user) => ({
   createdAt: user.createdAt || new Date(),
 });
 
-export const getPendingUsers = async ({ includeVendors = true } = {}) => {
-  const users = await User.find({
+export const getPendingUsers = async ({ includeVendors = true, ...options } = {}) => {
+  const match = {
     status: USER_STATUS.PENDING,
     role: { $nin: includeVendors ? [ROLES.SUPER_ADMIN] : [ROLES.SUPER_ADMIN, ROLES.VENDOR] },
     isDeleted: { $ne: true },
-  }).sort({ createdAt: -1 });
+  };
+  const paginated = hasPage(options);
+  const { page, limit, skip } = parsePaginationParams({ ...options, limit: options.limit ?? 10 });
+  if (paginated) {
+    Object.assign(match, searchUsers(options.search));
+    if (Object.values(ROLES).includes(options.role)) {
+      match.role.$in = options.role === ROLES.VENDOR ? [ROLES.VENDOR, ROLES.B2B_CUSTOMER] : [options.role];
+    }
+  }
+  const search = User.find(match).sort({ createdAt: -1, _id: -1 });
+  const [users, total] = await Promise.all([
+    paginated ? search.skip(skip).limit(limit) : search,
+    paginated ? User.countDocuments(match) : null,
+  ]);
 
-  return users.map((user) => ({
+  const rows = users.map((user) => ({
     ...mapPendingUser(user),
     type: 'REGISTRATION',
     title: `${user.name || 'Unknown'} (${user.role || 'User'})`,
@@ -100,7 +139,21 @@ export const getPendingUsers = async ({ includeVendors = true } = {}) => {
       applicationReference: vendorApplicationDetails(user).reference,
     }),
   }));
+  return paginated ? { users: rows, pagination: buildPaginationMeta(page, limit, total) } : rows;
 };
+
+export async function updateVendorContact(id, data) {
+  const changes = { ...data, ...(data.mobile && { phone: data.mobile }) };
+  try {
+    const user = await User.findOneAndUpdate({ _id: id, role: { $in: [ROLES.VENDOR, ROLES.B2B_CUSTOMER] } },
+      { $set: changes }, { returnDocument: 'after', runValidators: true });
+    if (!user) throw new NotFoundError('Vendor account not found');
+    return user;
+  } catch (error) {
+    if (error.code === 11000) throw new AppError('Email or mobile already exists', 409);
+    throw error;
+  }
+}
 
 export const getPendingAdmins = async () => {
   const users = await User.find({

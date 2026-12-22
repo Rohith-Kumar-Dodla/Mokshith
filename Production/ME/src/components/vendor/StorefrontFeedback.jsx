@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import useCart from '../../hooks/useCart';
+import useVendorCart from '../../hooks/useVendorCart';
 import useVendorWishlist from './useVendorWishlist';
 import { clampCartQuantity, getProductId } from '../../utils/bulkAddToCartUtils';
 
 export function useStorefrontActions() {
-  const { addToCart } = useCart({ autoLoad: false });
+  const { addToCart } = useVendorCart();
   const { wishlistItems = [], addToWishlist, removeFromWishlist, actionLoading } = useVendorWishlist();
   const [notice, setNotice] = useState(null);
   const [adding, setAdding] = useState(false);
@@ -26,10 +26,13 @@ export function useStorefrontActions() {
     try {
       const id = getProductId(product);
       const result = await addToCart(id, clampCartQuantity(product, product.selectedQuantity));
-      const confirmed = result?.items.find(item => item.productId === id)?.quantity;
+      if (!result) return null;
+      const confirmed = result?.items?.find(item => item.productId === id)?.quantity;
       setNotice({ text: product.name + ' added to cart' + (confirmed == null ? '' : ` · ${confirmed} in cart`), cart: true });
+      return result;
     } catch (error) {
       setNotice({ text: error.message || 'Could not add this product.', error: true });
+      return null;
     } finally {
       cartLock.current = false;
       setAdding(false);
@@ -37,15 +40,17 @@ export function useStorefrontActions() {
   }
 
   async function toggleSaved(product) {
-    if (saveLock.current || actionLoading) return;
+    if (saveLock.current || actionLoading) return false;
     saveLock.current = true;
     const id = getProductId(product);
     const isSaved = saved.has(id);
     try {
       await (isSaved ? removeFromWishlist(id) : addToWishlist(id));
       setNotice({ text: isSaved ? 'Removed from wishlist' : product.name + ' added to wishlist' });
+      return true;
     } catch (error) {
       setNotice({ text: error.message || 'Could not update saved products.', error: true });
+      return false;
     } finally {
       saveLock.current = false;
     }

@@ -3,7 +3,7 @@ import * as controller from './product.controller.js';
 import { authenticate } from '../../middlewares/auth.middleware.js';
 import { requirePermission, requireRole, requireOwnershipOr } from '../../middlewares/permission.middleware.js';
 import { validate } from '../../middlewares/validate.middleware.js';
-import { createProductSchema, updateProductSchema, updateStockSchema, updateStatusSchema } from './product.validation.js';
+import { createProductSchema, deleteProductSchema, updateProductSchema, updateStockSchema, updateStatusSchema } from './product.validation.js';
 import { uploadImageToCloud } from '../../middlewares/upload.middleware.js';
 import { clearCacheMiddleware } from '../../middlewares/cache.middleware.js';
 import { csrfProtection } from '../../middlewares/csrf.middleware.js';
@@ -11,10 +11,14 @@ import { PERMISSIONS } from '../../constants/permissions.js';
 import { ROLES } from '../../constants/roles.js';
 
 const router = express.Router();
+const vendorDiscoveryAccess = (req, res, next) => {
+  if (req.query.discovery !== 'vendor') return next();
+  return authenticate(req, res, error => error ? next(error) : requireRole(ROLES.VENDOR, ROLES.B2B_CUSTOMER, ROLES.B2C_CUSTOMER)(req, res, next));
+};
 
 // List/detail — no Redis cache (admin catalog changes frequently)
-router.get('/', controller.getProducts);
-router.get('/:id', controller.getProductById);
+router.get('/', vendorDiscoveryAccess, controller.getProducts);
+router.get('/:id', vendorDiscoveryAccess, controller.getProductById);
 router.get(
   '/:id/supplier-comparison',
   authenticate,
@@ -22,12 +26,12 @@ router.get(
   controller.getSupplierComparison
 );
 
-// ADMIN/VENDOR: Create product (CSRF protected)
+// Super Admin retains legacy catalogue maintenance access.
 router.post(
   '/',
   authenticate,
   csrfProtection,
-  requireRole(ROLES.ADMIN, ROLES.SUPER_ADMIN, ROLES.VENDOR),
+  requireRole(ROLES.SUPER_ADMIN),
   requirePermission(PERMISSIONS.PRODUCTS_CREATE),
   uploadImageToCloud('image'),
   validate(createProductSchema),
@@ -56,7 +60,7 @@ router.delete(
   csrfProtection,
   requireRole(ROLES.SUPER_ADMIN),
   requirePermission(PERMISSIONS.PRODUCTS_DELETE),
-  controller.loadProduct,
+  validate(deleteProductSchema),
   controller.deleteProduct,
   clearCacheMiddleware(['cache:*products*', 'cache:*categories*'])
 );

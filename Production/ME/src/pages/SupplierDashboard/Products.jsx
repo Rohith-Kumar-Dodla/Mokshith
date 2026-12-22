@@ -5,11 +5,11 @@ import { FilterSelect, inr, OperationsHeading, OperationsTable, Paginator, useOp
 import useDebouncedValue from '../../hooks/useDebouncedValue';
 import superAdminService from '../../services/superAdminService';
 import catalogService from '../../services/procurementCatalogService';
-import ProductEditor from './ProductEditor';
+import AddCatalogueForm from './AddCatalogueForm';
 
 const asData = (result) => result?.data ?? result;
 const columns = [
-  { key: 'name', label: 'Product', render: (name, row) => <><strong>{name}</strong><p className="text-xs text-slate-600">{row.sku || 'SKU unavailable'}</p></> },
+  { key: 'name', label: 'Product', render: (name) => <strong>{name}</strong> },
   { key: 'category', label: 'Category', render: (value) => value?.name || 'Uncategorized' },
   { key: 'unit', label: 'Unit / pack', render: (value, row) => [value, row.packSize].filter(Boolean).join(' · ') },
   { key: 'supplierCount', label: 'Suppliers' },
@@ -26,9 +26,10 @@ export default function Products({ fixedCategory, fixedSupplier, embedded = fals
   const [status, setStatus] = useState('');
   const [term, setTerm] = useState('');
   const [adding, setAdding] = useState(false);
+  const [notice, setNotice] = useState('');
   const search = useDebouncedValue(term, 260);
   const load = useCallback(() => catalogService.products({ view: 'unique', search, categoryId: category || undefined, supplierId: supplier || undefined,
-    status: status || undefined, page, limit: 20 }), [search, category, supplier, status, page]);
+    status: status || undefined, page, limit: 10 }), [search, category, supplier, status, page]);
   const resource = useOperationsResource(load, 'Unable to load procurement products.');
   const loadFilters = useCallback(async () => {
     const [categories, suppliers] = await Promise.all([superAdminService.getSupplierNetworkCategories({ limit: 100 }), superAdminService.getSuppliers({ limit: 100 })]);
@@ -39,6 +40,7 @@ export default function Products({ fixedCategory, fixedSupplier, embedded = fals
   return <div className="sa-page">
     {!embedded && <OperationsHeading title="Products" description="Manage shared product identities and their supplier associations." refresh={resource.refresh} loading={resource.loading} />}
     <div className="flex justify-end"><button type="button" className="sa-button" onClick={() => setAdding(true)}><FiPlus aria-hidden="true" /> Add Product</button></div>
+    {notice && <p role="status" className="sa-success">{notice}</p>}
     <OperationsTable label="Procurement products" rows={resource.data?.products} columns={columns} resource={resource} empty="No procurement products match these filters."
       toolbar={<div className="sa-ops-toolbar">
         <label className="sa-query">Search products<input placeholder="Product name or SKU" maxLength={100} value={term}
@@ -51,7 +53,8 @@ export default function Products({ fixedCategory, fixedSupplier, embedded = fals
         </select></label>}
         <FilterSelect label="Association status" value={status} options={['ACTIVE', 'INACTIVE']} onChange={(value) => { setStatus(value); setPage(1); }} />
         {filters.error && <p role="alert">{filters.error} <button className="sa-action" onClick={filters.refresh}>Retry filters</button></p>}
-      </div>} pagination={<Paginator page={page} pages={resource.data?.pages} loading={resource.loading} onPage={setPage} />} />
-    {adding && <ProductEditor categoryId={fixedCategory || category} supplierId={fixedSupplier} onClose={() => { setAdding(false); resource.refresh(); }} />}
+      </div>} pagination={<Paginator page={page} pages={resource.data?.pages} total={resource.data?.total} loading={resource.loading} onPage={setPage} />} />
+    {adding && <AddCatalogueForm mode={fixedSupplier ? 'offer' : 'master'} supplierId={fixedSupplier} onClose={() => setAdding(false)}
+      onSaved={message => { setAdding(false); setNotice(message); resource.refresh(); }} />}
   </div>;
 }

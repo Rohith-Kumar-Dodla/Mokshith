@@ -1,4 +1,25 @@
 .sa-page { display:grid; gap:18px; min-width:0 }
+.sa-overview-heading { padding:clamp(18px,3vw,34px); background:linear-gradient(120deg,#10234a,#1c4385); border-radius:14px; color:white }
+.op-shell .sa-page-heading.sa-overview-heading h1 { color:#fff }
+.op-shell .sa-page-heading.sa-overview-heading p { color:#dce8fc }
+.op-shell .sa-overview-heading .sa-button { background:white; color:#193b73; border-color:white }
+.op-shell .sa-overview-heading .sa-button:hover { background:#e7effd; color:#193b73 }
+.op-shell .sa-metric.sa-overview-metric { border-top:3px solid var(--metric-color,#244db1); box-shadow:0 4px 12px #10234a08 }
+.sa-overview-metric[data-accent=revenue] { --metric-color:#147354; --metric-tint:#dbf4e9 }
+.sa-overview-metric[data-accent=orders] { --metric-color:#244db1; --metric-tint:#e6efff }
+.sa-overview-metric[data-accent=vendors] { --metric-color:#6e4598; --metric-tint:#f0e8fa }
+.sa-overview-metric[data-accent=products] { --metric-color:#006d7b; --metric-tint:#def3f5 }
+.sa-metric.sa-overview-metric svg { color:var(--metric-color); background:var(--metric-tint) }
+.op-shell .sa-metric.sa-overview-metric strong { font-size:clamp(1.2rem,2.6vw,2rem); letter-spacing:-.035em }
+.sa-page .sa-panel { box-shadow:0 2px 7px #10234a09 }
+.sa-allocation-summary { display:grid; gap:9px; margin-top:8px }
+.sa-allocation-summary > div { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:4px 12px; align-items:center }
+.sa-allocation-summary dt { font-size:.81rem; color:var(--sa-muted) }
+.sa-allocation-summary dd { font-size:.87rem; font-weight:700; font-variant-numeric:tabular-nums }
+.sa-allocation-bar { grid-column:1/-1; height:5px; overflow:hidden; border-radius:6px; background:var(--sa-line,#dde7f2) }
+.sa-allocation-bar > span { display:block; height:100%; border-radius:inherit; background:#4673c8 }
+[data-stage=pendingAllocation] .sa-allocation-bar > span,[data-stage=partiallyAllocated] .sa-allocation-bar > span { background:#a36012 }
+[data-stage=fullyAllocated] .sa-allocation-bar > span,[data-stage=awaitingWarehouse] .sa-allocation-bar > span { background:#187759 }
 .sa-page-heading,.sa-section-heading,.sa-management-heading { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap }
 .sa-page-heading h1 { font-size:clamp(1.65rem,3vw,2.3rem); letter-spacing:-.035em; line-height:1.16; font-weight:750 }
 .sa-page-heading p,.sa-management-heading p { margin-top:5px; color:var(--sa-muted); font-size:.875rem }
@@ -33,11 +54,9 @@
 .sa-counts dd { font-variant-numeric:tabular-nums; font-weight:700; font-size:.94rem; margin-top:2px; overflow-wrap:anywhere }
 .sa-quick,.sa-row-actions { display:flex; flex-wrap:wrap; gap:6px }
 .sa-row-actions { min-width:0 }
-.sa-row-menu { position:relative }
-.sa-row-menu summary { cursor:pointer; list-style:none }
-.sa-row-menu summary::-webkit-details-marker { display:none }
-.sa-row-menu > div { position:absolute; z-index:5; top:calc(100% + 4px); inset-inline-end:0; display:grid; gap:3px; min-width:138px; width:max-content; max-width:170px; background:white; padding:4px; border:1px solid var(--sa-line); border-radius:8px; box-shadow:0 8px 22px #15294520 }
-.sa-row-menu .sa-action { justify-content:flex-start }
+.sa-row-menu-popover { position:fixed; z-index:90; display:grid; gap:3px; overflow:auto; overscroll-behavior:contain; background:var(--site-surface, white); padding:5px; border:1px solid #d8e2ef; border-radius:10px; box-shadow:0 12px 32px #15294528 }
+.sa-row-menu-popover .sa-action { justify-content:flex-start; text-align:left; border-color:transparent }
+.sa-row-menu-popover :focus-visible { outline:2px solid #2563eb; outline-offset:-2px }
 .sa-action[data-danger=true] { color:#8f2524 }
 .sa-action[data-danger=true]:hover { background:#fff1f0; border-color:#d9a7a7 }
 .sa-form input[autocomplete=new-password] { padding-inline-end:44px }

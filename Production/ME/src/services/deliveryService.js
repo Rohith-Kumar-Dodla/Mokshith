@@ -44,8 +44,8 @@ const deliveryService = {
     return response.data;
   },
 
-  getMyAssignments: async () => {
-    const response = await api.get('/logistics/my-assignments');
+  getMyAssignments: async (params) => {
+    const response = await (params ? api.get('/logistics/my-assignments', { params }) : api.get('/logistics/my-assignments'));
     return response.data;
   },
 

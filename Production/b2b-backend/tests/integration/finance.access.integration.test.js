@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach } from '@jest/globals';
 import supertest from 'supertest';
-import jwt from 'jsonwebtoken';
+import { generateAccessToken } from '../../src/modules/auth/auth.token.js';
 import app from '../../src/app.js';
 import User from '../../src/modules/user/user.model.js';
 import { clearDatabase } from '../helpers/testUtils.js';
@@ -32,7 +32,7 @@ describe('Finance endpoints role-based access', () => {
       status: USER_STATUS.ACTIVE,
     });
 
-    const token = jwt.sign({ id: admin._id.toString() }, process.env.JWT_SECRET, { expiresIn: '1h' });
+    const token = generateAccessToken(admin);
 
     await request
       .get('/api/v1/analytics/dashboard')
@@ -52,7 +52,7 @@ describe('Finance endpoints role-based access', () => {
       status: USER_STATUS.ACTIVE,
     });
 
-    const token = jwt.sign({ id: superAdmin._id.toString() }, process.env.JWT_SECRET, { expiresIn: '1h' });
+    const token = generateAccessToken(superAdmin);
 
     const res = await request
       .get('/api/v1/analytics/dashboard')
@@ -74,7 +74,7 @@ describe('Finance endpoints role-based access', () => {
       status: USER_STATUS.ACTIVE,
     });
 
-    const token = jwt.sign({ id: admin._id.toString() }, process.env.JWT_SECRET, { expiresIn: '1h' });
+    const token = generateAccessToken(admin);
 
     await request
       .get('/api/v1/payments/bank-transfer/pending')
@@ -94,7 +94,7 @@ describe('Finance endpoints role-based access', () => {
       status: USER_STATUS.ACTIVE,
     });
 
-    const token = jwt.sign({ id: superAdmin._id.toString() }, process.env.JWT_SECRET, { expiresIn: '1h' });
+    const token = generateAccessToken(superAdmin);
 
     const res = await request
       .get('/api/v1/payments/bank-transfer/pending')

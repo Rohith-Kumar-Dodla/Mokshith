@@ -19,6 +19,7 @@ const router = express.Router();
 // CSRF must run before idempotency so invalid/missing CSRF never acquires the create lock
 router.post('/', protect, orderLimiter, csrfProtection, operationIdempotency('order:create'), validate(createOrderSchema), controller.createOrder);
 router.post('/:id/fail', protect, csrfProtection, controller.markOrderAsFailed);
+router.post('/:id/cancel', protect, csrfProtection, controller.cancelCustomerOrder);
 router.patch(
   '/:id/status',
   protect,

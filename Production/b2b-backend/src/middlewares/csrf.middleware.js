@@ -38,7 +38,7 @@ export const setCsrfToken = (res) => {
  * CSRF protection middleware
  * Validates CSRF token for state-changing operations
  */
-export const csrfProtection = (req, res, next) => {
+function checkCsrf(req, res, next, useExemptions) {
   // Only protect state-changing methods
   const safeMethods = ['GET', 'HEAD', 'OPTIONS'];
   
@@ -52,7 +52,7 @@ export const csrfProtection = (req, res, next) => {
   }
 
   // Skip CSRF for webhook endpoints and public callbacks (they use signature verification)
-  if (req.path.includes('/webhook') || req.path.includes('/callback')) {
+  if (useExemptions && (req.path.includes('/webhook') || req.path.includes('/callback'))) {
     return next();
   }
   
@@ -70,7 +70,7 @@ export const csrfProtection = (req, res, next) => {
   // Use regex or check if path ends with public endpoint to handle /api/v1 prefix
   const isPublic = publicEndpoints.some(endpoint => req.path.endsWith(endpoint));
   
-  if (isPublic) {
+  if (useExemptions && isPublic) {
     return next();
   }
 
@@ -120,7 +120,10 @@ export const csrfProtection = (req, res, next) => {
     logger.error('CSRF validation error:', error);
     return next(new AppError('CSRF validation failed', 403));
   }
-};
+}
+
+export const csrfProtection = (req, res, next) => checkCsrf(req, res, next, true);
+export const requireCsrfProtection = (req, res, next) => checkCsrf(req, res, next, false);
 
 /**
  * Generate CSRF token for response

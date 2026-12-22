@@ -37,6 +37,7 @@ const SuperAdminAllocation = lazy(() => import('./pages/SuperAdmin/Allocation'))
 const SuperAdminAnalytics = lazy(() => import('./pages/SuperAdmin/Analytics'));
 const SuperAdminSettings = lazy(() => import('./pages/SuperAdmin/Settings'));
 const SystemSettings = lazy(() => import('./pages/SuperAdmin/SystemSettings'));
+const BrandManagement = lazy(() => import('./pages/SuperAdmin/BrandManagement'));
 const SuperAdminPayments = lazy(() => import('./pages/SuperAdmin/Payments'));
 const CompanyDocuments = lazy(() => import('./pages/SuperAdmin/CompanyDocuments'));
 const DeleteRequests = lazy(() => import('./pages/SuperAdmin/DeleteRequests'));
@@ -51,21 +52,19 @@ const SupplierDashboardLayout = lazy(() => import('./layouts/SupplierDashboardLa
 const SupplierDashboardHome = lazy(() => import('./pages/SupplierDashboard/Dashboard'));
 const SupplierNetwork = lazy(() => import('./pages/SupplierDashboard/Suppliers'));
 const SupplierDetails = lazy(() => import('./pages/SupplierDashboard/SupplierDetails'));
-const SupplierCategoryProducts = lazy(() => import('./pages/SupplierDashboard/SupplierCategoryProducts'));
-const SupplierCategories = lazy(() => import('./pages/SupplierDashboard/SupplierCategories'));
-const SupplierProducts = lazy(() => import('./pages/SupplierDashboard/SupplierProducts'));
 const SupplierNetworkCategories = lazy(() => import('./pages/SupplierDashboard/Categories'));
 const SupplierNetworkProducts = lazy(() => import('./pages/SupplierDashboard/Products'));
+const SupplierWorkspace = lazy(() => import('./pages/SupplierDashboard/Workspace'));
 const SupplierDashboardSettings = lazy(() => import('./pages/SupplierDashboard/Settings'));
 const SupplierOperations = lazy(() => import('./pages/SupplierDashboard/Operations'));
 const SupplierProductDetails = lazy(() => import('./pages/SupplierDashboard/ProductDetails'));
 
 const AdminLayout = lazy(() => import('./layouts/AdminLayout'));
 const AdminDashboard = lazy(() => import('./pages/Admin/Dashboard'));
-const Products = lazy(() => import('./pages/Admin/Products'));
 const ReturnsPage = lazy(() => import('./pages/Vendor/Returns'));
 const Categories = lazy(() => import('./pages/Admin/Categories'));
 const AdminCatalogue = lazy(() => import('./pages/Admin/Catalogue'));
+const ProductManagement = lazy(() => import('./pages/Admin/ProductManagement'));
 const AdminDiscounts = lazy(() => import('./pages/Admin/Discounts'));
 const AdminNotifications = lazy(() => import('./pages/Admin/Notifications'));
 
@@ -123,13 +122,16 @@ function App() {
               <Route path="/forgot-password" element={<ForgotPassword />} />
               <Route path="/reset-password" element={<ResetPassword />} />
 
+              <Route path="/supplier-dashboard/my" element={<ProtectedRoute requiredRole="supplier"><SupplierWorkspace layout /></ProtectedRoute>}>
+                <Route index element={<SupplierWorkspace />} />
+              </Route>
               <Route path="/supplier-dashboard/*" element={<ProtectedRoute requiredRole="super-admin"><SupplierDashboardLayout /></ProtectedRoute>}>
                 <Route index element={<SupplierDashboardHome />} />
                 <Route path="suppliers" element={<SupplierNetwork />} />
                 <Route path="suppliers/:supplierId" element={<SupplierDetails />} />
-                <Route path="suppliers/:supplierId/categories" element={<SupplierCategories />} />
-                <Route path="suppliers/:supplierId/products" element={<SupplierProducts />} />
-                <Route path="suppliers/:supplierId/categories/:categoryId" element={<SupplierCategoryProducts />} />
+                <Route path="suppliers/:supplierId/categories" element={<SupplierDetails initialTab="categories" />} />
+                <Route path="suppliers/:supplierId/products" element={<SupplierDetails initialTab="products" />} />
+                <Route path="suppliers/:supplierId/categories/:categoryId" element={<SupplierDetails categoryProducts />} />
                 <Route path="categories" element={<SupplierNetworkCategories />} />
                 <Route path="categories/:categoryId" element={<SupplierNetworkCategories />} />
                 <Route path="products" element={<SupplierNetworkProducts />} />
@@ -144,7 +146,7 @@ function App() {
                 <Route index element={<Navigate to="/super-admin/dashboard" replace />} />
                 <Route path="dashboard" element={<SuperAdminDashboard />} />
                 <Route path="platform" element={<Platform />} />
-                <Route path="catalog/products" element={<Products canDelete />} />
+                <Route path="catalog/products" element={<ProductManagement />} />
                 <Route path="catalog/categories" element={<Categories canDelete />} />
                 <Route path="catalog/discounts" element={<AdminDiscounts canDelete />} />
                 <Route path="admin-approvals" element={<UserManagementRedirect tab="approvals" />} />
@@ -174,13 +176,14 @@ function App() {
                 <Route path="report-analysis" element={<Navigate to="/super-admin/analytics" replace />} />
                 <Route path="settings" element={<SuperAdminSettings />} />
                 <Route path="system-settings" element={<SystemSettings />} />
+                <Route path="brands" element={<BrandManagement />} />
               </Route>
 
               <Route path="/admin/*" element={<ProtectedRoute requiredRole="admin"><AdminLayout /></ProtectedRoute>}>
                 <Route index element={<Navigate to="/admin/dashboard" replace />} />
                 <Route path="dashboard" element={<AdminDashboard />} />
-                <Route path="categories" element={<Categories canRequestDelete />} />
-                <Route path="products" element={<AdminCatalogue key="products" />} />
+                <Route path="categories" element={<Categories />} />
+                <Route path="products" element={<ProductManagement />} />
                 <Route path="inventory" element={<AdminCatalogue key="inventory" inventory />} />
                 <Route path="discounts" element={<AdminDiscounts />} />
                 <Route path="vendors" element={<AdminVendors />} />

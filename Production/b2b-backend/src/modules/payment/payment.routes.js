@@ -1,6 +1,7 @@
 import express from 'express';
 import * as controller from './payment.controller.js';
 import { protect } from '../../middlewares/auth.middleware.js';
+import { authorize } from '../../middlewares/role.middleware.js';
 import { validate } from '../../middlewares/validate.middleware.js';
 import { verifyPaymentSchema } from './payment.validation.js';
 import { paymentLimiter } from '../../config/rateLimiter.js';
@@ -57,7 +58,7 @@ csrfProtected.post('/reconcile/:orderId', paymentLimiter, protect,
   controller.reconcileOrderPayment);
 
 // 7. Refunds
-csrfProtected.post('/refund', paymentLimiter, protect, controller.createRefund);
+csrfProtected.post('/refund', paymentLimiter, protect, authorize('ADMIN', 'SUPER_ADMIN'), controller.createRefund);
 csrfProtected.get('/refund/history/:orderId', paymentLimiter, protect, controller.getRefundHistory);
 csrfProtected.get('/refund/:refundId', paymentLimiter, protect, controller.getRefundById);
 

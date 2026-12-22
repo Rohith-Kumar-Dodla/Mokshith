@@ -26,8 +26,8 @@ export const countOrders = (filter) => Order.countDocuments(filter);
 
 export const findById = (id) => 
   Order.findById(id)
-    .populate('userId', 'name email mobile role')
-    .populate('items.productId', 'name price image imageUrl images category stock')
+    .populate('userId', 'name email mobile phone companyName businessName role')
+    .populate({ path: 'items.productId', select: 'name sku price image imageUrl images category categoryId stock', populate: { path: 'categoryId', select: 'name' } })
     .populate({
       path: 'shipmentId',
       populate: { path: 'deliveryPartnerId', select: 'name email mobile' },

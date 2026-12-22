@@ -1,3 +1,4 @@
+import { getCollectionProductIds, getHomepage } from '../settings/homepage.service.js';
 import * as repo from './product.repository.js';
 import AppError from '../../errors/AppError.js';
 import { buildProductFilter } from './product.utils.js';
@@ -10,6 +11,7 @@ import Promotion from '../promotion/promotion.model.js';
 import Category from '../category/category.model.js';
 import { publishSuperAdminEvent } from '../notification/businessNotification.service.js';
 import { logAction } from '../audit/audit.service.js';
+import { getVendorCatalog, vendorProductSuppliers } from './vendorCatalog.service.js';
 
 function serializeProduct(product) {
   if (!product) {
@@ -116,10 +118,31 @@ async function withAvailableStock(products) {
   return products.map(product => ({ ...product, stock: availability.get(String(product._id)) ?? 0 }));
 }
 
+async function getHomepageProducts(filter, limit) {
+  const config = await getHomepage().catch(() => null);
+  const brandByProduct = new Map((config?.brands || []).filter(brand => brand.active)
+    .flatMap(brand => brand.productIds.map(id => [id, brand.name])));
+  const selected = (config?.productIds || []).filter(id => brandByProduct.has(id));
+  const [featured, catalogue] = await Promise.all([
+    selected.length ? repo.findProducts({ ...filter, _id: { $in: selected } }, { skip: 0, limit: selected.length, homepage: true }) : [],
+    repo.findProducts(selected.length ? { ...filter, _id: { $nin: selected } } : filter, { skip: 0, limit, homepage: true }),
+  ]);
+  const byId = new Map(featured.map(product => [String(product._id), product]));
+  const ordered = selected.map(id => byId.get(id)).filter(Boolean);
+  return [...ordered, ...catalogue].slice(0, limit).map(product => ({
+    ...product, brand: brandByProduct.get(String(product._id)) || product.brand,
+  }));
+}
+
 export const getProducts = async (query) => {
   // Parse and enforce pagination limits
   const { page, limit, skip } = parsePaginationParams(query);
-  const { categoryId, search } = query;
+  if (query.discovery === 'vendor') {
+    const result = await getVendorCatalog(query, { page, limit, skip });
+    return { products: transformProductsArray(await attachActivePromotions(result.products)), pagination: buildPaginationMeta(page, limit, result.total), facets: result.facets };
+  }
+  const { categoryId, search, collection } = query;
+  const homepage = query.discovery === 'homepage' && page === 1 && limit <= 12 && !categoryId && !search && !collection;
 
   // 🔥 Caching for default product list
   const isDefaultQuery =
@@ -127,18 +150,23 @@ export const getProducts = async (query) => {
     limit === 20 &&
     !categoryId &&
     !search &&
+    !collection &&
     !query._refresh;
   if (isDefaultQuery && productCache.data && (Date.now() - productCache.lastFetched < productCache.ttl)) {
     return { ...productCache.data, products: await withAvailableStock(productCache.data.products) };
   }
 
   const filter = buildProductFilter({ categoryId, search });
+  if (collection) {
+    if (typeof collection !== 'string' || !/^[a-z0-9-]{1,100}$/.test(collection)) throw new AppError('Invalid collection', 400);
+    filter._id = { $in: await getCollectionProductIds(collection) };
+  }
   const hiddenCategories = await Category.distinct('_id', { $or: [{ isActive: false }, { procurementOnly: true }] });
   if (hiddenCategories.length) filter.$and = [{ categoryId: { $nin: hiddenCategories } }];
 
   // Get total count and products in parallel
   const [products, total] = await Promise.all([
-    repo.findProducts(filter, { skip, limit }),
+    homepage ? getHomepageProducts(filter, limit) : repo.findProducts(filter, { skip, limit }),
     repo.countProducts(filter)
   ]);
 
@@ -161,7 +189,7 @@ export const getProducts = async (query) => {
   return { ...result, products: await withAvailableStock(result.products) };
 };
 
-export const getProductById = async (id, { customer = false } = {}) => {
+export const getProductById = async (id, { customer = false, vendorDiscovery = false } = {}) => {
   const product = await repo.findById(id);
 
   if (!product) throw new AppError('Product not found', 404);
@@ -173,6 +201,11 @@ export const getProductById = async (id, { customer = false } = {}) => {
 
   const [withPromotion] = await attachActivePromotions([product]);
   const serialized = serializeProduct(withPromotion);
+  if (customer && vendorDiscovery) {
+    const config = await getHomepage();
+    serialized.brand = config.brands?.find(brand => brand.active && brand.productIds.includes(String(product._id)))?.name || serialized.brand;
+    serialized.suppliers = await vendorProductSuppliers(product._id);
+  }
   return customer ? (await withAvailableStock([serialized]))[0] : serialized;
 };
 

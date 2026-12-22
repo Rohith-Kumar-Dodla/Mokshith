@@ -13,6 +13,7 @@ import SupplierSummaryCard from './SupplierSummaryCard';
 import SupplierProductsCatalog from './SupplierProductsCatalog';
 import SupplierCategoriesPanel from './SupplierCategoriesPanel';
 import SupplierActivationBanner from './SupplierActivationBanner';
+import { mapSupplier as mapNetworkSupplier } from '../../utils/supplierMapper';
 
 const GST_PATTERN = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$/;
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -49,18 +50,10 @@ const formatDate = (value) => {
 };
 
 const mapSupplier = (supplier) => ({
-  id: supplier._id || supplier.id,
-  supplierName: supplier.supplierName || '—',
-  companyName: supplier.companyName || '—',
-  contactPerson: supplier.contactPerson || '—',
-  phone: supplier.phone || '—',
-  email: supplier.email || '—',
-  businessAddress: supplier.businessAddress || '—',
-  gstNumber: supplier.gstNumber || '—',
+  ...mapNetworkSupplier(supplier),
   notes: supplier.notes || '—',
   status: String(supplier.status || 'PENDING').toLowerCase(),
   rawStatus: supplier.status || 'PENDING',
-  createdAt: supplier.createdAt,
   updatedAt: supplier.updatedAt,
   catalogSummary: supplier.catalogSummary || {
     productCount: 0,
@@ -167,10 +160,6 @@ function Suppliers() {
     setViewTab('overview');
     setProductsCategoryFilter('all');
     setModalMode('view');
-  };
-
-  const openViewFromCard = (row) => {
-    openViewModal(row);
   };
 
   const handleViewProductsForCategory = (categoryId) => {
@@ -364,7 +353,7 @@ function Suppliers() {
         ) : rows.length === 0 ? null : (
           <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
             {rows.map((row) => (
-              <SupplierSummaryCard key={row.id} supplier={row} onView={openViewFromCard} />
+              <SupplierSummaryCard key={row.id} supplier={row} />
             ))}
           </div>
         )}

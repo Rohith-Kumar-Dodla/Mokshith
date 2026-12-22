@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { getUserFacingErrorMessage } from '../../utils/apiResponse';
 import { FiEdit, FiAlertTriangle, FiPackage, FiTrendingUp } from 'react-icons/fi';
 import PageHeader from '../../components/admin/PageHeader';
@@ -9,6 +9,7 @@ import SearchBar from '../../components/admin/SearchBar';
 import FilterDropdown from '../../components/admin/FilterDropdown';
 import Modal from '../../components/admin/Modal';
 import inventoryService from '../../services/inventoryService';
+import { Paginator } from '../../components/superadmin/OperationsView';
 import { mapBackendInventory, mapInventoryStats } from '../../utils/inventoryMapper';
 
 const Inventory = () => {
@@ -18,44 +19,44 @@ const Inventory = () => {
   const [error, setError] = useState(null);
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedStatus, setSelectedStatus] = useState('all');
+  const [page, setPage] = useState(1);
+  const [pagination, setPagination] = useState(null);
   const [isStockModalOpen, setIsStockModalOpen] = useState(false);
   const [selectedInventory, setSelectedInventory] = useState(null);
   const [stockQuantity, setStockQuantity] = useState('');
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState(null);
 
-  const loadInventory = async () => {
+  const loadInventory = useCallback(async (signal) => {
     setLoading(true);
     setError(null);
 
     try {
-      const [inventoryResult, statsResult] = await Promise.allSettled([
-        inventoryService.getInventory(),
-        inventoryService.getInventoryStats(),
-      ]);
-
-      if (inventoryResult.status !== 'fulfilled') {
-        throw inventoryResult.reason;
-      }
-
-      setInventory(mapBackendInventory(inventoryResult.value));
-
-      if (statsResult.status === 'fulfilled') {
-        setStats(mapInventoryStats(statsResult.value));
-      } else {
-        // Keep the page usable when the aggregate stats endpoint is slower than the row list.
-        setStats(mapInventoryStats(null));
-      }
+      const response = await inventoryService.getInventory({ page, limit: 10, search: searchTerm.trim() || undefined, status: selectedStatus }, signal);
+      if (signal?.aborted) return;
+      const data = response?.data ?? response;
+      const last = Math.max(1, data?.pagination?.totalPages || 1);
+      if (page > last) return setPage(last);
+      setPagination(data?.pagination);
+      setInventory(mapBackendInventory(data?.items || response));
     } catch (loadError) {
-      setError(getUserFacingErrorMessage(loadError, 'Failed to load inventory'));
+      if (!signal?.aborted) setError(getUserFacingErrorMessage(loadError, 'Failed to load inventory'));
     } finally {
-      setLoading(false);
+      if (!signal?.aborted) setLoading(false);
     }
-  };
+  }, [page, searchTerm, selectedStatus]);
+
+  const loadStats = useCallback(async () => {
+    const response = await inventoryService.getInventoryStats().catch(() => null);
+    if (response) setStats(mapInventoryStats(response));
+  }, []);
 
   useEffect(() => {
-    loadInventory();
-  }, []);
+    const controller = new AbortController();
+    const timer = setTimeout(() => loadInventory(controller.signal), searchTerm.trim() ? 180 : 0);
+    return () => { clearTimeout(timer); controller.abort(); };
+  }, [loadInventory, searchTerm]);
+  useEffect(() => { loadStats(); }, [loadStats]);
 
   const summaryCards = useMemo(() => {
     const lowStockCount = inventory.filter(
@@ -77,13 +78,7 @@ const Inventory = () => {
     { value: 'out_of_stock', label: 'Out of Stock' },
   ];
 
-  const filteredInventory = inventory.filter((item) => {
-    const matchesSearch =
-      item.productName.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      String(item.productId).toLowerCase().includes(searchTerm.toLowerCase());
-    const matchesStatus = selectedStatus === 'all' || item.status === selectedStatus;
-    return matchesSearch && matchesStatus;
-  });
+  const filteredInventory = inventory;
 
   const lowStockItems = inventory.filter(
     (item) => item.status === 'low_stock' || item.status === 'out_of_stock'
@@ -117,7 +112,7 @@ const Inventory = () => {
         type: 'SET',
       });
       setIsStockModalOpen(false);
-      await loadInventory();
+      await Promise.all([loadInventory(), loadStats()]);
     } catch (submitError) {
       setSaveError(getUserFacingErrorMessage(submitError, 'Failed to update stock'));
     } finally {
@@ -125,7 +120,7 @@ const Inventory = () => {
     }
   };
 
-  if (loading) {
+  if (loading && !pagination) {
     return (
       <div className="space-y-4 sm:space-y-6">
         <PageHeader title="Inventory Control" subtitle="Monitor and manage inventory levels within your assigned area" />
@@ -138,7 +133,7 @@ const Inventory = () => {
     return (
       <div className="space-y-4 sm:space-y-6">
         <PageHeader title="Inventory Control" subtitle="Monitor and manage inventory levels within your assigned area" />
-        <Card className="p-8 text-center text-sm text-red-600">{error}</Card>
+        <Card className="p-8 text-center text-sm text-red-600">{error} <button className="underline" onClick={() => loadInventory()}>Try again</button></Card>
       </div>
     );
   }
@@ -181,7 +176,7 @@ const Inventory = () => {
         <Card className="border-l-4 border-orange-500 p-3 sm:p-4">
           <div className="flex items-center gap-2 sm:gap-3 mb-3 sm:mb-4">
             <FiAlertTriangle size={18} sm:size={24} className="text-orange-500" />
-            <h3 className="text-sm sm:text-lg font-bold text-gray-900">Low Stock Alert</h3>
+            <h3 className="text-sm sm:text-lg font-bold text-gray-900">Low stock on this page</h3>
           </div>
           <div className="space-y-2 sm:space-y-3">
             {lowStockItems.map((item) => (
@@ -208,8 +203,8 @@ const Inventory = () => {
             <SearchBar
               placeholder="Search inventory by product name or ID..."
               value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
-              onClear={() => setSearchTerm('')}
+              onChange={(e) => { setPage(1); setSearchTerm(e.target.value); }}
+              onClear={() => { setPage(1); setSearchTerm(''); }}
             />
           </div>
           <div className="flex gap-2 sm:gap-3">
@@ -217,7 +212,7 @@ const Inventory = () => {
               label="Status"
               options={statusOptions}
               selected={selectedStatus}
-              onSelect={setSelectedStatus}
+              onSelect={value => { setPage(1); setSelectedStatus(value); }}
             />
           </div>
         </div>
@@ -273,6 +268,7 @@ const Inventory = () => {
             </tbody>
           </table>
         </TableResponsive>
+        <Paginator page={page} pages={Math.max(1, pagination?.totalPages || 1)} total={pagination?.totalItems} loading={loading} onPage={setPage} />
         {filteredInventory.length === 0 && (
           <div className="text-center py-8 sm:py-12">
             <p className="text-sm sm:text-base text-gray-500">No inventory items found</p>

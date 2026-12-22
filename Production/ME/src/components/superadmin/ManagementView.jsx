@@ -1,5 +1,6 @@
-import { useEffect, useRef } from 'react';
-import { FiChevronDown, FiRefreshCw } from 'react-icons/fi';
+import { useId, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { FiChevronDown } from 'react-icons/fi';
 import DataTable from './DataTable';
 import SearchBar from './SearchBar';
 import StatusBadge from './StatusBadge';
@@ -30,54 +31,75 @@ export function RecordDetails({ fields }) {
 }
 
 export function RowActions({ primary, children }) {
-  const menu = useRef(null);
-  useEffect(() => {
-    const closeOutside = (event) => {
-      if (menu.current?.open && !menu.current.contains(event.target)) menu.current.open = false;
-    };
-    const details = menu.current;
-    if (!details) return;
-    details.addEventListener('toggle', watchMenu);
-    function watchMenu() {
-      if (details.open) document.addEventListener('pointerdown', closeOutside);
-      else document.removeEventListener('pointerdown', closeOutside);
+  const id = useId();
+  const anchor = useRef(null);
+  const panel = useRef(null);
+  const [open, setOpen] = useState(false);
+  const [position, setPosition] = useState(null);
+  useLayoutEffect(() => {
+    if (!open) return;
+    function place() {
+      const button = anchor.current.getBoundingClientRect();
+      const width = Math.min(232, window.innerWidth - 16);
+      const below = window.innerHeight - button.bottom - 12;
+      const above = button.top - 12;
+      const flip = below < panel.current.scrollHeight && above > below;
+      setPosition({
+        width, left: Math.max(8, Math.min(button.right - width, window.innerWidth - width - 8)),
+        maxHeight: Math.max(32, flip ? above : below),
+        ...(flip ? { bottom: window.innerHeight - button.top + 4 } : { top: button.bottom + 4 }),
+      });
     }
+    function outside(event) {
+      if (!anchor.current.contains(event.target) && !panel.current.contains(event.target)) setOpen(false);
+    }
+    function escape(event) {
+      if (event.key !== 'Escape') return;
+      event.stopPropagation();
+      setOpen(false);
+      anchor.current.focus();
+    }
+    place();
+    panel.current.querySelector('button:not(:disabled),a[href]')?.focus({ preventScroll: true });
+    window.addEventListener('resize', place);
+    window.addEventListener('scroll', place, true);
+    document.addEventListener('pointerdown', outside);
+    document.addEventListener('focusin', outside);
+    document.addEventListener('keydown', escape, true);
     return () => {
-      details.removeEventListener('toggle', watchMenu);
-      document.removeEventListener('pointerdown', closeOutside);
+      window.removeEventListener('resize', place);
+      window.removeEventListener('scroll', place, true);
+      document.removeEventListener('pointerdown', outside);
+      document.removeEventListener('focusin', outside);
+      document.removeEventListener('keydown', escape, true);
     };
-  }, []);
+  }, [open]);
 
   return <div className="sa-row-actions">
     {primary}
-    {children && <details className="sa-row-menu" ref={menu} onKeyDown={(event) => {
-      if (event.key !== 'Escape' || !menu.current.open) return;
-      event.stopPropagation();
-      menu.current.open = false;
-      menu.current.querySelector('summary').focus();
-    }}>
-      <summary className="sa-action">More <FiChevronDown size={12} aria-hidden="true" /></summary>
-      <div onClick={(event) => {
-        if (event.target.closest('button,a')) {
-          menu.current.querySelector('summary').focus();
-          menu.current.open = false;
-        }
-      }}>{children}</div>
-    </details>}
+    {children && <button type="button" className="sa-action" ref={anchor} aria-expanded={open}
+      aria-controls={open ? id : undefined} onClick={() => setOpen(value => !value)}>
+      More <FiChevronDown size={12} aria-hidden="true" />
+    </button>}
+    {open && createPortal(<div id={id} ref={panel} className="sa-row-menu-popover" style={position || { top: 0, left: 0 }} onClick={event => {
+      if (!event.target.closest('button,a')) return;
+      anchor.current.focus({ preventScroll: true });
+      setOpen(false);
+    }}>{children}</div>, document.body)}
   </div>;
 }
 
 export function ManagementView({
   title, description, primary, search, onSearch, searchLabel, filter, onFilter,
   filterLabel = 'Status', options = statusOptions, data, columns, loading, error,
-  success, onRefresh, page = 1, pages = 1, onPage, empty = 'No records found.',
+  success, onRefresh, page = 1, pages = 1, total, onPage, empty = 'No records found.',
 }) {
   return (
     <section className="grid min-w-0 gap-3" aria-label={title}>
       <div className="sa-management-heading">
         <div><h2>{title}</h2><p>{description}</p></div>{primary}
       </div>
-      {error && <p role="alert" className="sa-error">{error}</p>}
+      {error && <p role="alert" className="sa-error">{error} {onRefresh && <button type="button" className="underline" onClick={onRefresh}>Try again</button>}</p>}
       {success && <p role="status" className="sa-success">{success}</p>}
       <div className="sa-panel" aria-busy={loading}>
         <div className="sa-toolbar">
@@ -89,17 +111,15 @@ export function ManagementView({
             <option value="all">All {filterLabel.toLowerCase() === 'role' ? 'roles' : 'statuses'}</option>
             {options.map((option) => <option key={option} value={option}>{readable(option)}</option>)}
           </select>
-          <button type="button" className="sa-action" onClick={onRefresh} disabled={loading}>
-            <FiRefreshCw aria-hidden="true" /> Refresh
-          </button>
         </div>
         {loading ? <p role="status" className="sa-table-state">Loading records…</p> : data.length
           ? <DataTable variant="management" label={title} data={data} columns={columns} />
           : <p role="status" className="sa-table-state">{error ? 'Records are currently unavailable.' : empty}</p>}
-        {pages > 1 && (
+        {onPage && (
           <div className="sa-pagination">
             <button type="button" className="sa-action" disabled={loading || page <= 1} onClick={() => onPage(page - 1)}>Previous</button>
             <span>Page {page} of {pages}</span>
+            {Number.isFinite(total) && <span>{total} records</span>}
             <button type="button" className="sa-action" disabled={loading || page >= pages} onClick={() => onPage(page + 1)}>Next</button>
           </div>
         )}

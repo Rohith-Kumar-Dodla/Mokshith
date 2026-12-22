@@ -1,5 +1,10 @@
 import Joi from 'joi';
 
+export const deleteProductSchema = Joi.object({
+  params: Joi.object({ id: Joi.string().hex().length(24).required() }),
+  query: Joi.object({ permanent: Joi.string().valid('true'), version: Joi.string().isoDate() }).unknown(true),
+});
+
 export const createProductSchema = Joi.object({
   body: Joi.object({
     name: Joi.string().trim().required(),

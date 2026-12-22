@@ -84,10 +84,7 @@ const userSchema = new mongoose.Schema(
       select: false
     },
 
-    twoFactorBackupCodes: [{
-      type: String,
-      select: false
-    }],
+    twoFactorBackupCodes: { type: [String], select: false },
 
     twoFactorMethod: {
       type: String,
@@ -101,10 +98,7 @@ const userSchema = new mongoose.Schema(
       default: Date.now
     },
 
-    passwordHistory: [{
-      hash: String,
-      changedAt: Date
-    }],
+    passwordHistory: { type: [{ hash: String, changedAt: Date }], select: false },
 
     loginAttempts: {
       type: Number,
@@ -146,7 +140,7 @@ const userSchema = new mongoose.Schema(
 
     profileImage: String,
     profileImagePublicId: String,
-    phone: String,
+    phone: { type: String, index: { sparse: true } },
     address: String,
     companyName: String,
 
@@ -161,6 +155,7 @@ const userSchema = new mongoose.Schema(
       type: String,
       enum: ['EXECUTIVE', 'SWEEPER', 'CLEANING_STAFF', 'ACCOUNTANT', 'STORE_STAFF', 'WAREHOUSE_STAFF', 'SECURITY', 'OTHER'],
     },
+    customInternalRole: { type: String, trim: true, maxlength: 100 },
     department: { type: String, trim: true, maxlength: 100 },
     joiningDate: Date,
     staffNotes: { type: String, trim: true, maxlength: 500 },
@@ -216,7 +211,17 @@ const userSchema = new mongoose.Schema(
       }
     ],
   },
-  { timestamps: true }
+  {
+    timestamps: true,
+    toJSON: {
+      transform(_document, user) {
+        for (const field of ['password', 'passwordHistory', 'refreshToken', 'twoFactorSecret', 'twoFactorBackupCodes', 'twoFactorLoginChallengeHash', 'twoFactorLoginChallengeExpiresAt']) {
+          delete user[field];
+        }
+        return user;
+      },
+    },
+  }
 );
 
 // 🔥 Soft delete filter

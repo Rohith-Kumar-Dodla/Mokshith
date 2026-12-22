@@ -7,7 +7,7 @@ const results = browserName === 'chromium' ? 'test-results/p2' : `test-results/p
 
 export default defineConfig({
   testDir: './tests/e2e',
-  testMatch: ['auth.spec.ts', 'navigation.spec.ts', 'p2-portal.spec.ts', 'p2-accessibility.spec.ts', 'storefront-home.spec.ts', 'superadmin-phase021.spec.ts', 'superadmin-operations.spec.ts', 'superadmin-finalization.spec.ts', 'supplier-dashboard.spec.ts', 'admin-operations.spec.ts', 'operational-layout.spec.ts'],
+  testMatch: ['auth.spec.ts', 'navigation.spec.ts', 'p2-portal.spec.ts', 'p2-accessibility.spec.ts', 'storefront-home.spec.ts', 'superadmin-phase021.spec.ts', 'superadmin-operations.spec.ts', 'superadmin-finalization.spec.ts', 'supplier-dashboard.spec.ts', 'admin-operations.spec.ts', 'admin-products.spec.ts', 'operational-layout.spec.ts'],
   workers: 2,
   retries: 0,
   forbidOnly: true,

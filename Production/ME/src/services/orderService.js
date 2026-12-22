@@ -31,6 +31,7 @@ const orderService = {
     const response = await api.get(`/orders/${orderId}`);
     return response.data;
   },
+  cancelOrder: async orderId => (await api.post(`/orders/${orderId}/cancel`)).data,
 
   createOrder: async (orderData, options = {}) => {
     const inFlight = getCreateOrderInFlight();
